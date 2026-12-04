@@ -84,7 +84,19 @@ static void RunPinyinLookup(const std::shared_ptr<PinyinLookupSession>& session)
                 }
             } else {
                 stage = "open";
-                const std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(SD_PATH_PINYIN_DICT, "rb"), &std::fclose);
+                // 繁體中文優先使用 zh-TW 詞庫，缺檔時回退 zh-CN 詞庫
+                FILE* raw_file = nullptr;
+                if (LangIsTraditional()) {
+                    raw_file = std::fopen(SD_PATH_PINYIN_DICT_TW, "rb");
+                    if (!raw_file && errno != ENOENT) {
+                        system_error = errno;
+                        status = PinyinDictionary::Result::IoError;
+                    }
+                }
+                if (!raw_file && status == PinyinDictionary::Result::Ready) {
+                    raw_file = std::fopen(SD_PATH_PINYIN_DICT, "rb");
+                }
+                const std::unique_ptr<FILE, decltype(&std::fclose)> file(raw_file, &std::fclose);
                 if (!file) {
                     system_error = errno;
                     status = errno == ENOENT ? PinyinDictionary::Result::Missing : PinyinDictionary::Result::IoError;
