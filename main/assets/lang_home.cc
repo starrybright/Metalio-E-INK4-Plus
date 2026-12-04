@@ -161,14 +161,14 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(XIAOZHI_ACTIVATE_FIRST, "请先前往xiaozhi.me绑定设备", "Please link your device at xiaozhi.me first", "請先前往xiaozhi.me綁定裝置")                                                                                 \
     X(STORAGE_IO_ERROR, "SD 卡读写异常，请检查后重试", "SD card read/write error. Check it and retry.", "SD 卡讀寫異常，請檢查後重試")                                                                                                                       \
     X(AUDIO_SERVICE_NOT_READY, "音频服务尚未就绪，请稍后重试", "Audio service is not ready. Try again shortly.", "音訊服務尚未就緒，請稍後重試")                                                                           \
-    X(AUDIO_CALLBACK_UNAVAILABLE, "录音回调不可用，请重新进入应用", "Recording is unavailable. Reopen the app.", "錄音回呼不可用，請重新開啟應用程式程式")                                                                           \
+    X(AUDIO_CALLBACK_UNAVAILABLE, "录音回调不可用，请重新进入应用", "Recording is unavailable. Reopen the app.", "錄音回呼不可用，請重新開啟應用程式")                                                                           \
     X(AUDIO_RECORDING_BUSY, "上一轮录音尚未结束，请稍后重试",                                                                                                                              \
       "The previous recording is still finishing. Try again shortly.", "上一輪錄音尚未結束，請稍後重試")                                                                                                                     \
     X(AUDIO_MIC_BUSY, "麦克风正被其他功能使用，请结束后重试",                                                                                                                              \
       "The microphone is in use. Stop the other recording and retry.", "麥克風正被其他功能使用，請結束後重試")                                                                                                                     \
     X(AUDIO_RECORDING_MEMORY, "录音内存不足，请稍后重试", "Not enough memory to record. Try again shortly.", "錄音記憶體不足，請稍後重試")                                                                               \
     X(AUDIO_PROCESSOR_FAILED, "录音处理器初始化失败，请重新进入应用",                                                                                                                      \
-      "Recording initialization failed. Reopen the app.", "錄音處理器初始化失敗，請重新開啟應用程式程式")                                                                                                                                  \
+      "Recording initialization failed. Reopen the app.", "錄音處理器初始化失敗，請重新開啟應用程式")                                                                                                                                  \
     X(TTF_SIZE_FAILED_FMT, "无法设置字号 %d", "Cannot set font size %d", "無法設定字號 %d")                                                                                                                   \
     X(TTF_SD_IO_FAILED, "存储卡读写失败，请检查存储卡", "SD card read/write failed. Check the card.", "儲存卡讀寫失敗，請檢查儲存卡")                                                                                      \
     X(TTF_NO_GLYPHS_FMT, "字号 %d 无可用字形", "No glyphs available at size %d", "字號 %d 無可用字形")                                                                                                           \
@@ -304,13 +304,13 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TRANSFER_INVALID_SIZE, "文件大小无效", "Invalid file size", "檔案大小無效")                                                                                                                          \
     X(TRANSFER_SD_CAPACITY_UNAVAILABLE, "无法读取 SD 卡容量", "Cannot read SD card capacity", "無法讀取 SD 卡容量")                                                                                              \
     X(TRANSFER_EXISTS_CHOOSE, "已存在同名项目，请重新选择处理方式",                                                                                                                        \
-      "An item with this name already exists. Choose how to proceed.", "已存在同名專案，請重新選擇處理方式")                                                                                                                     \
+      "An item with this name already exists. Choose how to proceed.", "已存在同名項目，請重新選擇處理方式")                                                                                                                     \
     X(TRANSFER_TARGET_CHECK_FAILED, "无法检查目标文件", "Cannot check the destination file", "無法檢查目標檔案")                                                                                               \
     X(TRANSFER_TEMP_FAILED, "无法创建临时文件，原文件保留",                                                                                                                                \
       "Cannot create temporary file. The original file is preserved.", "無法建立臨時檔案，原檔案保留")                                                                                                                     \
     X(TRANSFER_INCOMPLETE, "上传不完整，原文件保留", "Incomplete upload. The original file is preserved.", "上傳不完整，原檔案保留")                                                                                 \
     X(TRANSFER_CANCELLED, "上传已取消，原文件保留", "Upload cancelled. The original file is preserved.", "上傳已取消，原檔案保留")                                                                                   \
-    X(TRANSFER_TARGET_CHANGED, "同名项目已变化，请重新上传", "The destination item has changed. Upload again.", "同名專案已變化，請重新上傳")                                                                            \
+    X(TRANSFER_TARGET_CHANGED, "同名项目已变化，请重新上传", "The destination item has changed. Upload again.", "同名項目已變化，請重新上傳")                                                                            \
     X(TRANSFER_TARGET_CHECK_PRESERVED, "无法检查目标文件，原文件保留",                                                                                                                     \
       "Cannot check the destination file. The original file is preserved.", "無法檢查目標檔案，原檔案保留")                                                                                                                \
     X(TRANSFER_BACKUP_FAILED, "无法保护原文件，已取消覆盖",                                                                                                                                \
@@ -321,7 +321,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TRANSFER_INVALID_STREAM, "压缩流或数据长度错误，原文件保留",                                                                                                                         \
       "Invalid compressed data or length. The original file is preserved.", "壓縮流或資料長度錯誤，原檔案保留")                                                                                                                \
     X(TRANSFER_UPLOAD_MISSING, "未找到此连接的上传任务", "No upload found for this connection", "未找到此連線的上傳任務")                                                                                            \
-    X(TRANSFER_INVALID_COMMAND, "上传命令无效", "Invalid upload command", "上傳命令無效")                                                                                                                  \
+    X(TRANSFER_INVALID_COMMAND, "上传命令无效", "Invalid upload command", "上傳指令無效")                                                                                                                  \
     X(TRANSFER_PATH_BUSY, "此路径正在上传，请完成后重试", "An upload is using this path. Wait for it to finish.", "此路徑正在上傳，請完成後重試")                                                                          \
     X(TRANSFER_CREATE_FAILED, "创建失败", "Creation failed", "建立失敗")                                                                                                                               \
     X(TRANSFER_DELETE_ROOT_INVALID, "路径无效或不允许删除根目录",                                                                                                                          \
@@ -332,12 +332,12 @@ static bool s_language_writer = false;            // 同时只运行一个语言
       "部分项目未删除，可能是文件使用中、路径过长或 SD 卡异常；已删除内容无法恢复，请刷新确认",                                                                                            \
       "Some items could not be deleted. Files may be in use, paths too long, or the SD card faulty. Deleted items cannot be restored. Refresh to check.", "部分項目未刪除，可能是檔案使用中、路徑過長或 SD 卡異常；已刪除內容無法復原，請重新整理確認")                                  \
     X(TRANSFER_PATH_UNAVAILABLE, "路径过长或目录暂不可用", "Path is too long or directory is unavailable", "路徑過長或目錄暫不可用")                                                                                 \
-    X(TRANSFER_EXISTS, "已存在同名项目", "An item with this name already exists", "已存在同名專案")                                                                                                          \
-    X(TRANSFER_ITEM_CHECK_FAILED, "无法检查目标项目", "Cannot check the destination item", "無法檢查目標專案")                                                                                                 \
+    X(TRANSFER_EXISTS, "已存在同名项目", "An item with this name already exists", "已存在同名項目")                                                                                                          \
+    X(TRANSFER_ITEM_CHECK_FAILED, "无法检查目标项目", "Cannot check the destination item", "無法檢查目標項目")                                                                                                 \
     X(TRANSFER_RENAME_FAILED, "改名失败", "Rename failed", "改名失敗")                                                                                                                                 \
     X(TRANSFER_MOVE_SELF, "不能移动到自身或子目录", "Cannot move into itself or a subdirectory", "不能移動到自身或子目錄")                                                                                           \
     X(TRANSFER_DEST_UNAVAILABLE, "路径过长或目标目录暂不可用", "Path is too long or destination is unavailable", "路徑過長或目標目錄暫不可用")                                                                           \
-    X(TRANSFER_DEST_EXISTS, "目标已存在同名项目", "An item with this name already exists at the destination", "目標已存在同名專案")                                                                              \
+    X(TRANSFER_DEST_EXISTS, "目标已存在同名项目", "An item with this name already exists at the destination", "目標已存在同名項目")                                                                              \
     X(TRANSFER_MOVE_FAILED, "移动失败", "Move failed", "移動失敗")                                                                                                                                     \
     X(TRANSFER_HOTSPOT_STOPPING, "热点正在关闭", "Hotspot is shutting down", "熱點正在關閉")                                                                                                               \
     X(TRANSFER_REQUEST_BUSY, "文件请求繁忙，请稍后重试", "File service is busy. Try again shortly.", "檔案請求繁忙，請稍後重試")                                                                                       \
@@ -496,7 +496,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WB_AUTH_STATUS_INVALID, "服务返回的授权状态无效，请刷新二维码",                                                                                                                      \
       "Invalid authorization status. Refresh the code.", "服務返回的授權狀態無效，請重新整理 QR Code")                                                                                                                                   \
     X(WB_TOKEN_SAVE_FAILED, "授权成功但设备凭证保存失败，请重新进入应用重试",                                                                                                              \
-      "Authorized, but credentials could not be saved. Reopen the app and retry.", "授權成功但裝置憑證儲存失敗，請重新開啟應用程式程式重試")                                                                                                         \
+      "Authorized, but credentials could not be saved. Reopen the app and retry.", "授權成功但裝置憑證儲存失敗，請重新開啟應用程式重試")                                                                                                         \
     X(WB_ENTER_QUESTION, "请先输入问题", "Enter a question first.", "請先輸入問題")                                                                                                                        \
     X(WB_QUESTION_INVALID, "问题过长或包含无效字符，请缩短后重试",                                                                                                                         \
       "Question is too long or contains invalid characters. Shorten it and retry.", "問題過長或包含無效字元，請縮短後重試")                                                                                                        \
@@ -504,7 +504,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WB_TEXT_MEMORY, "内存不足，暂时无法发送文字", "Not enough memory to send text.", "記憶體不足，暫時無法傳送文字")                                                                                                     \
     X(WB_MESSAGE_INVALID, "消息格式不正确，请更新服务后重试", "Invalid message format. Update the service and retry.", "訊息格式不正確，請更新服務後重試")                                                                     \
     X(WB_REQUEST_ID_INVALID, "电脑受理编号无效，无法自动读取回复",                                                                                                                         \
-      "Invalid computer request ID. Cannot retrieve replies automatically.", "電腦受理編號無效，無法自動讀取回復")                                                                                                               \
+      "Invalid computer request ID. Cannot retrieve replies automatically.", "電腦受理編號無效，無法自動讀取回覆")                                                                                                               \
     X(WB_TOKEN_MISSING, "设备授权凭证缺失，请重新授权", "Authorization credentials are missing. Authorize again.", "裝置授權憑證缺失，請重新授權")                                                                         \
     X(WB_AUTO_REPLY_UNAVAILABLE, "自动回复接口尚不可用，请先更新Java服务；可点电脑消息手动查看",                                                                                           \
       "Automatic replies are unavailable. Update the Java service, or sync messages manually.", "自動回覆介面尚不可用，請先更新Java服務；可點電腦訊息手動檢視")                                                                                            \
@@ -533,8 +533,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WB_VOICE_OVERFLOW, "实时音频待发送缓冲已满，请检查网络后重试",                                                                                                                       \
       "Pending audio buffer is full. Check the network and retry.", "即時音訊待傳送緩衝已滿，請檢查網路後重試")                                                                                                                        \
     X(WB_VOICE_BUFFER_UNAVAILABLE, "实时录音缓冲不可用，请重新进入应用",                                                                                                                   \
-      "Live recording buffer is unavailable. Reopen the app.", "即時錄音緩衝不可用，請重新開啟應用程式程式")                                                                                                                             \
-    X(WB_VOICE_PACKET_INVALID, "录音数据无效，请重新进入应用", "Recording data is invalid. Reopen the app.", "錄音資料無效，請重新開啟應用程式程式")                                                                               \
+      "Live recording buffer is unavailable. Reopen the app.", "即時錄音緩衝不可用，請重新開啟應用程式")                                                                                                                             \
+    X(WB_VOICE_PACKET_INVALID, "录音数据无效，请重新进入应用", "Recording data is invalid. Reopen the app.", "錄音資料無效，請重新開啟應用程式")                                                                               \
     X(WB_VOICE_SEND_FAILED, "实时音频发送失败，请重新说话", "Live audio send failed. Speak again.", "即時音訊傳送失敗，請重新說話")                                                                                        \
     X(WB_AUDIO_CAPTURE_FAILED, "语音采集或编码失败，请重新说话", "Audio capture or encoding failed. Speak again.", "語音採集或編碼失敗，請重新說話")                                                                         \
     X(WB_VOICE_TOO_SHORT, "录音不足半秒，请按住并说话更久",                                                                                                                                \
@@ -601,7 +601,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_TEST_CELL_NEED_4G, "需切到4G模式", "Switch to 4G mode", "需切到4G模式")                                                                                                                     \
     X(SETTINGS_TEST_CELL_NO_RESOURCE, "资源不足", "Out of resources", "資源不足")                                                                                                                      \
     X(SETTINGS_TEST_CELL_NO_SIM, "未检测到SIM卡", "No SIM detected", "未偵測到SIM卡")                                                                                                                       \
-    X(SETTINGS_TEST_CELL_PING_CMD_FAIL, "PING命令失败", "PING command failed", "PING命令失敗")                                                                                                             \
+    X(SETTINGS_TEST_CELL_PING_CMD_FAIL, "PING命令失败", "PING command failed", "PING指令失敗")                                                                                                             \
     X(SETTINGS_TEST_CELL_PING_FAIL, "PING失败", "PING failed", "PING失敗")                                                                                                                             \
     X(SETTINGS_TEST_CELL_PING_OK, "PING成功", "PING OK", "PING成功")                                                                                                                                   \
     X(SETTINGS_TEST_CELL_PING_WAIT_TIMEOUT, "PING等待超时", "PING wait timeout", "PING等待逾時")                                                                                                           \
@@ -681,8 +681,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_VCOM_UNKNOWN, "未知", "Unknown", "未知")                                                                                                                                            \
     X(SETTINGS_VCOM_WRITE_OK, "VCOM 写入成功", "VCOM saved", "VCOM 寫入成功")                                                                                                                               \
     X(SETTINGS_VCOM_READ_OK, "VCOM 读取成功", "VCOM read successfully", "VCOM 讀取成功")                                                                                                                    \
-    X(SETTINGS_VCOM_WRITE_FAILED, "VCOM 写入失败，请检查蓝牙芯片", "VCOM write failed; check the Bluetooth chip", "VCOM 寫入失敗，請檢查藍芽晶片")                                                                          \
-    X(SETTINGS_VCOM_READ_FAILED, "VCOM 读取失败，请检查蓝牙芯片", "VCOM read failed; check the Bluetooth chip", "VCOM 讀取失敗，請檢查藍芽晶片")                                                                            \
+    X(SETTINGS_VCOM_WRITE_FAILED, "VCOM 写入失败，请检查蓝牙芯片", "VCOM write failed; check the Bluetooth chip", "VCOM 寫入失敗，請檢查藍牙晶片")                                                                          \
+    X(SETTINGS_VCOM_READ_FAILED, "VCOM 读取失败，请检查蓝牙芯片", "VCOM read failed; check the Bluetooth chip", "VCOM 讀取失敗，請檢查藍牙晶片")                                                                            \
     X(SETTINGS_VCOM_INVALID, "值异常：VCOM 绝对值须为 1.0～3.0V，步进 10mv",                                                                                                               \
       "Abnormal value: VCOM magnitude must be 1.0–3.0V, in 10mv steps", "值異常：VCOM 絕對值須為 1.0～3.0V，步進 10mv")                                                                                                                    \
     X(SETTINGS_TEST_VCOM_QUERY, "查询", "Query", "查詢")                                                                                                                                           \
@@ -716,7 +716,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
       "Faster response with grayscale retained; may increase ghosting.", "保留灰階，響應更快；可能加重殘影。")                                                                                                                   \
     X(SETTINGS_TAB_FRONTLIGHT, "前光", "Frontlight", "前光")                                                                                                                                           \
     X(SETTINGS_TAB_CONVERSATION, "对话", "Chat", "對話")                                                                                                                                           \
-    X(SETTINGS_TAB_BLUETOOTH, "蓝牙", "Bluetooth", "藍芽")                                                                                                                                         \
+    X(SETTINGS_TAB_BLUETOOTH, "蓝牙", "Bluetooth", "藍牙")                                                                                                                                         \
     X(SETTINGS_PAGER, "翻页器", "Page turner", "翻頁器")                                                                                                                                             \
     X(PAGER_SCANNING_SHORT, "正在扫描附近设备…", "Scanning nearby devices…", "正在掃描附近裝置…")                                                                                                               \
     X(PAGER_SAVING, "正在保存…", "Saving…", "正在儲存…")                                                                                                                                                \
@@ -760,7 +760,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
       "\nThis replaces the other page-turn mapping for this button.", "\n此按鍵原有的翻頁綁定將被替換。")                                                                                                                      \
     X(SETTINGS_PAGER_TIMEOUT, "未识别到按键，请重新学习", "No button detected. Try learning again.", "未識別到按鍵，請重新學習")                                                                                       \
     X(SETTINGS_PAGER_DISCONNECT, "断开连接", "Disconnect", "斷開連線")                                                                                                                                 \
-    X(SETTINGS_PAGER_STARTING, "正在启用蓝牙…", "Starting Bluetooth…", "正在啟用藍芽…")                                                                                                                     \
+    X(SETTINGS_PAGER_STARTING, "正在启用蓝牙…", "Starting Bluetooth…", "正在啟用藍牙…")                                                                                                                     \
     X(SETTINGS_PAGER_EMPTY, "未找到翻页器，请开启后重新扫描", "No page turner found. Turn it on and scan again.", "未找到翻頁器，請開啟後重新掃描")                                                                          \
     X(SETTINGS_TAB_TEST, "测试", "Test", "測試")                                                                                                                                                   \
     X(SETTINGS_TAB_ABOUT, "关于", "About", "關於")                                                                                                                                                 \
@@ -848,30 +848,30 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_STORAGE_USB_HINT_FORMAT, "内存卡需要格式化 (FAT32)", "SD card needs formatting (FAT32)", "記憶體卡需要格式化 (FAT32)")                                                                                    \
     X(SETTINGS_STORAGE_USB_HINT_HOST_BUSY, "操作失败，请先在电脑上弹出 U 盘", "Failed — eject the disk on PC first", "操作失敗，請先在電腦上彈出 U 盤")                                                                       \
     X(BT_MODE_TITLE, "模式切换", "Mode selection", "模式切換")                                                                                                                                         \
-    X(BT_NAME_TITLE, "蓝牙名称", "Bluetooth name", "藍芽名稱")                                                                                                                                         \
-    X(BT_RESET_TITLE, "蓝牙复位", "Bluetooth reset", "藍芽復位")                                                                                                                                       \
-    X(BT_RESET_ACTION, "点击复位蓝牙芯片", "Tap to reset Bluetooth chip", "點選復位藍芽晶片")                                                                                                                  \
+    X(BT_NAME_TITLE, "蓝牙名称", "Bluetooth name", "藍牙名稱")                                                                                                                                         \
+    X(BT_RESET_TITLE, "蓝牙复位", "Bluetooth reset", "藍牙復位")                                                                                                                                       \
+    X(BT_RESET_ACTION, "点击复位蓝牙芯片", "Tap to reset Bluetooth chip", "點選復位藍牙晶片")                                                                                                                  \
     X(BT_CURRENT_MODE, "当前模式", "Current mode", "當前模式")                                                                                                                                         \
     X(BT_MODE1_DESC, "使用本机麦克风和扬声器", "Use the built-in microphone and speaker", "使用本機麥克風和喇叭")                                                                                                  \
-    X(BT_MODE2_DESC, "连接蓝牙音箱或耳机播放声音", "Play audio through a Bluetooth speaker or headset", "連線藍芽音箱或耳機播放聲音")                                                                                    \
+    X(BT_MODE2_DESC, "连接蓝牙音箱或耳机播放声音", "Play audio through a Bluetooth speaker or headset", "連線藍牙音箱或耳機播放聲音")                                                                                    \
     X(BT_MODE3_DESC, "接收手机等设备播放的声音", "Receive audio played by a phone or other device", "接收手機等裝置播放的聲音")                                                                                        \
     X(BT_MODE5_DESC, "向连接设备发送按键和语音", "Send keystrokes and voice to the connected device", "向連線裝置傳送按鍵和語音")                                                                                      \
     X(BT_NAME_EDIT_HINT, "输入新名称，点击勾选键后确认修改。",                                                                                                                             \
       "Enter a new name, then tap the checkmark to review the change.", "輸入新名稱，點選勾選鍵後確認修改。")                                                                                                                    \
     X(BT_NAME_CONFIRM_FMT, "是否将蓝牙名称修改为“%s”？\n模块将重启约 700 ms，当前连接会中断。",                                                                                            \
-      "Change Bluetooth name to “%s”?\nThe module will restart (~700 ms) and disconnect.", "是否將藍芽名稱修改為「%s」？\n模組將重新啟動約 700 ms，當前連線會中斷。")                                                                                                 \
+      "Change Bluetooth name to “%s”?\nThe module will restart (~700 ms) and disconnect.", "是否將藍牙名稱修改為「%s」？\n模組將重新啟動約 700 ms，當前連線會中斷。")                                                                                                 \
     X(BT_NAME_CONFIRM, "确认修改", "Confirm change", "確認修改")                                                                                                                                       \
-    X(BT_NAME_RESTARTING, "名称已发送，蓝牙正在重启", "Name sent; Bluetooth restarting", "名稱已傳送，藍芽正在重新啟動")                                                                                                   \
+    X(BT_NAME_RESTARTING, "名称已发送，蓝牙正在重启", "Name sent; Bluetooth restarting", "名稱已傳送，藍牙正在重新啟動")                                                                                                   \
     X(BT_NAME_FAILED, "名称操作失败，请重试", "Name operation failed; try again", "名稱操作失敗，請重試")                                                                                                          \
     X(BT_NAME_INVALID, "名称需为 1～63 字节，不能含控制字符", "Use 1–63 bytes without control characters", "名稱需為 1～63 位元組，不能含控制字元")                                                                                 \
     X(BT_MODE1, "本机音频", "Local audio", "本機音訊")                                                                                                                                                 \
-    X(BT_MODE2, "蓝牙发送", "Bluetooth transmit", "藍芽傳送")                                                                                                                                          \
-    X(BT_MODE3, "蓝牙接收", "Bluetooth receive", "藍芽接收")                                                                                                                                           \
-    X(BT_MODE5, "蓝牙键盘与语音", "Bluetooth keyboard & voice", "藍芽鍵盤與語音")                                                                                                                            \
-    X(BT_MODE5_SET, "模式5：请在电脑配对并选择蓝牙麦克风", "Mode 5: pair on PC and select Bluetooth mic", "模式5：請在電腦配對並選擇藍芽麥克風")                                                                                  \
+    X(BT_MODE2, "蓝牙发送", "Bluetooth transmit", "藍牙傳送")                                                                                                                                          \
+    X(BT_MODE3, "蓝牙接收", "Bluetooth receive", "藍牙接收")                                                                                                                                           \
+    X(BT_MODE5, "蓝牙键盘与语音", "Bluetooth keyboard & voice", "藍牙鍵盤與語音")                                                                                                                            \
+    X(BT_MODE5_SET, "模式5：请在电脑配对并选择蓝牙麦克风", "Mode 5: pair on PC and select Bluetooth mic", "模式5：請在電腦配對並選擇藍牙麥克風")                                                                                  \
     X(BT_SWITCH_MODE5, "切换模式5...", "Switching to mode 5...", "切換模式5...")                                                                                                                           \
     X(BT_HID_TITLE, "HID 快捷键测试", "HID shortcut test", "HID 快捷鍵測試")                                                                                                                                 \
-    X(BT_AUDIO_DEVICES, "蓝牙设备管理", "Bluetooth device manager", "藍芽裝置管理")                                                                                                                        \
+    X(BT_AUDIO_DEVICES, "蓝牙设备管理", "Bluetooth device manager", "藍牙裝置管理")                                                                                                                        \
     X(BT_HID_HINT, "先在电脑配对 HID，再打开空白文本框测试。单击按钮发送一次按键，按住 Alt 可测试长按。",                                                                                  \
       "Pair HID on your PC, then test in a blank text field. Click buttons send one keystroke; hold Alt to test a held key.", "先在電腦配對 HID，再開啟空白文字框測試。單擊按鈕傳送一次按鍵，按住 Alt 可測試長按。")                                                              \
     X(BT_HID_ENTER, "回车", "Enter", "回車")                                                                                                                                                       \
@@ -887,13 +887,13 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BT_HID_UP, "上方向键", "Up", "上方向鍵")                                                                                                                                                         \
     X(BT_HID_DOWN, "下方向键", "Down", "下方向鍵")                                                                                                                                                     \
     X(BT_HID_READY, "请在电脑确认按键效果", "Check keystrokes on your PC", "請在電腦確認按鍵效果")                                                                                                                 \
-    X(BT_HID_WAITING, "已发送，等待蓝牙模块响应", "Sent; waiting for Bluetooth response", "已傳送，等待藍芽模組響應")                                                                                                  \
+    X(BT_HID_WAITING, "已发送，等待蓝牙模块响应", "Sent; waiting for Bluetooth response", "已傳送，等待藍牙模組響應")                                                                                                  \
     X(BT_HID_SUBMITTED, "已提交按键请求，请在电脑确认效果", "Key request submitted; check the PC", "已提交按鍵請求，請在電腦確認效果")                                                                                         \
-    X(BT_HID_INVALID, "快捷键参数错误", "Invalid shortcut parameters", "快捷鍵引數錯誤")                                                                                                                     \
+    X(BT_HID_INVALID, "快捷键参数错误", "Invalid shortcut parameters", "快捷鍵參數錯誤")                                                                                                                     \
     X(BT_HID_DISCONNECTED, "HID 未连接，请先在电脑配对并连接", "HID disconnected; pair and connect on PC", "HID 未連線，請先在電腦配對並連線")                                                                                 \
     X(BT_HID_SEND_FAILED, "快捷键发送失败，请重试", "Could not send shortcut; try again", "快捷鍵傳送失敗，請重試")                                                                                                  \
     X(BT_HID_NEED_MODE5, "请先切换到模式5", "Switch to mode 5 first", "請先切換到模式5")                                                                                                                      \
-    X(BT_SELECT_MODE, "请选择蓝牙模式", "Select a Bluetooth mode", "請選擇藍芽模式")                                                                                                                         \
+    X(BT_SELECT_MODE, "请选择蓝牙模式", "Select a Bluetooth mode", "請選擇藍牙模式")                                                                                                                         \
     X(BT_MUSIC_BTN, "音乐模式", "Music", "音樂模式")                                                                                                                                                   \
     X(BT_CALL_BTN, "通话模式", "Call", "通話模式")                                                                                                                                                     \
     X(BT_MODE1_SET, "模式1 已设置", "Mode 1 set", "模式1 已設定")                                                                                                                                          \
@@ -913,13 +913,13 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BT_UART_NOT_INIT, "UART 未初始化", "UART not initialized", "UART 未初始化")                                                                                                                           \
     X(BT_SWITCH_CALL, "切换通话模式...", "Switching to call mode...", "切換通話模式...")                                                                                                                      \
     X(BT_SWITCH_MUSIC, "切换音乐模式...", "Switching to music mode...", "切換音樂模式...")                                                                                                                    \
-    X(BT_PWR_RESET_OK, "蓝牙电源已复位", "BT power reset", "藍芽電源已復位")                                                                                                                                 \
+    X(BT_PWR_RESET_OK, "蓝牙电源已复位", "BT power reset", "藍牙電源已復位")                                                                                                                                 \
     X(BT_PWR_RESETTING, "正在复位，请稍候...", "Resetting, please wait...", "正在復位，請稍候...")                                                                                                                \
     X(BT_PWR_RESET_RECONNECT, "已复位，正在重新连接...", "Reset complete, reconnecting...", "已復位，正在重新連線...")                                                                                                \
     X(BT_PWR_RESET_FAILED, "复位失败，请重试", "Reset failed, please retry", "復位失敗，請重試")                                                                                                               \
     X(BT_NEED_MODE2, "请先切换到模式2", "Switch to mode 2 first", "請先切換到模式2")                                                                                                                          \
     X(BT_SCAN_START, "开始扫描...", "Starting scan...", "開始掃描...")                                                                                                                                    \
-    X(BT_NEED_CONNECT, "请先连接蓝牙设备", "Connect a Bluetooth device first", "請先連線藍芽裝置")                                                                                                             \
+    X(BT_NEED_CONNECT, "请先连接蓝牙设备", "Connect a Bluetooth device first", "請先連線藍牙裝置")                                                                                                             \
     X(SETTINGS_FRONTLIGHT_TITLE, "前光", "Frontlight", "前光")                                                                                                                                     \
     X(SETTINGS_FRONTLIGHT_COOL, "冷光", "Cool", "冷光")                                                                                                                                            \
     X(SETTINGS_FRONTLIGHT_WARM, "暖光", "Warm", "暖光")                                                                                                                                            \
@@ -1134,7 +1134,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WIFI_STATUS_CONNECTING, "WiFi连接中", "WiFi connecting", "WiFi連線中")                                                                                                                             \
     X(VOLUME, "音量 ", "Volume ", "音量 ")                                                                                                                                                          \
     X(BOOK_ANTIALIAS, "抗锯齿", "Anti-aliasing", "抗鋸齒")                                                                                                                                           \
-    X(BOOK_BAD_ARG, "参数错误", "Invalid argument", "引數錯誤")                                                                                                                                        \
+    X(BOOK_BAD_ARG, "参数错误", "Invalid argument", "參數錯誤")                                                                                                                                        \
     X(BOOK_BLANK, "（空白）", "(Blank)", "（空白）")                                                                                                                                                   \
     X(BOOK_BODY, "正文", "Body", "正文")                                                                                                                                                           \
     X(BOOK_CANCELLED, "已取消", "Cancelled", "已取消")                                                                                                                                               \
@@ -1178,7 +1178,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_OPEN_FAILED_CACHE, "打开失败\n无法创建或读取阅读缓存，请检查存储卡和剩余空间",                                                                                                  \
       "Open failed\nCannot create or read the cache. Check the SD card and free space", "開啟失敗\n無法建立或讀取閱讀快取，請檢查儲存卡和剩餘空間")                                                                                                    \
     X(BOOK_OPEN_FAILED_UNSUPPORTED, "打开失败\n暂不支持此书籍格式或文件参数",                                                                                                              \
-      "Open failed\nUnsupported book format or file parameters", "開啟失敗\n暫不支援此書籍格式或檔案引數")                                                                                                                           \
+      "Open failed\nUnsupported book format or file parameters", "開啟失敗\n暫不支援此書籍格式或檔案參數")                                                                                                                           \
     X(BOOK_OPEN_CANCELLED, "已取消打开", "Opening cancelled", "已取消開啟")                                                                                                                              \
     X(BOOK_OPEN_FAILED_TASK, "打开失败\n无法启动解析任务", "Open failed\nCannot start parse task", "開啟失敗\n無法啟動解析任務")                                                                                         \
     X(BOOK_OPENING, "正在打开", "Opening", "正在開啟")                                                                                                                                                 \
@@ -1374,7 +1374,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WALLPAPER_STANDBY_ON, "已设为待机", "Standby selected", "已設為待機") \
     X(SETTINGS_DEVICE_INFORMATION, "设备信息", "Device information", "裝置資訊") \
     X(SETTINGS_CONVERSATION_SPEECH_SETTINGS, "语音设置", "Speech settings", "語音設定") \
-    X(SETTINGS_CONVERSATION_CLOUD_SERVICE, "云服务", "Cloud service", "雲服務") \
+    X(SETTINGS_CONVERSATION_CLOUD_SERVICE, "云服务", "Cloud service", "雲端服務") \
     X(SETTINGS_CONVERSATION_BAIWEN_AI, "百问AI", "Baiwen AI", "百問AI") \
     X(SETTINGS_CONVERSATION_XIAOZHI_AI, "小智AI", "Xiaozhi AI", "小智AI") \
     X(SETTINGS_CONVERSATION_NETEASE_AI, "网易AI", "NetEase AI", "網易AI") \
@@ -1395,8 +1395,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_KEYS_COULD_NOT_SAVE_CHECK_THE_SD_CARD, "保存失败，请检查 SD 卡", "Could not save. Check the SD card.", "儲存失敗，請檢查 SD 卡") \
     X(SETTINGS_KEYS_SD_UNAVAILABLE_CHANGES_APPLY_TO_THIS_SESSION_ONLY, "SD 卡不可用，设置仅本次生效", "SD unavailable. Changes apply to this session only.", "SD 卡不可用，設定僅本次生效") \
     X(SETTINGS_KEYS_ASSIGNMENTS_CHANGED_PLEASE_CHOOSE_AGAIN, "绑定已变化，请重新选择", "Assignments changed. Please choose again.", "綁定已變化，請重新選擇") \
-    X(SETTINGS_KEYS_ASSIGN_EXIT_STANDBY_TO_ANOTHER_PHYSICAL_KEY_FIRST, "请先将退出待机绑定到其它实体按键", "Assign exit standby to another physical key first.", "請先將退出待機綁定到其它實體按鍵") \
-    X(SETTINGS_KEYS_ASSIGN_POWER_OFF_TO_ANOTHER_KEY_FIRST, "请先将关机绑定到其它按键", "Assign power off to another key first.", "請先將關機綁定到其它按鍵") \
+    X(SETTINGS_KEYS_ASSIGN_EXIT_STANDBY_TO_ANOTHER_PHYSICAL_KEY_FIRST, "请先将退出待机绑定到其它实体按键", "Assign exit standby to another physical key first.", "請先將退出待機綁定到其他實體按鍵") \
+    X(SETTINGS_KEYS_ASSIGN_POWER_OFF_TO_ANOTHER_KEY_FIRST, "请先将关机绑定到其它按键", "Assign power off to another key first.", "請先將關機綁定到其他按鍵") \
     X(SETTINGS_KEYS_ASSIGN_ANYWAY, "仍然设置", "Assign anyway", "仍然設定") \
     X(SETTINGS_KEYS_THIS_FUNCTION_IS_ALREADY_ASSIGNED_SHARE_IT, "功能已被其他按键使用，是否共用？", "This function is already assigned. Share it?", "功能已被其他按鍵使用，是否共用？") \
     X(SETTINGS_KEYS_LONG_PRESS, "长按", "Long press", "長按") \
@@ -1406,13 +1406,13 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_KEYS_EXIT_STANDBY_REQUIRES_A_PHYSICAL_KEY_S_SHORT_PRESS_BOTTOM_KEYS_AN, "退出待机仅支持实体键短按，底部按键和长按不可设置。\n退出待机和关机须保留按键绑定。\n按住录音仅支持非电源键长按。\n更换必留功能前，先绑定其他按键。\n全局与局部功能可同时设置，适用页面优先执行局部功能，其他页面执行全局功能。\n再次选择可取消该功能，“不执行操作”清空当前短按或长按绑定。", "Exit standby requires a physical key's short press; bottom keys and long presses are unavailable.\nKeep bindings for exit standby and power off.\nHold to record requires a non-power key's long press.\nAssign a replacement before removing a required binding.\nGlobal and page functions can coexist. Page functions take priority on supported pages; other pages use the global function.\nSelect again to remove a function; No action clears this press assignment.", "退出待機僅支援實體鍵短按，底部按鍵和長按不可設定。\n退出待機和關機須保留按鍵綁定。\n按住錄音僅支援非電源鍵長按。\n更換必留功能前，先綁定其他按鍵。\n全域性與區域性功能可同時設定，適用頁面優先執行區域性功能，其他頁面執行全域性功能。\n再次選擇可取消該功能，「不執行操作」清空當前短按或長按綁定。") \
     X(SETTINGS_KEYS_FUNCTION_HELP, "功能说明", "Function help", "功能說明") \
     X(SETTINGS_KEYS_NOTE, "注意", "Note", "注意") \
-    X(SETTINGS_KEYS_RESTORE_DEFAULT_SETTINGS, "恢复默认设置", "Restore default settings", "還原預設設定") \
+    X(SETTINGS_KEYS_RESTORE_DEFAULT_SETTINGS, "恢复默认设置", "Restore default settings", "還原預設值") \
     X(SETTINGS_KEYS_GESTURE_SWITCH, "手势开关", "Gesture switch", "手勢開關") \
     X(SETTINGS_KEYS_GESTURE_RECOGNITION, "手势识别", "Gesture recognition", "手勢識別") \
     X(SETTINGS_KEYS_CUSTOMIZATION_GUIDE, "功能自定义说明", "Customization guide", "功能自訂說明") \
     X(SETTINGS_KEYS_NOTES_ON_CUSTOMIZING_KEY_FUNCTIONS, "一些按键自定义功能时需要注意的事项", "Notes on customizing key functions.", "一些按鍵自訂功能時需要注意的事項") \
     X(SETTINGS_KEYS_CUSTOM_FUNCTIONS, "自定义功能", "Custom functions", "自訂功能") \
-    X(SETTINGS_KEYS_RESTORE_DEFAULTS, "恢复默认设置", "Restore defaults", "還原預設設定") \
+    X(SETTINGS_KEYS_RESTORE_DEFAULTS, "恢复默认设置", "Restore defaults", "還原預設值") \
     X(SETTINGS_KEYS_RESET_KEY_FUNCTIONS, "重置按键功能", "Reset key functions", "重設按鍵功能") \
     X(SETTINGS_LOG_LOG_SETTINGS, "日志设置", "Log settings", "日誌設定") \
     X(SETTINGS_LOG_COLLECT_LOGS, "采集运行日志", "Collect logs", "採集執行日誌") \
@@ -1442,7 +1442,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_WIFI_SECURITY, "安全性", "Security", "安全性") \
     X(SETTINGS_WIFI_FORGET_NETWORK, "忘记网络", "Forget network", "忘記網路") \
     X(SETTINGS_WIFI_SAVED_NETWORKS, "已保存的网络", "Saved networks", "已儲存的網路") \
-    X(SETTINGS_WIFI_OTHER_NETWORKS, "其它网络", "Other networks", "其它網路") \
+    X(SETTINGS_WIFI_OTHER_NETWORKS, "其它网络", "Other networks", "其他網路") \
     X(SETTINGS_WIFI_SCANNING_NEARBY_NETWORKS, "正在扫描附近网络…", "Scanning nearby networks...", "正在掃描附近網路…") \
     X(SETTINGS_WIFI_NO_NEARBY_NETWORKS, "未发现附近网络", "No nearby networks", "未發現附近網路") \
     X(SETTINGS_TEST_MODES, "测试模式", "Test modes", "測試模式") \
@@ -1647,7 +1647,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WEB_FILEMAN_COLLAPSE_NAME_CONFLICTS, "收起同名文件处理", "Collapse name conflicts", "收起同名檔案處理") \
     X(WEB_FILEMAN_NAME_CONFLICTS_2, "同名文件 ", "Name conflicts ", "同名檔案 ") \
     X(WEB_FILEMAN_PENDING, "待处理 ", "Pending ", "待處理 ") \
-    X(WEB_FILEMAN_AN_ITEM_WITH_THIS_NAME_ALREADY_EXISTS_HERE, "此位置已有同名项目 · ", "An item with this name already exists here · ", "此位置已有同名專案 · ") \
+    X(WEB_FILEMAN_AN_ITEM_WITH_THIS_NAME_ALREADY_EXISTS_HERE, "此位置已有同名项目 · ", "An item with this name already exists here · ", "此位置已有同名項目 · ") \
     X(WEB_FILEMAN_ALSO_APPLY_TO_THE_REMAINING, "也应用于其余 ", "Also apply to the remaining ", "也套用於其餘 ") \
     X(WEB_FILEMAN_CONFLICTING_FILES, " 个同名文件", " conflicting files", " 個同名檔案") \
     X(WEB_FILEMAN_CANCEL_THIS_BATCH, "取消本次添加", "Cancel this batch", "取消本次新增") \
@@ -1662,9 +1662,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WEB_FILEMAN_DESELECT, "取消选中 ", "Deselect ", "取消選取 ") \
     X(WEB_FILEMAN_FOLDERS_AND_ALL_THEIR_CONTENTS_WILL_BE_PERMANENTLY_DELETED_IF_DEL, "文件夹及全部子项将一并删除，无法恢复。中途失败时，已删除内容无法撤销。", "Folders and all their contents will be permanently deleted. If deletion fails partway through, deleted items cannot be restored.", "資料夾及全部子項目將一併刪除，無法復原。中途失敗時，已刪除內容無法復原。") \
     X(WEB_FILEMAN_DELETING, "正在删除", "Deleting", "正在刪除") \
-    X(WEB_FILEMAN_PROCESSING_SELECTED_ITEM, "处理所选项目 ", "Processing selected item ", "處理所選專案 ") \
+    X(WEB_FILEMAN_PROCESSING_SELECTED_ITEM, "处理所选项目 ", "Processing selected item ", "處理所選項目 ") \
     X(WEB_FILEMAN_KEEP_THIS_PAGE_IN_THE_FOREGROUND_AND_STAY_CONNECTED_DURING_DELETI, "请保持页面在前台，删除期间请勿断开设备。", "Keep this page in the foreground and stay connected during deletion.", "請保持頁面在前臺，刪除期間請勿斷開裝置。") \
-    X(WEB_FILEMAN_SOME_ITEMS_WERE_NOT_DELETED, "部分项目未删除", "Some items were not deleted", "部分專案未刪除") \
+    X(WEB_FILEMAN_SOME_ITEMS_WERE_NOT_DELETED, "部分项目未删除", "Some items were not deleted", "部分項目未刪除") \
     X(WEB_FILEMAN_OPERATION_FAILED, "操作失败", "Operation failed", "操作失敗") \
     X(WEB_FILEMAN_THE_RESULT_IS_UNKNOWN_REFRESH_TO_CHECK, "。当前操作结果未知，请刷新确认。", ". The result is unknown. Refresh to check.", "。當前操作結果未知，請重新整理確認。") \
     X(WEB_FILEMAN_DELETION_INCOMPLETE, "删除未全部完成", "Deletion incomplete", "刪除未全部完成") \

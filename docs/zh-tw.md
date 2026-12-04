@@ -34,6 +34,10 @@ reset preferences.
   （萬、億、兩、拾、佰、仟、壹…玖）.
 - Accept-Language headers and the AP page `Content-Language` report
   `zh-TW` automatically.
+- UI wording audited against a Taiwan terminology set built from
+  NAER （國家教育研究院） term bases and OpenCC Taiwan phrases
+  (e.g. 藍牙， 雲端服務， 指令， 參數）; context-dependent terms
+  （綁定， 回呼， 序列化） follow Taiwan product usage.
 
 ## Fonts / 字型
 
