@@ -80,6 +80,9 @@ static void LoadFont(void* data) {
                             job.ef = epdfont_open(kBookFontPath);
                         }
                         if (!job.ef && (!job.selected || defaults)) {
+                            job.ef = epdfont_open(kBookFontPathLegacy);
+                        }
+                        if (!job.ef && (!job.selected || defaults)) {
                             job.ef = epdfont_open(kBookFontPathAlt);
                         }
                         job.ok = job.ef != nullptr || (defaults && Book_ItemFont() != nullptr);
@@ -144,6 +147,9 @@ void EnsureBookFont() {
         s_epdfont = epdfont_open(kBookFontPath);
     }
     if (s_epdfont == nullptr) {
+        s_epdfont = epdfont_open(kBookFontPathLegacy);
+    }
+    if (s_epdfont == nullptr) {
         s_epdfont = epdfont_open(kBookFontPathAlt);
     }
     if (s_epdfont == nullptr) {
@@ -193,6 +199,9 @@ bool ReloadBookFont() {
             prepared_ef = epdfont_open(path);
         }
         const bool defaults = s_prepared_size == 0 && std::strcmp(s_prepared_file, kBookReaderDefaultFontFile) == 0;
+        if (!prepared_ef && defaults) {
+            prepared_ef = epdfont_open(kBookFontPathLegacy);
+        }
         if (!prepared_ef && defaults) {
             prepared_ef = epdfont_open(kBookFontPathAlt);
         }
