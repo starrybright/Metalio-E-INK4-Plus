@@ -26,7 +26,7 @@ metalio/e-ink/fonts/extended-fonts.fontpack
 
 UI 扩展作用于通过 `fontpack_lv_font_get()` 创建的 LVGL 字体，包括默认 UI 字体；UI 仍要求 Flash 主字库及所请求的规格可用。
 
-阅读字体 `misans_20_2.ef`、`misans_25_2.ef`、`misans_30_2.ef`、`misans_35_2.ef`、`misans_40_2.ef`、`misans_45_2.ef`、`misans_50_2.ef` 也支持同字号、2bpp 的 SD 缺字回退，覆盖章节标题与正文。原 `.ef` 的字形、行高和基线优先保留；阅读回退不要求 Flash 包包含相同字号。该接入按这些文件名识别，不自动应用到其他名称的 `.ef`、直接加载的 TTF/OTF、独立图标字体、像素字体或直接调用 Flash 取字接口的启动绘制。
+阅读字体檔名為 `*_{字号}_2.ef` 且字号為 20、25、30、35、40、45 或 50（例如 `misans_40_2.ef`、`shseriftc-medium_40_2.ef`）時，也支持同字号、2bpp 的 SD 缺字回退，覆盖章节标题与正文。原 `.ef` 的字形、行高和基线优先保留；阅读回退不要求 Flash 包包含相同字号。其他名称的 `.ef`、直接加载的 TTF/OTF、独立图标字体、像素字体或直接调用 Flash 取字接口的启动绘制不在此机制内。
 
 简繁体拓展字库作为独立 SD 资源维护，不嵌入固件。字库文件、安装说明、校验信息和原始授权见[拓展字库说明](../tools/fontpack/fonts/Extended-Fonts/README_zn.md)。
 

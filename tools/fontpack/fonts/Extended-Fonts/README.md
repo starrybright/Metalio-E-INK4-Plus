@@ -18,7 +18,7 @@ Firmware supporting UI fallback and the specified MiSans `.ef` reader fallback i
 
 Each specification contains 104,774 Unicode characters, including all 102,998 Unicode 17.0 unified and compatibility Han characters: Simplified and Traditional Chinese, the basic block, extensions A through J, and compatibility blocks. Common punctuation, Latin letters and symbols from MiSans are also included. The pack contains 838,192 glyph entries and occupies 255.42 MiB.
 
-Specifications are `20:2`, `25:2`, `30:2`, `35:2`, `40:2`, `45:2`, `50:2` and `30:4` (pixel size:bpp). Reader integration recognizes the fixed filename `misans_<size>_2.ef` at these seven sizes. Existing `.ef` glyphs retain priority; missing glyphs use the same-size extension while preserving the original line height and baseline. No other sizes or runtime scaling are provided. Dedicated formula font specifications are not replaced.
+Specifications are `20:2`, `25:2`, `30:2`, `35:2`, `40:2`, `45:2`, `50:2` and `30:4` (pixel size:bpp). Reader integration recognizes `*_<size>_2.ef` filenames at these seven sizes (for example `misans_40_2.ef` or `shseriftc-medium_40_2.ef`). Existing `.ef` glyphs retain priority; missing glyphs use the same-size extension while preserving the original line height and baseline. No other sizes or runtime scaling are provided. Dedicated formula font specifications are not replaced.
 
 For each codepoint, MiSans takes priority, followed by MiSans L3, then Plangothic. MiSans glyphs at `30:4` use Semibold. L3 and Plangothic glyphs retain their original weight; uncommon characters do not all have a separate bold design.
 
