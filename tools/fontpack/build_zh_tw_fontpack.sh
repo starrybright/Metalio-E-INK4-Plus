@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # zh-TW fontpack: Taipei Sans TC UI glyphs (+ optional Source Han Sans TC
 # body text), Noto Emoji 30@2, Latin Modern Math 18/28/36@2, Traditional
-# Chinese UI/dictionary glyphs, MiSans Latin fallback.
+# Chinese UI/dictionary glyphs, MiSans Latin fallback, Zhuyin glyphs
+# (25@2 + 30@2) for the bookshelf-search Zhuyin keyboard.
 #
 # Usage (in tools/fontpack/):
 #   ./build_zh_tw_fontpack.sh [taipei|split]
@@ -69,33 +70,33 @@ elif [[ "$MODE" != "taipei" ]]; then
   exit 1
 fi
 
-echo "==> 1/8 base 25@2/30@2 (${MODE})"
+echo "==> 1/9 base 25@2/30@2 (${MODE})"
 "$PY" build_fontpack.py --from-ef "$EF" \
   --variant-map "25:2=${TAIPEI_R},30:2=${BODY30}" \
   -o "${OUT_DIR}/.build_base.fontpack" --verify
 
-echo "==> 2/8 emphasis 30@4 Taipei Bold (charset_emphasis.txt)"
+echo "==> 2/9 emphasis 30@4 Taipei Bold (charset_emphasis.txt)"
 "$PY" merge_glyphs_into_fontpack.py --base "${OUT_DIR}/.build_base.fontpack" \
   --chars-file "${ROOT}/charset_emphasis.txt" \
   --variant-map "30:4=${TAIPEI_B}" --allow-missing \
   -o "${OUT_DIR}/.build_emphasis.fontpack" --verify
 
-echo "==> 3/8 merge Noto Emoji 30@2"
+echo "==> 3/9 merge Noto Emoji 30@2"
 "$PY" merge_emoji_into_fontpack.py --base "${OUT_DIR}/.build_emphasis.fontpack" \
   --emoji-ttf "$EMOJI_TTF" -o "${OUT_DIR}/.build_emoji.fontpack" --verify
 
-echo "==> 4/8 merge Latin Modern Math 18/28/36@2"
+echo "==> 4/9 merge Latin Modern Math 18/28/36@2"
 "$PY" merge_math_into_fontpack.py --base "${OUT_DIR}/.build_emoji.fontpack" \
   --math-ttf "$MATH_TTF" --chars-file "${ROOT}/charset_math.txt" \
   --sizes 18,28,36 --bpp 2 -o "$FINAL" --verify
 
-echo "==> 5/8 Traditional Chinese UI glyphs"
+echo "==> 5/9 Traditional Chinese UI glyphs"
 "$PY" merge_glyphs_into_fontpack.py --base "$FINAL" \
   --chars-file "${ROOT}/charset_tw.txt" \
   --variant-map "25:2=${TAIPEI_R},30:2=${BODY30},30:4=${TAIPEI_B}" \
   -o "$FINAL" --verify
 
-echo "==> 6/8 dictionary glyphs 25@2 + 30@2 (complete)"
+echo "==> 6/9 dictionary glyphs 25@2 + 30@2 (complete)"
 "$PY" merge_glyphs_into_fontpack.py --base "$FINAL" \
   --chars-file "${ROOT}/charset_tw_dict.txt" \
   --variant-map "25:2=${TAIPEI_R}" -o "$FINAL" --verify
@@ -103,7 +104,7 @@ echo "==> 6/8 dictionary glyphs 25@2 + 30@2 (complete)"
   --chars-file "${ROOT}/charset_tw_dict.txt" \
   --variant-map "30:2=${BODY30}" -o "$FINAL" --verify
 
-echo "==> 7/8 dictionary glyphs 30@4 (frequency-ranked subset, N=${DICT_30_4_N})"
+echo "==> 7/9 dictionary glyphs 30@4 (frequency-ranked subset, N=${DICT_30_4_N})"
 "$PY" - "${ROOT}/charset_tw_dict.txt" "$DICT_30_4_N" "${OUT_DIR}/.charset_dict_30_4.txt" <<'PYEOF'
 import sys
 chars = [c for c in open(sys.argv[1], encoding="utf-8").read() if ord(c) > 0x7F]
@@ -113,10 +114,16 @@ PYEOF
   --chars-file "${OUT_DIR}/.charset_dict_30_4.txt" \
   --variant-map "30:4=${TAIPEI_B}" -o "$FINAL" --verify
 
-echo "==> 8/8 Latin fallback glyphs from MiSans"
+echo "==> 8/9 Latin fallback glyphs from MiSans"
 "$PY" merge_glyphs_into_fontpack.py --base "$FINAL" \
   --chars-file "${ROOT}/charset_latin_fallback.txt" \
   --variant-map "25:2=${MISANS_L},30:2=${MISANS_L},30:4=${MISANS_SB}" \
+  -o "$FINAL" --verify
+
+echo "==> 9/9 Zhuyin glyphs 25@2 + 30@2 (bookshelf-search Zhuyin keyboard)"
+"$PY" merge_glyphs_into_fontpack.py --base "$FINAL" \
+  --chars-file "${ROOT}/charset_zhuyin.txt" \
+  --variant-map "25:2=${TAIPEI_R},30:2=${BODY30}" \
   -o "$FINAL" --verify
 
 rm -f "${OUT_DIR}/.build_base.fontpack" "${OUT_DIR}/.build_emphasis.fontpack" \
