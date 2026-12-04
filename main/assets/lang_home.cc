@@ -1213,6 +1213,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_SEARCH_HINT, "搜索全部书籍", "Search all books", "搜尋全部書籍") \
     X(PINYIN_DICT_UNAVAILABLE, "中文词表不可用，请检查词表", "Chinese dictionary unavailable. Check dictionary.", "中文詞表不可用，請檢查詞表") \
     X(PINYIN_MODE_KEY, "中", "CN", "中") \
+    X(IME_MODE_ZHUYIN, "注音", "ZY", "注音") \
+    X(IME_MODE_PINYIN, "拼音", "PY", "拼音") \
+    X(IME_CLEAR_KEY, "清除", "Clear", "清除") \
+    X(ZHUYIN_TOO_LONG, "注音过长，请先选择候选词", "Too many syllables. Select a candidate first.", "注音過長，請先選擇候選詞") \
     X(PINYIN_INPUT_FULL, "关键词已达长度上限，请删除部分文字", "Keyword is too long. Delete some text.", "關鍵詞已達長度上限，請刪除部分文字") \
     X(PINYIN_TOO_LONG, "连续字母过长，请先选择候选词", "Too many letters. Select a candidate first.", "連續字母過長，請先選擇候選詞") \
     X(BOOK_SEARCH_EMPTY, "未找到匹配的书籍", "No matching books.", "未找到匹配的書籍") \

@@ -733,6 +733,10 @@ extern const char* LangString_PINYIN_DICT_UNAVAILABLE;
 extern const char* LangString_PINYIN_INPUT_FULL;
 extern const char* LangString_PINYIN_TOO_LONG;
 extern const char* LangString_PINYIN_MODE_KEY;
+extern const char* LangString_IME_MODE_ZHUYIN;
+extern const char* LangString_IME_MODE_PINYIN;
+extern const char* LangString_IME_CLEAR_KEY;
+extern const char* LangString_ZHUYIN_TOO_LONG;
 
 extern const char* LangString_SETTINGS_DEVICE_INFORMATION;
 extern const char* LangString_SETTINGS_CONVERSATION_SPEECH_SETTINGS;

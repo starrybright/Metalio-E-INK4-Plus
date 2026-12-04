@@ -17,6 +17,7 @@
 #include "infra/diagnostics/firmware_memory.h"
 #include "infra/storage/sd_paths.h"
 #include "infra/ime/zh_CN/pinyin_composition.h"
+#include "infra/ime/zh_TW/zhuyin_composition.h"
 #include "sysmgmt/tasks/task_executor.h"
 #include "ui/common/drawing/adapter/epd_refresh.h"
 #include "ui/common/drawing/font/ui_fonts.h"
@@ -166,9 +167,11 @@ struct ScreenPinyinInput {
     lv_timer_t* poll = nullptr;  // 仅在有请求时轮询后台结果
     std::shared_ptr<PinyinLookupSession> lookup;  // 与后台任务共享取消状态
     std::shared_ptr<char> candidate_data;  // 持有当前界面引用的只读候选
-    PinyinComposition composition;  // 与输入框内待选片段对应
+    PinyinComposition composition;  // 与输入框内待选片段对应（拼音/英文模式）
+    ZhuyinComposition zhuyin;  // 注音组字（zh-TW 注音模式）
     int32_t composition_start = 0;  // 待选片段起始字符位置
-    bool chinese = true;  // 中英文候选模式
+    bool chinese = true;  // 中英文候选模式（注音与拼音皆为中文模式）
+    bool zhuyin_mode = false;  // 注音输入模式（仅 zh-TW）
     bool uppercase = false;  // 英文大写状态
     bool backspace_composition = false;  // 长按退格不误删组合之前的文字
     bool ready = false;  // 候选对应当前组合串
@@ -182,6 +185,7 @@ struct ScreenPinyinInput {
     void Resize(lv_coord_t candidate_height);
     void UpdateLanguageKey();
     void SwitchLanguage();
+    void SwitchToPinyin();
     void Select(size_t index);
     bool Insert(const char* text);
     bool ReplaceComposition(const char* text);
@@ -189,6 +193,22 @@ struct ScreenPinyinInput {
     bool ViewReady() const;
     void CheckCursor();
     void FormatCandidate(std::string_view word, char (&text)[257]) const;
+    bool CompositionPending() const {
+        return zhuyin_mode ? !zhuyin.Empty() : composition.Letters()[0] != '\0';
+    }
+    const char* CompositionKey() const {
+        return zhuyin_mode ? zhuyin.PinyinKey() : composition.Letters();
+    }
+    size_t CompositionChars() const {
+        return zhuyin_mode ? zhuyin.SymbolCount() : std::strlen(composition.Letters());
+    }
+    void ClearComposition() {
+        composition.Clear();
+        zhuyin.Clear();
+    }
+    std::string_view NextCandidate(size_t& cursor) const {
+        return zhuyin_mode ? zhuyin.NextCandidate(cursor) : composition.NextCandidate(cursor, chinese);
+    }
 };
 
 static void PinyinTextareaEvent(lv_event_t* event) {
@@ -242,7 +262,15 @@ void ScreenPinyinInput::FormatCandidate(std::string_view word, char (&text)[257]
 
 void ScreenPinyinInput::Refresh() {
     std::fill(std::begin(visible), std::end(visible), std::string_view{});
-    if (!ready || !composition.Letters()[0]) {
+    if (!ready || !CompositionPending()) {
+        lv_obj_add_flag(candidates, LV_OBJ_FLAG_HIDDEN);
+        Resize(0);
+        changed_after_submit = EpdGetStats().submitted;
+        return;
+    }
+    // 注音模式無中文候選時（僅聲母、無效音節組合）不顯示空候選列。
+    size_t peek = pages.back();
+    if (NextCandidate(peek).empty()) {
         lv_obj_add_flag(candidates, LV_OBJ_FLAG_HIDDEN);
         Resize(0);
         changed_after_submit = EpdGetStats().submitted;
@@ -268,7 +296,7 @@ void ScreenPinyinInput::Refresh() {
     size_t cursor = pages.back();
     for (size_t i = 0; i < kVisibleCandidates; ++i) {
         const size_t start = cursor;
-        const auto word = composition.NextCandidate(cursor, chinese);
+        const auto word = NextCandidate(cursor);
         if (word.empty()) {
             break;
         }
@@ -314,7 +342,7 @@ void ScreenPinyinInput::Refresh() {
     next_cursor = cursor;
     size_t test = cursor;
     const bool disable_previous = pages.size() <= 1;
-    const bool disable_next = composition.NextCandidate(test, chinese).empty();
+    const bool disable_next = NextCandidate(test).empty();
     changed |= lv_obj_has_state(previous, LV_STATE_DISABLED) != disable_previous ||
                lv_obj_has_state(next, LV_STATE_DISABLED) != disable_next ||
                lv_obj_get_height(candidates) != row_height + border;
@@ -330,12 +358,12 @@ void ScreenPinyinInput::Refresh() {
 void ScreenPinyinInput::Query() {
     ready = false;
     pages.assign(1, 0);
-    if (!composition.Letters()[0]) {
+    if (!CompositionPending()) {
         Refresh();
     }
     {
         std::lock_guard<std::mutex> lock(lookup->mutex);
-        std::strcpy(lookup->key, composition.Letters());
+        std::strcpy(lookup->key, CompositionKey());
         for (char* c = lookup->key; *c; ++c) {
             if (*c >= 'A' && *c <= 'Z') {
                 *c += 'a' - 'A';
@@ -370,9 +398,9 @@ bool ScreenPinyinInput::ViewReady() const {
 }
 
 void ScreenPinyinInput::CheckCursor() {
-    if (composition.Letters()[0] && lv_textarea_get_cursor_pos(textarea) !=
-        composition_start + static_cast<int32_t>(std::strlen(composition.Letters()))) {
-        composition.Clear();
+    if (CompositionPending() && lv_textarea_get_cursor_pos(textarea) !=
+        composition_start + static_cast<int32_t>(CompositionChars())) {
+        ClearComposition();
         Query();
     }
 }
@@ -405,7 +433,7 @@ bool ScreenPinyinInput::Insert(const char* text) {
 
 bool ScreenPinyinInput::ReplaceComposition(const char* text) {
     const char* current = lv_textarea_get_text(textarea);
-    const uint32_t letters = std::strlen(composition.Letters());
+    const uint32_t letters = CompositionChars();
     const uint32_t count = PinyinTextLength(current);
     const uint32_t limit = lv_textarea_get_max_length(textarea);
     if (count < letters || (limit && count - letters + PinyinTextLength(text) > limit)) {
@@ -428,6 +456,7 @@ bool ScreenPinyinInput::ReplaceComposition(const char* text) {
         return false;
     }
     composition.Clear();
+    zhuyin.Clear();
     ready = false;
     Refresh();
     return true;
@@ -438,7 +467,7 @@ void ScreenPinyinInput::Select(size_t index) {
         return;
     }
     CheckCursor();
-    if (!composition.Letters()[0]) {
+    if (!CompositionPending()) {
         return;
     }
     char text[257];
@@ -447,18 +476,49 @@ void ScreenPinyinInput::Select(size_t index) {
 }
 
 void ScreenPinyinInput::UpdateLanguageKey() {
-    ScreenKeyboardSetLanguageKey(keyboard, chinese ? LangString_PINYIN_MODE_KEY : (uppercase ? "ABC" : "abc"),
-                                 uppercase, [](void* context) {
+    ScreenKeyboardLanguageKey key;
+    key.tall = LangIsTraditional();
+    key.uppercase = uppercase;
+    key.switch_language = [](void* context) {
         static_cast<ScreenPinyinInput*>(context)->SwitchLanguage();
-    });
+    };
+    if (zhuyin_mode) {
+        key.label = LangString_IME_MODE_ZHUYIN;
+        key.zhuyin_layout = true;
+        key.alt_label = LangString_IME_MODE_PINYIN;
+        key.switch_alt = [](void* context) {
+            static_cast<ScreenPinyinInput*>(context)->SwitchToPinyin();
+        };
+    } else if (chinese) {
+        key.label = LangIsTraditional() ? LangString_IME_MODE_PINYIN : LangString_PINYIN_MODE_KEY;
+    } else {
+        key.label = uppercase ? "ABC" : "abc";
+    }
+    ScreenKeyboardSetLanguageKey(keyboard, key);
 }
 
 void ScreenPinyinInput::SwitchLanguage() {
     if (static_cast<int32_t>(EpdGetStats().completed - changed_after_submit) <= 0) {
         return;
     }
-    composition.Clear();
-    if (chinese) {
+    ClearComposition();
+    if (LangIsTraditional()) {
+        // zh-TW 循环：注音 → 拼音 → abc → ABC → 注音
+        if (zhuyin_mode) {
+            zhuyin_mode = false;
+            chinese = true;
+            uppercase = false;
+        } else if (chinese) {
+            chinese = false;
+            uppercase = false;
+        } else if (!uppercase) {
+            uppercase = true;
+        } else {
+            zhuyin_mode = true;
+            chinese = true;
+            uppercase = false;
+        }
+    } else if (chinese) {
         chinese = false;
         uppercase = false;
     } else if (!uppercase) {
@@ -471,28 +531,49 @@ void ScreenPinyinInput::SwitchLanguage() {
     UpdateLanguageKey();
 }
 
+void ScreenPinyinInput::SwitchToPinyin() {
+    if (!zhuyin_mode || static_cast<int32_t>(EpdGetStats().completed - changed_after_submit) <= 0) {
+        return;
+    }
+    ClearComposition();
+    zhuyin_mode = false;
+    chinese = true;
+    uppercase = false;
+    Query();
+    UpdateLanguageKey();
+}
+
 void ScreenPinyinInput::Keyboard(ScreenKeyboardEvent event, const char* text) {
     if (event == ScreenKeyboardEvent::kLayout) {
         return;
     }
     CheckCursor();
-    const bool pending = composition.Letters()[0] != '\0';
+    const bool pending = CompositionPending();
     if (event == ScreenKeyboardEvent::kBackspace) {
         backspace_composition = pending;
-        lv_textarea_delete_char(textarea);
+        if (zhuyin_mode) {
+            // 一声标记不占显示字元，退格越过它时不删输入框字元。
+            if (!pending || zhuyin.Backspace()) {
+                lv_textarea_delete_char(textarea);
+            }
+        } else {
+            lv_textarea_delete_char(textarea);
+            if (pending) {
+                composition.Backspace();
+            }
+        }
         if (pending) {
-            composition.Backspace();
             Query();
         }
     } else if (event == ScreenKeyboardEvent::kClear) {
         if (pending || backspace_composition) {
-            for (size_t i = 0; i < std::strlen(composition.Letters()); ++i) {
+            for (size_t i = 0; i < CompositionChars(); ++i) {
                 lv_textarea_delete_char(textarea);
             }
         } else {
             lv_textarea_set_text(textarea, "");
         }
-        composition.Clear();
+        ClearComposition();
         Query();
     } else if (event == ScreenKeyboardEvent::kConfirm) {
         if (pending && !ViewReady()) {
@@ -507,6 +588,44 @@ void ScreenPinyinInput::Keyboard(ScreenKeyboardEvent event, const char* text) {
         }
         confirm();
     } else if (event == ScreenKeyboardEvent::kInsert) {
+        if (zhuyin_mode) {
+            const int code = ZhuyinSymbolCode(text);
+            if (code >= 0) {
+                const bool was_empty = zhuyin.Empty();
+                const int32_t start = lv_textarea_get_cursor_pos(textarea);
+                const auto result = code >= 37 ? zhuyin.TypeTone(static_cast<uint8_t>(code - 37))
+                                               : zhuyin.TypeSymbol(static_cast<uint8_t>(code));
+                if (result == ZhuyinComposition::Result::kFull) {
+                    ScreenShowToast(LangString_ZHUYIN_TOO_LONG);
+                    return;
+                }
+                if (result != ZhuyinComposition::Result::kAccepted) {
+                    return;
+                }
+                if (!Insert(text)) {
+                    zhuyin.Backspace();
+                    return;
+                }
+                if (was_empty) {
+                    composition_start = start;
+                }
+                Query();
+            } else if (std::strcmp(text, " ") == 0) {
+                // 空格：一声结束目前音节；无未结束音节时选第一候选。
+                if (zhuyin.FinalizeFirstTone()) {
+                    Query();
+                } else if (pending) {
+                    Select(0);
+                } else {
+                    Insert(text);
+                }
+            } else {
+                ClearComposition();
+                Refresh();
+                Insert(text);
+            }
+            return;
+        }
         const bool letter = text[0] && !text[1] &&
             ((text[0] >= 'a' && text[0] <= 'z') || (text[0] >= 'A' && text[0] <= 'Z'));
         if (letter) {
@@ -543,6 +662,7 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
     state->lookup = std::make_shared<PinyinLookupSession>();
     state->textarea = textarea;
     state->confirm = confirm;
+    state->zhuyin_mode = LangIsTraditional();  // zh-TW 搜尋預設注音
     auto* root = lv_obj_create(parent);
     std::unique_ptr<lv_obj_t, decltype(&lv_obj_delete)> guard(root, &lv_obj_delete);
     state->root = root;
@@ -654,12 +774,15 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
             status = input->lookup->status;
         }
         const bool valid = status == PinyinDictionary::Result::Ready &&
-                           input->composition.SetCandidates({data ? data.get() : "", bytes});
+                           (input->zhuyin_mode
+                                ? input->zhuyin.SetCandidates({data ? data.get() : "", bytes})
+                                : input->composition.SetCandidates({data ? data.get() : "", bytes}));
         if (!valid) {
             if (status == PinyinDictionary::Result::Ready && !input->dictionary_warning) {
                 ESP_LOGE(TAG, "operation=lookup_dictionary stage=validate result=invalid");
             }
             input->composition.SetCandidates({});
+            input->zhuyin.SetCandidates({});
             if (!input->dictionary_warning && !SdAccessIsQuiescing()) {
                 input->dictionary_warning = true;
                 ScreenShowToast(LangString_PINYIN_DICT_UNAVAILABLE);
@@ -683,12 +806,16 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
 }
 
 lv_coord_t ScreenPinyinInputPreferredHeight() {
-    return ScreenKeyboardPreferredHeight() + UiSy(8) + UiSy(12);
+    // zh-TW 預設注音且模式切換不改變面板高度，避免書架遮罩區與鍵盤錯位。
+    const lv_coord_t keyboard =
+        LangIsTraditional() ? ScreenKeyboardTallPreferredHeight() : ScreenKeyboardPreferredHeight();
+    return keyboard + UiSy(8) + UiSy(12);
 }
 
 void ScreenPinyinInputClear(lv_obj_t* keyboard) {
     auto* input = static_cast<ScreenPinyinInput*>(lv_obj_get_user_data(keyboard));
     input->composition.Clear();
+    input->zhuyin.Clear();
     input->backspace_composition = false;
     lv_textarea_set_text(input->textarea, "");
     input->Query();

@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <new>
 #include "assets/lang_bluetooth.h"
+#include "assets/lang_config.h"
+#include "infra/ime/zh_TW/zhuyin_table.h"
 #include "ui/common/widgets/screen_keyboard.h"
 #include "ui/common/drawing/adapter/epd_refresh.h"
 #include "ui/common/drawing/font/ui_fonts.h"
@@ -9,22 +11,24 @@
 #include "ui/common/drawing/ui_scale.h"
 #include "ui/common/drawing/ui_theme.h"
 
-enum class ScreenKeyboardKbMode : uint8_t { kEn = 0, kSym = 1, kMore = 2 };  // 英文、数字符号、扩展符号
-static constexpr int kKbCols = 10;                                           // 每行键位上限
-static constexpr int kKbRows = 4;                                            // 固定四行
-static constexpr int kKbKeysCap = kKbCols * kKbRows;                         // 键位容量
-static constexpr lv_coord_t kKbGap = UiSx(7);                                // 按键间距
+enum class ScreenKeyboardKbMode : uint8_t { kEn = 0, kSym = 1, kMore = 2, kZhuyin = 3 };  // 英文、数字符号、扩展符号、注音
+static constexpr int kKbColsMax = 11;                                                     // 每行键位上限（注音 11 栏）
+static constexpr int kKbRowsMax = 5;                                                      // 行数上限（注音含功能列）
+static constexpr int kKbKeysCap = kKbColsMax * kKbRowsMax;                                // 键位容量
+static constexpr lv_coord_t kKbGap = UiSx(7);                                             // 按键间距
 
 enum class ScreenKeyboardKbAction : uint8_t {
     kChar = 0,   // 输入字符
     kBackspace,  // 删除末尾字符
-    kLanguage,   // 切换输入语言
+    kLanguage,   // 切换输入语言（循环）
+    kAltLanguage,  // 直接切换到另一输入模式（注音布局的「拼音」键）
     kShift,      // 切换大小写
-    kModeEn,     // 切换英文
+    kModeEn,     // 切换英文（注音布局时回到注音）
     kModeSym,    // 切换数字与常用符号
     kModeMore,   // 切换扩展符号
     kConfirm,    // 确认当前输入
     kSpace,      // 输入空格
+    kClearKey,   // 清除键（注音布局）
     kEmpty,      // 不创建按键
 };
 
@@ -48,13 +52,23 @@ struct ScreenKeyboardKeyboard {
     lv_obj_t* keys[kKbKeysCap] = {};                                         // 按键对象。
     ScreenKeyboardKbMode mode = ScreenKeyboardKbMode::kEn;                   // 当前字符布局。
     const char* language_label = nullptr;  // 可选语言键文案，由语言资源或静态字符串持有
+    const char* alt_label = nullptr;       // 注音布局直接切换键文案
     void (*switch_language)(void*) = nullptr;  // 使用原调用方上下文
+    void (*switch_alt)(void*) = nullptr;       // 直接切换回调
+    bool zhuyin_layout = false;  // 注音布局启用中（符号模式返回注音而非英文）
+    bool tall = false;           // 注音键盘高度（16/40）
     bool upper = false;                                                      // 大写状态。
     lv_timer_t* timer = nullptr;                                             // 按下反馈计时器。
     ScreenKeyboardKeyFeedback key_feedback[kKbKeysCap];                      // 各键落墨状态。
     ScreenKeyboardKbAction pending_action = ScreenKeyboardKbAction::kEmpty;  // 待反馈完成的操作。
     ScreenKeyboardCallback callback = nullptr;                               // 输入事件回调。
     void* context = nullptr;                                                 // 调用方上下文。
+    int Cols() const {
+        return mode == ScreenKeyboardKbMode::kZhuyin ? 11 : 10;
+    }
+    int Rows() const {
+        return mode == ScreenKeyboardKbMode::kZhuyin ? 5 : 4;
+    }
     void Stop();
     void Tick();
     void Feedback(lv_event_t* e);
@@ -143,36 +157,70 @@ void ScreenKeyboardKeyboard::Fill(ScreenKeyboardKbKeyDesc out[kKbKeysCap]) {
     for (int i = 0; i < kKbKeysCap; ++i) {
         out[i] = {"", ScreenKeyboardKbAction::kEmpty};
     }
-    auto put = [&](int index, const char* label, ScreenKeyboardKbAction action) { out[index] = {label, action}; };
+    const int cols = Cols();
+    auto put = [&](int row, int col, const char* label, ScreenKeyboardKbAction action) {
+        out[row * cols + col] = {label, action};
+    };
     auto chars = [&](int row, const char* text) {
         static char labels[kKbKeysCap][2];
-        for (int c = 0; text[c] != '\0' && c < kKbCols; ++c) {
-            const int index = row * kKbCols + c;
+        for (int c = 0; text[c] != '\0' && c < cols; ++c) {
+            const int index = row * cols + c;
             labels[index][0] = text[c];
             labels[index][1] = '\0';
-            put(index, labels[index], ScreenKeyboardKbAction::kChar);
+            put(row, c, labels[index], ScreenKeyboardKbAction::kChar);
         }
     };
-    if (mode == ScreenKeyboardKbMode::kEn) {
+    if (mode == ScreenKeyboardKbMode::kZhuyin) {
+        // 大千式注音排列：11 栏 × 4 列符號 + 功能列。代碼見 zhuyin_table.h，
+        // 聲調以 37+ 代碼表示（ˊ=37 ˇ=38 ˋ=39 ˙=40）。
+        static constexpr int8_t kZhuyinGrid[4][11] = {
+            {0, 4, 38, 39, 14, 37, 40, 24, 28, 32, 36},   // ㄅ ㄉ ˇ ˋ ㄓ ˊ ˙ ㄚ ㄞ ㄢ ㄦ
+            {1, 5, 8, 11, 15, 18, 21, 25, 29, 33, -1},    // ㄆ ㄊ ㄍ ㄐ ㄔ ㄗ ㄧ ㄛ ㄟ ㄣ ⌫
+            {2, 6, 9, 12, 16, 19, 22, 26, 30, 35, -2},    // ㄇ ㄋ ㄎ ㄑ ㄕ ㄘ ㄨ ㄜ ㄠ ㄥ 清除
+            {3, 7, 10, 13, 17, 20, 23, 27, 31, 34, -3},   // ㄈ ㄌ ㄏ ㄒ ㄖ ㄙ ㄩ ㄝ ㄡ ㄤ ✓
+        };
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 11; ++c) {
+                const int8_t code = kZhuyinGrid[r][c];
+                if (code >= 37) {
+                    put(r, c, kZhuyinToneUtf8[code - 37], ScreenKeyboardKbAction::kChar);
+                } else if (code >= 0) {
+                    put(r, c, kZhuyinSymbolUtf8[code], ScreenKeyboardKbAction::kChar);
+                } else if (code == -1) {
+                    put(r, c, "", ScreenKeyboardKbAction::kBackspace);
+                } else if (code == -2) {
+                    put(r, c, LangString_IME_CLEAR_KEY, ScreenKeyboardKbAction::kClearKey);
+                } else {
+                    put(r, c, "", ScreenKeyboardKbAction::kConfirm);
+                }
+            }
+        }
+        put(4, 0, language_label ? language_label : "", ScreenKeyboardKbAction::kLanguage);
+        put(4, 1, "?123", ScreenKeyboardKbAction::kModeSym);
+        put(4, 2, LangString_BT_HID_SPACE, ScreenKeyboardKbAction::kSpace);
+        if (alt_label != nullptr) {
+            put(4, 3, alt_label, ScreenKeyboardKbAction::kAltLanguage);
+        }
+    } else if (mode == ScreenKeyboardKbMode::kEn) {
         chars(0, upper ? "QWERTYUIOP" : "qwertyuiop");
         chars(1, upper ? "ASDFGHJKL" : "asdfghjkl");
         chars(2, upper ? " ZXCVBNM" : " zxcvbnm");
-        put(20, language_label ? language_label : "",
+        put(2, 0, language_label ? language_label : "",
             language_label ? ScreenKeyboardKbAction::kLanguage : ScreenKeyboardKbAction::kShift);
-        put(28, "", ScreenKeyboardKbAction::kBackspace);
-        put(30, "?123", ScreenKeyboardKbAction::kModeSym);
-        put(31, LangString_BT_HID_SPACE, ScreenKeyboardKbAction::kSpace);
-        put(32, "", ScreenKeyboardKbAction::kConfirm);
+        put(2, 8, "", ScreenKeyboardKbAction::kBackspace);
+        put(3, 0, "?123", ScreenKeyboardKbAction::kModeSym);
+        put(3, 1, LangString_BT_HID_SPACE, ScreenKeyboardKbAction::kSpace);
+        put(3, 2, "", ScreenKeyboardKbAction::kConfirm);
     } else {
         const bool more = mode == ScreenKeyboardKbMode::kMore;
         chars(0, more ? "[]{}<>^*+=" : "1234567890");
         chars(1, more ? "_\\|~\x60%" : "-/:;()$&@");
         chars(2, ".,?!'\"#");
-        put(27, "", ScreenKeyboardKbAction::kBackspace);
-        put(30, "abc", ScreenKeyboardKbAction::kModeEn);
-        put(31, more ? "123" : "#+=", more ? ScreenKeyboardKbAction::kModeSym : ScreenKeyboardKbAction::kModeMore);
-        put(32, LangString_BT_HID_SPACE, ScreenKeyboardKbAction::kSpace);
-        put(33, "", ScreenKeyboardKbAction::kConfirm);
+        put(2, 7, "", ScreenKeyboardKbAction::kBackspace);
+        put(3, 0, zhuyin_layout && language_label ? language_label : "abc", ScreenKeyboardKbAction::kModeEn);
+        put(3, 1, more ? "123" : "#+=", more ? ScreenKeyboardKbAction::kModeSym : ScreenKeyboardKbAction::kModeMore);
+        put(3, 2, LangString_BT_HID_SPACE, ScreenKeyboardKbAction::kSpace);
+        put(3, 3, "", ScreenKeyboardKbAction::kConfirm);
     }
 }
 
@@ -187,6 +235,9 @@ void ScreenKeyboardKeyboard::Pressed(lv_event_t* e) {
         case ScreenKeyboardKbAction::kBackspace:
             callback(ScreenKeyboardEvent::kBackspace, "", context);
             break;
+        case ScreenKeyboardKbAction::kClearKey:
+            callback(ScreenKeyboardEvent::kClear, "", context);
+            break;
         case ScreenKeyboardKbAction::kSpace:
             callback(ScreenKeyboardEvent::kInsert, " ", context);
             break;
@@ -196,6 +247,8 @@ void ScreenKeyboardKeyboard::Pressed(lv_event_t* e) {
             }
             break;
         case ScreenKeyboardKbAction::kShift:
+        case ScreenKeyboardKbAction::kLanguage:
+        case ScreenKeyboardKbAction::kAltLanguage:
         case ScreenKeyboardKbAction::kModeEn:
         case ScreenKeyboardKbAction::kModeSym:
         case ScreenKeyboardKbAction::kModeMore:
@@ -223,12 +276,17 @@ void ScreenKeyboardKeyboard::Apply(ScreenKeyboardKbAction action) {
                 switch_language(context);
             }
             break;
+        case ScreenKeyboardKbAction::kAltLanguage:
+            if (switch_alt) {
+                switch_alt(context);
+            }
+            break;
         case ScreenKeyboardKbAction::kShift:
             upper = !upper;
             Rebuild();
             break;
         case ScreenKeyboardKbAction::kModeEn:
-            mode = ScreenKeyboardKbMode::kEn;
+            mode = zhuyin_layout ? ScreenKeyboardKbMode::kZhuyin : ScreenKeyboardKbMode::kEn;
             Rebuild();
             break;
         case ScreenKeyboardKbAction::kModeSym:
@@ -287,20 +345,27 @@ void ScreenKeyboardKeyboard::Layout() {
     }
     const int w = lv_obj_get_content_width(root);
     const int h = lv_obj_get_content_height(root);
-    const int key_h = (h - kKbGap * (kKbRows - 1)) / kKbRows;
+    const int cols = Cols();
+    const int rows = Rows();
+    const int key_h = (h - kKbGap * (rows - 1)) / rows;
     if (w <= 0 || key_h <= 0) {
         return;
     }
-    for (int r = 0; r < kKbRows; ++r) {
+    const bool zhuyin = mode == ScreenKeyboardKbMode::kZhuyin;
+    for (int r = 0; r < rows; ++r) {
         int count = 0;
-        int weights[kKbCols] = {};
+        int weights[kKbColsMax] = {};
         int total = 0;
-        for (int c = 0; c < kKbCols; ++c) {
-            if (keys[r * kKbCols + c] == nullptr) {
+        for (int c = 0; c < cols; ++c) {
+            if (keys[r * cols + c] == nullptr) {
                 break;
             }
             int weight = 100;
-            if (r == 2 && mode == ScreenKeyboardKbMode::kEn && (c == 0 || c == 8)) {
+            if (zhuyin) {
+                if (r == 4) {
+                    weight = c == 2 ? 480 : c == 3 ? 200 : 170;
+                }
+            } else if (r == 2 && mode == ScreenKeyboardKbMode::kEn && (c == 0 || c == 8)) {
                 weight = 148;
             } else if (r == 2 && c == 7 && mode != ScreenKeyboardKbMode::kEn) {
                 weight = 148;
@@ -314,7 +379,7 @@ void ScreenKeyboardKeyboard::Layout() {
         if (count == 0) {
             continue;
         }
-        const bool inset = r == 1 || (r == 2 && mode != ScreenKeyboardKbMode::kEn);
+        const bool inset = !zhuyin && (r == 1 || (r == 2 && mode != ScreenKeyboardKbMode::kEn));
         const int row_w = inset ? w * 905 / 1000 : w;
         const int usable = row_w - kKbGap * (count - 1);
         if (usable <= 0) {
@@ -324,7 +389,7 @@ void ScreenKeyboardKeyboard::Layout() {
         for (int c = 0; c < count; ++c) {
             const int left = usable * sum / total;
             sum += weights[c];
-            lv_obj_t* key = keys[r * kKbCols + c];
+            lv_obj_t* key = keys[r * cols + c];
             lv_obj_set_size(key, usable * sum / total - left, key_h);
             lv_obj_set_pos(key, (w - row_w) / 2 + left + c * kKbGap, r * (key_h + kKbGap));
         }
@@ -342,7 +407,7 @@ void ScreenKeyboardKeyboard::Rebuild() {
         keys[i] = nullptr;
     }
 
-    const int nkeys = kKbKeysCap;
+    const int nkeys = Cols() * Rows();
 
     ScreenKeyboardKbKeyDesc layout[kKbKeysCap];
     Fill(layout);
@@ -372,11 +437,12 @@ void ScreenKeyboardKeyboard::Rebuild() {
         lv_obj_set_user_data(btn, reinterpret_cast<void*>(static_cast<uintptr_t>(d.action)));
         // 输入键按下即上屏；切 英/符/大小写 仍 CLICKED，防止重建时销毁按中的键
         if (d.action == ScreenKeyboardKbAction::kChar || d.action == ScreenKeyboardKbAction::kSpace ||
-            d.action == ScreenKeyboardKbAction::kBackspace) {
+            d.action == ScreenKeyboardKbAction::kBackspace || d.action == ScreenKeyboardKbAction::kClearKey) {
             lv_obj_add_event_cb(
                 btn, [](lv_event_t* e) { static_cast<ScreenKeyboardKeyboard*>(lv_event_get_user_data(e))->Pressed(e); },
                 LV_EVENT_PRESSED, this);
-        } else if (d.action == ScreenKeyboardKbAction::kLanguage || d.action == ScreenKeyboardKbAction::kShift ||
+        } else if (d.action == ScreenKeyboardKbAction::kLanguage ||
+                   d.action == ScreenKeyboardKbAction::kAltLanguage || d.action == ScreenKeyboardKbAction::kShift ||
                    d.action == ScreenKeyboardKbAction::kModeEn ||
                    d.action == ScreenKeyboardKbAction::kModeSym || d.action == ScreenKeyboardKbAction::kModeMore ||
                    d.action == ScreenKeyboardKbAction::kConfirm) {
@@ -415,6 +481,11 @@ void ScreenKeyboardKeyboard::Rebuild() {
 lv_coord_t ScreenKeyboardPreferredHeight() {
     auto* display = lv_display_get_default();
     return lv_display_get_vertical_resolution(display) * 13 / 40;
+}
+
+lv_coord_t ScreenKeyboardTallPreferredHeight() {
+    auto* display = lv_display_get_default();
+    return lv_display_get_vertical_resolution(display) * 16 / 40;
 }
 
 lv_obj_t* ScreenKeyboardCreate(lv_obj_t* parent, ScreenKeyboardCallback callback, void* context) {
@@ -460,6 +531,9 @@ void ScreenKeyboardReset(lv_obj_t* root) {
     auto* kb = static_cast<ScreenKeyboardKeyboard*>(lv_obj_get_user_data(root));
     kb->mode = ScreenKeyboardKbMode::kEn;
     kb->upper = false;
+    kb->zhuyin_layout = false;
+    kb->tall = false;
+    lv_obj_set_height(kb->root, ScreenKeyboardPreferredHeight());
     kb->Rebuild();
 }
 
@@ -476,12 +550,16 @@ void ScreenKeyboardPause(lv_obj_t* root) {
     }
 }
 
-void ScreenKeyboardSetLanguageKey(lv_obj_t* keyboard, const char* label, bool uppercase,
-                                  void (*switch_language)(void*)) {
+void ScreenKeyboardSetLanguageKey(lv_obj_t* keyboard, const ScreenKeyboardLanguageKey& key) {
     auto* kb = static_cast<ScreenKeyboardKeyboard*>(lv_obj_get_user_data(keyboard));
-    kb->language_label = label;
-    kb->switch_language = switch_language;
-    kb->mode = ScreenKeyboardKbMode::kEn;
-    kb->upper = uppercase;
+    kb->language_label = key.label;
+    kb->alt_label = key.alt_label;
+    kb->switch_language = key.switch_language;
+    kb->switch_alt = key.switch_alt;
+    kb->zhuyin_layout = key.zhuyin_layout;
+    kb->tall = key.tall;
+    kb->mode = key.zhuyin_layout ? ScreenKeyboardKbMode::kZhuyin : ScreenKeyboardKbMode::kEn;
+    kb->upper = key.uppercase;
+    lv_obj_set_height(kb->root, key.tall ? ScreenKeyboardTallPreferredHeight() : ScreenKeyboardPreferredHeight());
     kb->Rebuild();
 }

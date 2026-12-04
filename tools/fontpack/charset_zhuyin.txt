@@ -1,0 +1,6 @@
+# Zhuyin (Bopomofo) symbols and tone marks for the zh-TW bookshelf-search
+# Zhuyin keyboard: U+3105-U+3129 plus U+02CA/U+02C7/U+02CB/U+02D9.
+# Merged at 25@2 and 30@2 only (key labels and composition display);
+# 30@4 emphasis is not used by the keyboard and would overflow the
+# font_data partition.
+ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦˊˇˋ˙
