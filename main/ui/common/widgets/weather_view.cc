@@ -74,9 +74,18 @@ void WeatherView_FormatLunarOrWeekday(char* out, size_t out_len, const char* lun
         return;
     }
     out[0] = '\0';
-    if (std::strcmp(LangCode, "zh-CN") == 0) {
+    if (LangIsChinese()) {
         if (lunar_zh != nullptr) {
             strlcpy(out, lunar_zh, out_len);
+            if (LangIsTraditional()) {
+                // 農曆文本來自簡體來源時，轉為繁體字形（腊→臘、闰→閏，皆為 3-byte UTF-8 可原地替換）
+                const char* pairs[][2] = {{"腊", "臘"}, {"闰", "閏"}};
+                for (const auto& pair : pairs) {
+                    for (char* p = out; (p = std::strstr(p, pair[0])) != nullptr; p += 3) {
+                        std::memcpy(p, pair[1], 3);
+                    }
+                }
+            }
         }
         return;
     }
@@ -98,7 +107,10 @@ const char* WeatherView_LocalizedPhenomText(const WeatherSnap& snap) {
     if (p == nullptr) {
         return snap.text;
     }
-    return (std::strcmp(LangCode, "zh-CN") == 0) ? p->zh : p->en_day;
+    if (LangIsTraditional()) {
+        return p->tw;
+    }
+    return LangIsChinese() ? p->zh : p->en_day;
 }
 
 void WeatherView_Refresh() {

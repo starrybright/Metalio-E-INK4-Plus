@@ -192,7 +192,10 @@
 #define BOARD_AP_SSID_PREFIX "Metalio"    // 文件传输热点名称前缀
 #define BOARD_WIFI_MAX_TX_POWER 48  // Wi-Fi 发射功率上限，0 不覆盖各模式原有配置，单位 0.25dBm
 
-#if CONFIG_PRODUCT_GLOBAL
+#if CONFIG_PRODUCT_GLOBAL && CONFIG_DEFAULT_LANGUAGE_ZH_TW
+#define BOARD_DEFAULT_LANGUAGE "zh-TW"  // 未保存语言偏好时的默认语言
+#define BOARD_CHAT_PROVIDER_DEFAULT 2   // 默认对话云服务：0百问、1小智、2网易
+#elif CONFIG_PRODUCT_GLOBAL
 #define BOARD_DEFAULT_LANGUAGE "en-US"  // 未保存语言偏好时的默认语言
 #define BOARD_CHAT_PROVIDER_DEFAULT 2   // 默认对话云服务：0百问、1小智、2网易
 #else

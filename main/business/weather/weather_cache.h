@@ -6,6 +6,7 @@ struct WeatherPhenom {
     const char* zh;        // 中文描述
     const char* en_day;    // 英文日间描述
     const char* en_night;  // 英文夜间描述
+    const char* tw;        // 繁體中文描述
 };
 
 struct WeatherSnap {

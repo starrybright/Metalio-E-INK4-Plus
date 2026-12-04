@@ -24,7 +24,22 @@ static bool IsCnNumeral(uint32_t cp) {
         case 0x767Eu:  // 百
         case 0x5343u:  // 千
         case 0x4E07u:  // 万
+        case 0x842Cu:  // 萬
+        case 0x5104u:  // 億
         case 0x4E24u:  // 两
+        case 0x5169u:  // 兩
+        case 0x62FEu:  // 拾
+        case 0x4F70u:  // 佰
+        case 0x4EDFu:  // 仟
+        case 0x58F9u:  // 壹
+        case 0x8CB3u:  // 貳
+        case 0x53C3u:  // 參
+        case 0x8086u:  // 肆
+        case 0x4F0Du:  // 伍
+        case 0x9678u:  // 陸
+        case 0x67D2u:  // 柒
+        case 0x634Cu:  // 捌
+        case 0x7396u:  // 玖
             return true;
         default:
             return false;
@@ -76,9 +91,12 @@ static bool IsChapterUnit(uint32_t cp) {
         case 0x7AE0u:  // 章
         case 0x56DEu:  // 回
         case 0x8282u:  // 节
+        case 0x7BC0u:  // 節
         case 0x8BB2u:  // 讲
+        case 0x8B1Bu:  // 講
         case 0x7BC7u:  // 篇
         case 0x8BDDu:  // 话
+        case 0x8A71u:  // 話
         case 0x96C6u:  // 集
             return true;
         default:
@@ -231,7 +249,8 @@ static size_t EnglishHeadingPrefixLen(const uint8_t* data, size_t len) {
 // 序章/楔子/番外…（整词前缀，后可接短副标题）
 static bool MatchSpecialHeading(const uint8_t* data, size_t len) {
     static const char* kWords[] = {"序章",   "序言", "楔子", "引子", "引言", "前言",     "绪论", "后记", "尾声", "终章",
-                                   "番外篇", "番外", "外传", "附录", "导读", "内容简介", "跋",   "序",   nullptr};
+                                   "番外篇", "番外", "外传", "附录", "导读", "内容简介", "跋",   "序",
+                                   "緒論",   "後記", "尾聲", "終章", "外傳", "附錄",     "導讀", "內容簡介", nullptr};
     for (int w = 0; kWords[w] != nullptr; ++w) {
         const char* kw = kWords[w];
         size_t kb = 0;

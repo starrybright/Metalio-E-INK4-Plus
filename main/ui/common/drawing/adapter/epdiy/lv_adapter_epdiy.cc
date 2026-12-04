@@ -463,7 +463,7 @@ static bool TryDecodeShutdownBuiltin(RasterImage& out) {
     extern const uint8_t zh_end[] asm("_binary_bg_shutdown_zh_a2i1_z_end");
     extern const uint8_t en_start[] asm("_binary_bg_shutdown_en_a2i1_z_start");
     extern const uint8_t en_end[] asm("_binary_bg_shutdown_en_a2i1_z_end");
-    const bool is_zh = std::strcmp(LangCode, "zh-CN") == 0;
+    const bool is_zh = LangIsChinese();
     const uint8_t* start = is_zh ? zh_start : en_start;
     const uint8_t* end = is_zh ? zh_end : en_end;
     uint32_t raw_size = 0;

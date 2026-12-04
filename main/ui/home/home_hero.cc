@@ -174,7 +174,7 @@ void HomeHero_ApplyWeatherUi() {
     if (HomeHero_State().kind == HeroKind::Slash) {
         if (HomeHero_State().lunar_lbl != nullptr) {
             char lunar[24] = {};
-            if (weather_ok && std::strcmp(LangCode, "zh-CN") == 0) {
+            if (weather_ok && LangIsChinese()) {
                 WeatherView_FormatLunarOrWeekday(lunar, sizeof(lunar), snap.lunar);
             }
             if (std::strcmp(lunar, HomeHero_State().last_lunar) != 0) {

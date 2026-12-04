@@ -30,6 +30,7 @@ extern const char* LangString_STORE_SIZE;
 extern const char* LangString_STORE_CATEGORY;
 extern const char* LangString_STORE_LANGUAGE;
 extern const char* LangString_STORE_LANGUAGE_ZH;
+extern const char* LangString_STORE_LANGUAGE_ZH_TW;
 extern const char* LangString_STORE_LANGUAGE_EN;
 extern const char* LangString_STORE_DESCRIPTION;
 extern const char* LangString_STORE_RELEASE_NOTES;

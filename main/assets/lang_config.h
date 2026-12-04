@@ -4,11 +4,11 @@
 
 #define LANG_DEFAULT_CODE BOARD_DEFAULT_LANGUAGE
 
-extern const char* LangCode;  // 当前 UI 语言码（zh-CN / en-US），可热切换
+extern const char* LangCode;  // 当前 UI 语言码（zh-CN / zh-TW / en-US），可热切换
 
 /**
  * @brief 切换 UI 语言并更新语言字符串指针
- * @param code "zh-CN" 或 "en-US"；其它值回退 en-US
+ * @param code "zh-CN"、"zh-TW"（含 zh-Hant 别名）或 "en-US"；其它值回退 en-US
  * @param persist true 时合并请求，异步写入 NVS ui/language
  * @note 写入失败保留当前语言及待保存请求，后续保存请求可重试。
  * @return 语言实际发生变化时为 true
@@ -17,6 +17,12 @@ bool LangSetLanguage(const char* code, bool persist = true);
 
 /** @brief 当前语言码，同 LangCode */
 const char* LangCurrent();
+
+/** @brief 当前 UI 语言是否為中文（zh-CN 或 zh-TW），內容/字型/農曆等二元判斷用 */
+bool LangIsChinese();
+
+/** @brief 当前 UI 语言是否為繁體中文（zh-TW） */
+bool LangIsTraditional();
 
 /** @brief 从 NVS 加载语言；无记录则用 LANG_DEFAULT_CODE */
 void LangInitFromNvs();
@@ -204,6 +210,7 @@ extern const char* LangString_SETTINGS_THEME_BORDER;
 extern const char* LangString_SETTINGS_THEME_SLASH;
 extern const char* LangString_SETTINGS_LANG_TITLE;
 extern const char* LangString_SETTINGS_LANG_ZH_CN;
+extern const char* LangString_SETTINGS_LANG_ZH_TW;
 extern const char* LangString_SETTINGS_LANG_EN_US;
 extern const char* LangString_SETTINGS_HAPTIC_TITLE;
 extern const char* LangString_SETTINGS_HAPTIC_INTENSITY_TITLE;
