@@ -70,6 +70,7 @@ def pack(source: Path, output: Path, catalog: Path) -> None:
     for language, values, name in (
         ("zh-CN", [strings[key][0] for key in keys], "ap_fileman.html.gz"),
         ("en-US", [strings[key][1] for key in keys], "ap_fileman_en.html.gz"),
+        ("zh-TW", [strings[key][2] for key in keys], "ap_fileman_tw.html.gz"),
     ):
         dictionary = json.dumps(values, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
         write(name, '<!DOCTYPE html><html lang="' + language + '"><head>'

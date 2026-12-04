@@ -23,6 +23,7 @@ static const SdLayoutDirectory kSdDirectories[] = {
     {SD_PATH_FONT_SRC, SD_APP_ROOT},
     {SD_PATH_FONTS_IME, SD_APP_ROOT},
     {SD_PATH_IME_ZH_CN, SD_PATH_FONTS_IME},
+    {SD_PATH_IME_ZH_TW, SD_PATH_FONTS_IME},
     {SD_PATH_APPS, SD_APP_ROOT},
     {SD_PATH_WALLPAPER, SD_APP_ROOT},
     {SD_PATH_TEMP, SD_APP_ROOT},
@@ -129,6 +130,7 @@ int SdEnsureUploadReadme(void) {
     // UTF-8 BOM；工具站 URL 来自 cloudzao_endpoints.c（开源版为空则写无链接说明）
     char zh[512];
     char en[640];
+    char tw[512];
     if (cloudzao_book_tools_url[0] != '\0') {
         snprintf(zh, sizeof(zh),
                  LangLiteral_SD_UPLOAD_CONVERSION_HINT_ZH,
@@ -136,16 +138,22 @@ int SdEnsureUploadReadme(void) {
         snprintf(en, sizeof(en),
                  LangLiteral_SD_UPLOAD_CONVERSION_HINT_EN,
                  cloudzao_book_tools_url);
+        snprintf(tw, sizeof(tw),
+                 LangLiteral_SD_UPLOAD_CONVERSION_HINT_TW,
+                 cloudzao_book_tools_url);
     } else {
         snprintf(zh, sizeof(zh),
                  LangLiteral_SD_UPLOAD_CONVERSION_HINT_NO_LINK_ZH);
         snprintf(en, sizeof(en),
                  LangLiteral_SD_UPLOAD_CONVERSION_HINT_NO_LINK_EN);
+        snprintf(tw, sizeof(tw),
+                 LangLiteral_SD_UPLOAD_CONVERSION_HINT_NO_LINK_TW);
     }
 
     const int zh_ok = SdWriteTextIfAbsent(SD_PATH_UPLOAD_README_ZH, zh, strlen(zh));
     const int en_ok = SdWriteTextIfAbsent(SD_PATH_UPLOAD_README_EN, en, strlen(en));
-    return (zh_ok && en_ok) ? 1 : 0;
+    const int tw_ok = SdWriteTextIfAbsent(SD_PATH_UPLOAD_README_TW, tw, strlen(tw));
+    return (zh_ok && en_ok && tw_ok) ? 1 : 0;
 }
 
 const char* SdWorkDirectory(SdWorkArea area) {

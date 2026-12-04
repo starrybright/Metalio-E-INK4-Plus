@@ -23,10 +23,10 @@ def read_catalog(source: Path, macro: str, columns: int) -> list[tuple[str, ...]
     return entries
 
 
-def web_strings(source: Path) -> dict[str, tuple[str, str]]:
+def web_strings(source: Path) -> dict[str, tuple[str, str, str]]:
     return {
-        "@@" + name + "@@": (ast.literal_eval(zh), ast.literal_eval(en))
-        for name, zh, en in read_catalog(source, "LANG_WEB_STRING_LIST", 2)
+        "@@" + name + "@@": (ast.literal_eval(zh), ast.literal_eval(en), ast.literal_eval(tw))
+        for name, zh, en, tw in read_catalog(source, "LANG_WEB_STRING_LIST", 3)
     }
 
 
@@ -35,10 +35,10 @@ def generate(source: Path, output: Path) -> None:
     for name, value in read_catalog(source, "LANG_EXTERNAL_LITERAL_LIST", 1):
         lines.append("#define LangLiteral_" + name + " " + value)
     lines.extend(["", "#ifdef EBOOK_EMULATOR"])
-    runtime = read_catalog(source, "LANG_STRING_LIST", 2)
-    for name, _, en in runtime:
+    runtime = read_catalog(source, "LANG_STRING_LIST", 3)
+    for name, _, en, _tw in runtime:
         lines.append("#define LangString_" + name + " " + en)
-    _, home_zh, home_en = next(entry for entry in runtime if entry[0] == "BOOK_TOC_HOME")
+    _, home_zh, home_en, _home_tw = next(entry for entry in runtime if entry[0] == "BOOK_TOC_HOME")
     lines.append("#define LangBookHomeLabel(chinese) ((chinese) ? " + home_zh + " : " + home_en + ")")
     lines.extend(["#endif", ""])
     content = "\n".join(lines)
