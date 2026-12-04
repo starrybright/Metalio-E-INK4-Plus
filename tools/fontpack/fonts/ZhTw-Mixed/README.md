@@ -2,7 +2,8 @@
 
 Built-in UI fontpack for the zh-TW firmware: Taipei Sans TC UI glyphs,
 Noto Emoji 30@2, Latin Modern Math 18/28/36@2, Traditional Chinese
-UI/dictionary glyphs, and MiSans Latin fallback glyphs.
+UI/dictionary glyphs, MiSans Latin fallback glyphs, and Zhuyin
+(Bopomofo) glyphs for the bookshelf-search keyboard.
 
 | Item | Detail |
 |---|---|
@@ -37,6 +38,10 @@ Additional glyphs merged after the base variants:
   partition budget (650 in `taipei` mode, 430 in `split` mode).
 - Latin/Greek/Cyrillic fallback glyphs (`charset_latin_fallback.txt`, 102
   codepoints the TC fonts do not cover) from MiSans Light/Semibold.
+- Zhuyin symbols and tone marks (`charset_zhuyin.txt`, U+3105–U+3129
+  plus U+02CA/U+02C7/U+02CB/U+02D9) at 25@2 and 30@2 for the
+  bookshelf-search Zhuyin keyboard; 30@4 is not used by the keyboard
+  and would overflow the partition.
 
 The 30@4 emphasis variant uses `charset_emphasis.txt` (UI catalog strings,
 Traditional Chinese UI chars, template glyphs in Big5, and all non-Han
