@@ -37,13 +37,38 @@ reset preferences.
 
 ## Fonts / 字型
 
-The flash fontpack includes every Traditional UI glyph plus the
-bookshelf-dictionary characters ranked highest by candidate frequency
-(25px complete for the shipped dictionary, 30px for the top subset).
-Rarer characters in book titles and candidates render through the SD
-extended-fonts pack when present. MiSans glyph shapes follow mainland
-conventions for shared code points; the pack solves missing-glyph
-(tofu) coverage, not regional glyph styling.
+The zh-TW build uses Taiwan typefaces in three roles:
+
+- **System UI**: Taipei Sans TC （台北黑體， JT Foundry) in the flash
+  fontpack — Regular at 25/30px, Bold for 30px emphasis. Taipei Sans
+  TC ships only Light/Regular/Bold, so Regular is the middle weight.
+  The shipped firmware uses Taipei Sans TC for all UI text
+  (`build_zh_tw_fontpack.sh taipei`). A `split` mode that renders the
+  30px body text in Source Han Sans TC Medium remains available in
+  the build script for anyone who prefers it; it changes only the
+  fontpack segment.
+- **General text reading**: Source Han Sans TC Medium （思源黑體 TC
+  Medium) reader fonts.
+- **Ebook reading**: Source Han Serif TC Medium （思源宋體 TC Medium)
+  reader fonts; `shseriftc-medium_40_2.ef` is the default reader font.
+
+The flash fontpack covers the full legacy UI charset at normal weight,
+every Traditional UI glyph, and the bookshelf-dictionary characters
+(25px and 30px complete for the shipped dictionary; 30px emphasis
+covers a frequency-ranked subset). At emphasis weight, 1,209
+simplified-only glyphs are omitted for partition space and fall back
+to the SD extended-fonts pack when present. Latin, Greek and Cyrillic
+glyphs the TC fonts lack (102 codepoints) are filled from MiSans.
+
+Reader fonts ship as SD packages: `.ef` sets (20–50px) under
+`metalio/e-ink/fonts/`, plus the source OTFs under
+`metalio/e-ink/fonts_ttf/` for vector loading at any size and for
+Settings → System font selection. Each `.ef` size holds ~29k glyphs
+(Big5 complete except ˍ‾∼, plus kana, bopomofo, CJK Ext-A and symbol
+blocks). `*_{size}_2.ef` reader fonts support same-size fallback to
+the SD extended-fonts pack. When the default Serif TC font is absent,
+the reader falls back to the legacy MiSans reader fonts, then to the
+built-in UI font. See `tools/epdfont/SourceHanTC/README.md`.
 
 ## Bookshelf search / 書架搜尋
 
