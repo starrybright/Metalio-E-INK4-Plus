@@ -54,6 +54,33 @@ extended-fonts pack (`metalio/e-ink/fonts/extended-fonts.fontpack`)
 when present; search itself works either way because selecting a
 candidate inserts its UTF-8 text.
 
+## Zhuyin input
+
+In zh-TW, bookshelf search defaults to a Zhuyin （注音， Dachen layout)
+keyboard. Zhuyin composition converts each syllable to its toneless
+pinyin key and queries this same dictionary, so no Zhuyin dictionary
+build is needed. The syllable table
+(`main/infra/ime/zh_TW/zhuyin_table.h`, 419 syllables) is generated
+from pypinyin data:
+
+```bash
+pip install pypinyin==0.55.0
+python3 tools/ime/zh_TW/build_zhuyin_table.py \
+    --dict pinyin-dictionary-tw.bin \
+    -o main/infra/ime/zh_TW/zhuyin_table.h
+```
+
+The generator verifies that every Chinese key in the dictionary
+segments into table syllables (last syllable may be a prefix key).
+Host tests cover the composition state machine, the full table
+round-trip, and end-to-end dictionary lookups:
+
+```bash
+g++ -std=c++17 -I main -o /tmp/test_zhuyin \
+    tools/ime/zh_TW/test_zhuyin_composition.cc
+/tmp/test_zhuyin pinyin-dictionary-tw.bin
+```
+
 ## Licensing
 
 Derived data: CC BY-SA 4.0 (wordfreq ranking) with MIT notices for the
