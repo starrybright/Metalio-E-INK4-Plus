@@ -412,10 +412,28 @@ epdfont_t* epdfont_open(const char* path) {
 
     const char* name = std::strrchr(path, '/');
     name = name ? name + 1 : path;
+    // 檔名尾綴 _{size}_2.ef（size 為 20–50 的 5 倍數）者，缺字時以同字號 SD 擴展字庫回退
     unsigned size = 0;
-    int end = 0;
-    if (bpp == 2 && std::sscanf(name, "misans_%u_2.ef%n", &size, &end) == 1 && end > 0 && name[end] == '\0' &&
-        size >= 20 && size <= 50 && size % 5 == 0) {
+    bool sized_ef = false;
+    const size_t name_len = std::strlen(name);
+    if (bpp == 2 && name_len > 6 && std::strcmp(name + name_len - 5, "_2.ef") == 0) {
+        const char* digits_end = name + name_len - 5;
+        const char* digits_begin = digits_end;
+        while (digits_begin > name && digits_begin[-1] >= '0' && digits_begin[-1] <= '9') {
+            --digits_begin;
+        }
+        if (digits_begin < digits_end && digits_begin > name && digits_begin[-1] == '_') {
+            unsigned parsed = 0;
+            for (const char* p = digits_begin; p < digits_end; ++p) {
+                parsed = parsed * 10 + static_cast<unsigned>(*p - '0');
+            }
+            if (parsed >= 20 && parsed <= 50 && parsed % 5 == 0) {
+                size = parsed;
+                sized_ef = true;
+            }
+        }
+    }
+    if (sized_ef) {
         const lv_font_t* extension = fontpack_lv_font_sd(static_cast<uint16_t>(size), bpp);
         if (extension) {
             f->fallback = *extension;
