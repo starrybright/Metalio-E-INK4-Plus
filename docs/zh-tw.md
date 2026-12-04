@@ -41,6 +41,25 @@ reset preferences.
 
 ## Fonts / 字型
 
+Font binaries are not stored in this branch; build them from the
+committed scripts before building firmware. The scripts download the
+pinned source fonts and verify SHA256:
+
+```bash
+cd tools/fontpack && ./build_zh_tw_fontpack.sh taipei   # UI fontpack
+cd tools/epdfont && ./build_zh_tw_reader_fonts.sh       # reader .ef sets
+```
+
+The UI fontpack build is deterministic: mode `taipei` produces
+5,226,260 bytes with SHA256
+`5460747a06fc49c1b3913f3d130f62393134f5675acd3d193bf7253dee6c632e`
+(21,361 glyphs) and installs it at `main/assets/fonts/font.fontpack`.
+Building firmware from a fresh checkout without this step would use
+the upstream fontpack and miss Traditional glyphs. The legacy MiSans
+TW fontpack can likewise be rebuilt with
+`tools/fontpack/build_misans_mixed.sh` (see
+`tools/fontpack/fonts/MiSans-Mixed/README.md`).
+
 The zh-TW build uses Taiwan typefaces in three roles:
 
 - **System UI**: Taipei Sans TC （台北黑體， JT Foundry) in the flash
