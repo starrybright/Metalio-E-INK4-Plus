@@ -1,9 +1,12 @@
 #pragma once
 
 #include <atomic>
+#include <mutex>
 #include <new>
+#include <string>
 #include <esp_log.h>
 #include "sdkconfig.h"
+#include "business/conversation/xiaozhi_url.h"
 #include "infra/network/cloud_configuration.h"
 #include "infra/network/endpoints/api_endpoints.h"
 #include "infra/storage/settings.h"
@@ -18,6 +21,8 @@ static_assert(BOARD_CHAT_PROVIDER_DEFAULT >= 0 && BOARD_CHAT_PROVIDER_DEFAULT < 
 inline std::atomic<ChatCloudProvider> ChatCloudDetailsaved{kChatCloudDefaultProvider};
 inline ChatCloudProvider ChatCloudDetailactive = kChatCloudDefaultProvider;
 inline std::atomic<bool> chat_cloud_detail_local_tts{true};
+inline std::mutex ChatCloudDetailxz_url_mutex;
+inline std::string ChatCloudDetailxz_ota_url;
 
 /** @brief 在内部 RAM 启动任务中加载云服务配置，须先于界面和网络任务执行 */
 inline void ChatCloudInitializeFromNvs() {
@@ -29,6 +34,8 @@ inline void ChatCloudInitializeFromNvs() {
     ChatCloudDetailsaved.store(provider, std::memory_order_release);
     chat_cloud_detail_local_tts.store(
         settings.GetBool(provider == ChatCloudProvider::Yunxin ? "yx_tts" : "xz_tts", true), std::memory_order_release);
+    std::lock_guard<std::mutex> lock(ChatCloudDetailxz_url_mutex);
+    ChatCloudDetailxz_ota_url = settings.GetString("xz_ota_url", "");
 }
 
 /** @brief 获取已成功保存的云服务选择 */
@@ -126,9 +133,61 @@ inline const char* ChatCloudYunxinToken() {
     return yunxin_token;
 }
 
+/** @brief 讀取已儲存的小智自架伺服器位址（空字串表示未設定，使用官方雲端） */
+inline std::string ChatCloudXiaozhiStoredOtaUrl() {
+    std::lock_guard<std::mutex> lock(ChatCloudDetailxz_url_mutex);
+    return ChatCloudDetailxz_ota_url;
+}
+
+/** @brief 取得小智實際生效的 OTA 位址：已儲存的自架位址，否則官方雲端 */
+inline std::string ChatCloudXiaozhiEffectiveOtaUrl() {
+    return XiaozhiEffectiveOtaUrl(ChatCloudXiaozhiStoredOtaUrl());
+}
+
+/** @brief 小智是否已設定自架伺服器位址 */
+inline bool ChatCloudXiaozhiUsesCustomOtaUrl() {
+    return XiaozhiOtaUrlIsCustom(ChatCloudXiaozhiStoredOtaUrl());
+}
+
+/**
+ * @brief 在内部 RAM 任务中保存小智自架伺服器位址
+ * @param url 已通過 XiaozhiOtaUrlValid 檢查的位址；空字串表示清除設定、回到官方雲端。
+ * @return 成功返回 true；成功後清除舊伺服器的工作階段設定，避免沿用失效憑證。
+ */
+inline bool ChatCloudSaveXiaozhiOtaUrl(const std::string& url) try {
+    if (!url.empty() && !XiaozhiOtaUrlValid(url)) {
+        return false;
+    }
+    Settings settings("chat_cloud", true);
+    if (!settings.SetString("xz_ota_url", url) || !settings.Commit()) {
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(ChatCloudDetailxz_url_mutex);
+        ChatCloudDetailxz_ota_url = url;
+    }
+    // 清除舊伺服器的工作階段設定；清除失敗不影響位址保存，查詢流程會再覆寫或清除。
+    for (const char* ns : {"xz_websocket", "xz_mqtt"}) {
+        Settings session(ns, true);
+        if (!session.EraseAll() || !session.Commit()) {
+            ESP_LOGW("ChatCloud", "operation=save_xz_url stage=clear_session result=failed");
+        }
+    }
+    return true;
+} catch (const std::bad_alloc&) {
+    ESP_LOGE("ChatCloud", "operation=save_xz_url result=no_memory");
+    return false;
+}
+
 /** @brief 获取当前兼容协议的配置更新入口 */
-inline const char* ChatCloudChatOtaUrl() {
-    return ChatCloudIsYunxin() ? yunxin_ota_url : xiaozhi_ota_url;
+inline std::string ChatCloudChatOtaUrl() {
+    if (ChatCloudIsYunxin()) {
+        return yunxin_ota_url;
+    }
+    if (ChatCloudIsXiaozhi()) {
+        return ChatCloudXiaozhiEffectiveOtaUrl();
+    }
+    return xiaozhi_ota_url;
 }
 
 /** @brief 为基础设施提供本次会话的产品配置快照，不记录凭据。 */

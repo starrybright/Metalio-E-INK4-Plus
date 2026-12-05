@@ -77,6 +77,7 @@ extern const char* LangString_CLOUD_WIFI_FAIL;
 extern const char* LangString_CLOUD_CELLULAR_NEED_WIFI;
 extern const char* LangString_DEVICE_ACTIVATE_FIRST;
 extern const char* LangString_XIAOZHI_ACTIVATE_FIRST;
+extern const char* LangString_XIAOZHI_ACTIVATE_SELF_HOSTED;
 extern const char* LangString_STORAGE_IO_ERROR;
 extern const char* LangString_AUDIO_SERVICE_NOT_READY;
 extern const char* LangString_AUDIO_CALLBACK_UNAVAILABLE;
