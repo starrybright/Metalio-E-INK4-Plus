@@ -140,21 +140,28 @@ static void RunTtsRequest(ConversationSettingsResult& result, bool enabled) {
 }
 
 static ConversationSettingsRequest SubmitSettings(ConversationSettingsOperation operation, bool enabled,
-                                                  ChatCloudProvider provider) try {
+                                                  ChatCloudProvider provider, std::string url = {}) try {
     std::lock_guard<std::mutex> lock(s_mutex);
-    auto& pending = operation == ConversationSettingsOperation::SaveProvider ? s_provider_request : s_request;
+    const bool storage_op = operation == ConversationSettingsOperation::SaveProvider ||
+                            operation == ConversationSettingsOperation::SaveXiaozhiUrl;
+    auto& pending = storage_op ? s_provider_request : s_request;
     const auto active = pending.lock();
     if (active && !active->completed.load(std::memory_order_acquire)) {
         return {};
     }
     auto result = std::make_shared<ConversationSettingsResult>();
     result->operation = operation;
-    const TaskDomain domain = operation == ConversationSettingsOperation::SaveProvider ? TaskDomain::Storage
+    const TaskDomain domain = storage_op ? TaskDomain::Storage
                               : ChatCloudUsesXiaozhiProtocol() ? TaskDomain::Voice : TaskDomain::NetworkIo;
-    if (!TaskExecutor::Schedule([result, enabled, provider] {
+    if (!TaskExecutor::Schedule([result, enabled, provider, url] {
         try {
             if (result->operation == ConversationSettingsOperation::SaveProvider) {
                 result->ok = ChatCloudSaveProvider(provider);
+                if (!result->ok) {
+                    std::snprintf(result->error, sizeof(result->error), "%s", LangString_SETTINGS_SCREEN_MARGIN_SAVE_FAILED);
+                }
+            } else if (result->operation == ConversationSettingsOperation::SaveXiaozhiUrl) {
+                result->ok = ChatCloudSaveXiaozhiOtaUrl(url);
                 if (!result->ok) {
                     std::snprintf(result->error, sizeof(result->error), "%s", LangString_SETTINGS_SCREEN_MARGIN_SAVE_FAILED);
                 }
@@ -170,7 +177,8 @@ static ConversationSettingsRequest SubmitSettings(ConversationSettingsOperation 
             ESP_LOGW(TAG, "operation=settings kind=%u result=failed", unsigned(result->operation));
         }
         result->completed.store(true, std::memory_order_release);
-        if (result->operation == ConversationSettingsOperation::SaveProvider && result->ok) {
+        if (result->ok && (result->operation == ConversationSettingsOperation::SaveProvider ||
+                           result->operation == ConversationSettingsOperation::SaveXiaozhiUrl)) {
             SystemRequestReboot();
         }
     }, domain)) {
@@ -193,6 +201,10 @@ ConversationSettingsRequest ConversationSettingsSaveTts(bool enabled) {
 
 ConversationSettingsRequest ConversationSettingsSaveProvider(ChatCloudProvider provider) {
     return SubmitSettings(ConversationSettingsOperation::SaveProvider, false, provider);
+}
+
+ConversationSettingsRequest ConversationSettingsSaveXiaozhiUrl(const std::string& url) {
+    return SubmitSettings(ConversationSettingsOperation::SaveXiaozhiUrl, false, kChatCloudDefaultProvider, url);
 }
 
 ConversationSettingsRequest ConversationSettingsCurrent() {
