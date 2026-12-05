@@ -828,14 +828,14 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_STORAGE_CAP_EXPORT, "容量：导出中，停用后可查看", "Capacity: exporting; disable to view", "容量：匯出中，停用後可檢視")                                                                                   \
     X(SETTINGS_STORAGE_CAP_FMT, "已用 %.1fGB / 总计 %.1fGB", "Used %.1fGB / Total %.1fGB", "已用 %.1fGB / 總計 %.1fGB")                                                                                                          \
     X(SETTINGS_STORAGE_CAP_FAIL, "容量：读取失败", "Capacity: read failed", "容量：讀取失敗")                                                                                                                \
-    X(SETTINGS_STORAGE_USB_OFF, "停用模拟 U 盘", "Disable USB disk", "停用模擬 U 盤")                                                                                                                       \
-    X(SETTINGS_STORAGE_USB_ON, "启用模拟 U 盘", "Enable USB disk", "啟用模擬 U 盤")                                                                                                                         \
-    X(SETTINGS_STORAGE_USB_DISABLED, "当前固件未启用模拟 U 盘", "USB disk not enabled in this firmware", "當前韌體未啟用模擬 U 盤")                                                                                   \
+    X(SETTINGS_STORAGE_USB_OFF, "停用模拟 U 盘", "Disable USB disk", "停用模擬隨身碟")                                                                                                                       \
+    X(SETTINGS_STORAGE_USB_ON, "启用模拟 U 盘", "Enable USB disk", "啟用模擬隨身碟")                                                                                                                         \
+    X(SETTINGS_STORAGE_USB_DISABLED, "当前固件未启用模拟 U 盘", "USB disk not enabled in this firmware", "當前韌體未啟用模擬隨身碟")                                                                                   \
     X(SETTINGS_STORAGE_USB_HINT_IDLE, "启用后电脑可以将本机识别为U盘",                                                                                                                     \
       "After enabling, a PC can see this device as a USB drive", "啟用後電腦可以將本機識別為隨身碟")                                                                                                                           \
     X(SETTINGS_STORAGE_USB_HINT_SWITCHING, "正在切换，请稍候…", "Switching, please wait…", "正在切換，請稍候…")                                                                                                 \
-    X(SETTINGS_STORAGE_USB_HINT_ENABLING, "正在启用模拟 U 盘…", "Enabling USB disk…", "正在啟用模擬 U 盤…")                                                                                                      \
-    X(SETTINGS_STORAGE_USB_HINT_DISABLING, "正在停用模拟 U 盘…", "Disabling USB disk…", "正在停用模擬 U 盤…")                                                                                                    \
+    X(SETTINGS_STORAGE_USB_HINT_ENABLING, "正在启用模拟 U 盘…", "Enabling USB disk…", "正在啟用模擬隨身碟…")                                                                                                      \
+    X(SETTINGS_STORAGE_USB_HINT_DISABLING, "正在停用模拟 U 盘…", "Disabling USB disk…", "正在停用模擬隨身碟…")                                                                                                    \
     X(SETTINGS_STORAGE_USB_HINT_HOST, "已启用，请在电脑访问，\n停用前请先弹出",                                                                                                            \
       "Enabled, open it on the PC\nEject before turning it off", "已啟用，請在電腦訪問，\n停用前請先彈出")                                                                                                                           \
     X(SETTINGS_STORAGE_USB_HINT_LOCAL, "已启用，主机未占用；点停用恢复 USB 调试",                                                                                                          \
@@ -843,14 +843,14 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_STORAGE_USB_HINT_ENABLE_FAIL, "启用失败，请检查 USB 线并重试",                                                                                                              \
       "Enable failed — check USB cable and retry", "啟用失敗，請檢查 USB 線並重試")                                                                                                                                         \
     X(SETTINGS_STORAGE_USB_HINT_DISABLE_FAIL, "停用失败，请先在电脑上弹出 U 盘",                                                                                                           \
-      "Disable failed — eject the disk on PC first", "停用失敗，請先在電腦上彈出 U 盤")                                                                                                                                       \
+      "Disable failed — eject the disk on PC first", "停用失敗，請先在電腦上彈出隨身碟")                                                                                                                                       \
     X(SETTINGS_STORAGE_USB_HINT_NO_SD, "未检测到内存卡", "No SD card detected", "未偵測到記憶體卡")                                                                                                            \
     X(SETTINGS_STORAGE_USB_HINT_FORMAT, "内存卡需要格式化 (FAT32)", "SD card needs formatting (FAT32)", "記憶體卡需要格式化 (FAT32)")                                                                                    \
-    X(SETTINGS_STORAGE_USB_HINT_HOST_BUSY, "操作失败，请先在电脑上弹出 U 盘", "Failed — eject the disk on PC first", "操作失敗，請先在電腦上彈出 U 盤")                                                                       \
+    X(SETTINGS_STORAGE_USB_HINT_HOST_BUSY, "操作失败，请先在电脑上弹出 U 盘", "Failed — eject the disk on PC first", "操作失敗，請先在電腦上彈出隨身碟")                                                                       \
     X(BT_MODE_TITLE, "模式切换", "Mode selection", "模式切換")                                                                                                                                         \
     X(BT_NAME_TITLE, "蓝牙名称", "Bluetooth name", "藍牙名稱")                                                                                                                                         \
-    X(BT_RESET_TITLE, "蓝牙复位", "Bluetooth reset", "藍牙復位")                                                                                                                                       \
-    X(BT_RESET_ACTION, "点击复位蓝牙芯片", "Tap to reset Bluetooth chip", "點選復位藍牙晶片")                                                                                                                  \
+    X(BT_RESET_TITLE, "蓝牙复位", "Bluetooth reset", "藍牙重設")                                                                                                                                       \
+    X(BT_RESET_ACTION, "点击复位蓝牙芯片", "Tap to reset Bluetooth chip", "點選重設藍牙晶片")                                                                                                                  \
     X(BT_CURRENT_MODE, "当前模式", "Current mode", "當前模式")                                                                                                                                         \
     X(BT_MODE1_DESC, "使用本机麦克风和扬声器", "Use the built-in microphone and speaker", "使用本機麥克風和喇叭")                                                                                                  \
     X(BT_MODE2_DESC, "连接蓝牙音箱或耳机播放声音", "Play audio through a Bluetooth speaker or headset", "連線藍牙音箱或耳機播放聲音")                                                                                    \
@@ -913,10 +913,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BT_UART_NOT_INIT, "UART 未初始化", "UART not initialized", "UART 未初始化")                                                                                                                           \
     X(BT_SWITCH_CALL, "切换通话模式...", "Switching to call mode...", "切換通話模式...")                                                                                                                      \
     X(BT_SWITCH_MUSIC, "切换音乐模式...", "Switching to music mode...", "切換音樂模式...")                                                                                                                    \
-    X(BT_PWR_RESET_OK, "蓝牙电源已复位", "BT power reset", "藍牙電源已復位")                                                                                                                                 \
-    X(BT_PWR_RESETTING, "正在复位，请稍候...", "Resetting, please wait...", "正在復位，請稍候...")                                                                                                                \
-    X(BT_PWR_RESET_RECONNECT, "已复位，正在重新连接...", "Reset complete, reconnecting...", "已復位，正在重新連線...")                                                                                                \
-    X(BT_PWR_RESET_FAILED, "复位失败，请重试", "Reset failed, please retry", "復位失敗，請重試")                                                                                                               \
+    X(BT_PWR_RESET_OK, "蓝牙电源已复位", "BT power reset", "藍牙電源已重設")                                                                                                                                 \
+    X(BT_PWR_RESETTING, "正在复位，请稍候...", "Resetting, please wait...", "正在重設，請稍候...")                                                                                                                \
+    X(BT_PWR_RESET_RECONNECT, "已复位，正在重新连接...", "Reset complete, reconnecting...", "已重設，正在重新連線...")                                                                                                \
+    X(BT_PWR_RESET_FAILED, "复位失败，请重试", "Reset failed, please retry", "重設失敗，請重試")                                                                                                               \
     X(BT_NEED_MODE2, "请先切换到模式2", "Switch to mode 2 first", "請先切換到模式2")                                                                                                                          \
     X(BT_SCAN_START, "开始扫描...", "Starting scan...", "開始掃描...")                                                                                                                                    \
     X(BT_NEED_CONNECT, "请先连接蓝牙设备", "Connect a Bluetooth device first", "請先連線藍牙裝置")                                                                                                             \
