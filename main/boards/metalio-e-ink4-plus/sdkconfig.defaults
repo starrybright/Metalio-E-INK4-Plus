@@ -1,2 +1,5 @@
 CONFIG_IDF_TARGET="esp32s31"
 # 板级差异配置；公共与芯片配置由公共构建入口加载。
+# Cloudflare 邊緣憑證鏈含交叉簽署根（GTS Root R4/GlobalSign），
+# 需啟用 bundle 交叉簽署驗證，否則 TLS 握手以 X509 fatal error 失敗。
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y

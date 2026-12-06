@@ -537,7 +537,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
       "Live recording buffer is unavailable. Reopen the app.", "即時錄音緩衝不可用，請重新開啟應用程式")                                                                                                                             \
     X(WB_VOICE_PACKET_INVALID, "录音数据无效，请重新进入应用", "Recording data is invalid. Reopen the app.", "錄音資料無效，請重新開啟應用程式")                                                                               \
     X(WB_VOICE_SEND_FAILED, "实时音频发送失败，请重新说话", "Live audio send failed. Speak again.", "即時音訊傳送失敗，請重新說話")                                                                                        \
-    X(WB_AUDIO_CAPTURE_FAILED, "语音采集或编码失败，请重新说话", "Audio capture or encoding failed. Speak again.", "語音採集或編碼失敗，請重新說話")                                                                         \
+    X(WB_AUDIO_CAPTURE_FAILED, "语音采集或编码失败，请重新说话", "Audio capture or encoding failed. Speak again.", "語音擷取或編碼失敗，請重新說話")                                                                         \
     X(WB_VOICE_TOO_SHORT, "录音不足半秒，请按住并说话更久",                                                                                                                                \
       "Recording is shorter than half a second. Hold and speak longer.", "錄音不足半秒，請按住並說話更久")                                                                                                                   \
     X(WB_VOICE_INCOMPLETE, "录音发送字节数不匹配，请重新说话",                                                                                                                             \
@@ -1427,7 +1427,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_KEYS_RESTORE_DEFAULTS, "恢复默认设置", "Restore defaults", "還原預設值") \
     X(SETTINGS_KEYS_RESET_KEY_FUNCTIONS, "重置按键功能", "Reset key functions", "重設按鍵功能") \
     X(SETTINGS_LOG_LOG_SETTINGS, "日志设置", "Log settings", "日誌設定") \
-    X(SETTINGS_LOG_COLLECT_LOGS, "采集运行日志", "Collect logs", "採集執行日誌") \
+    X(SETTINGS_LOG_COLLECT_LOGS, "采集运行日志", "Collect logs", "蒐集執行日誌") \
     X(SETTINGS_LOG_LOCAL_LOGS, "本地日志", "Local logs", "本地日誌") \
     X(SETTINGS_LOG_LAST_UPDATED, "最近更新时间", "Last updated", "最近更新時間") \
     X(SETTINGS_LOG_LOG_ACTIONS, "日志操作", "Log actions", "日誌操作") \
