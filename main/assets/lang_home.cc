@@ -1044,6 +1044,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(OTA_HINT, "升级过程请勿断电", "Do not power off during upgrade", "升級過程請勿斷電")                                                                                                                     \
     X(OTA_CONFIRM_FMT, "发现新版本 %s\n是否升级？", "New version %s\nUpgrade?", "發現新版本 %s\n是否升級？")                                                                                                            \
     X(OTA_SD_CONFIRM_FMT, "SD 固件升级\n当前 %s\n是否升级？", "SD firmware\nCurrent %s\nUpgrade?", "SD 韌體升級\n目前 %s\n是否升級？")                                                                                         \
+    X(OTA_MANUAL_CONFIRM_FMT, "收到网络升级请求\n当前 %s\n是否升级？", "Network upgrade requested\nCurrent %s\nUpgrade?", "收到網路升級請求\n目前 %s\n是否升級？") \
+    X(OTA_MANUAL_AUTO_FMT, "收到网络升级请求\n%d 秒后自动升级\n可按取消", "Network upgrade requested\nAuto-upgrade in %d s\nTap Cancel to stop", "收到網路升級請求\n%d 秒後自動升級\n可按取消") \
+    X(OTA_CONFIRM_SETTING, "升级前确认", "Confirm before upgrade", "升級前確認") \
     X(OTA_UPGRADE_NOW, "立即升级", "Upgrade now", "立即升級")                                                                                                                                          \
     X(OTA_IGNORE_VERSION, "忽略此版本", "Ignore version", "忽略此版本")                                                                                                                                  \
     X(OTA_REMIND_LATER, "稍后提醒", "Remind later", "稍後提醒")                                                                                                                                        \
@@ -1260,8 +1263,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_COVER_FAIL, "封面加载失败", "Cover load failed", "封面載入失敗")                                                                                                                               \
     X(CLOUD_DATA_FORMAT_ERR, "数据格式错误", "Bad data format", "資料格式錯誤")                                                                                                                            \
     X(CLOUD_DELETE_FAIL, "删除失败", "Delete failed", "刪除失敗")                                                                                                                                      \
+    X(CLOUD_DOWNLOADED, "已下载", "Downloaded", "已下載") \
     X(CLOUD_DOWNLOAD_FAIL, "下载失败", "Download failed", "下載失敗")                                                                                                                                  \
-    X(CLOUD_EMPTY_ALL, "暂无待传输资源", "Nothing to transfer", "尚無待傳輸資源")                                                                                                                            \
+    X(CLOUD_EMPTY_ALL, "暂无文件", "No files", "尚無檔案")                                                                                                                            \
     X(CLOUD_EMPTY_BOOK, "暂无书籍", "No books", "尚無書籍")                                                                                                                                            \
     X(CLOUD_EMPTY_FONT, "暂无字体", "No fonts", "尚無字型")                                                                                                                                            \
     X(CLOUD_EMPTY_WALLPAPER, "暂无壁纸", "No Walls", "尚無桌布")                                                                                                                                       \
@@ -1271,6 +1275,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_JSON_SERIALIZE_FAIL, "JSON 序列化失败", "JSON serialize failed", "JSON 序列化失敗")                                                                                                               \
     X(CLOUD_LOAD_COVER, "加载封面…", "Loading covers…", "載入封面…")                                                                                                                                    \
     X(CLOUD_LOADING, "加载中…", "Loading…", "載入中…")                                                                                                                                                \
+    X(CLOUD_LOCAL_REMOVED_N_FMT, "已删除 %d 个本地文件", "Deleted %d local files", "已刪除 %d 個本機檔案") \
     X(CLOUD_MISSING_TASK_ID, "缺少 taskId", "Missing taskId", "缺少 taskId")                                                                                                                              \
     X(CLOUD_NEED_WIFI_CFG, "请先完成配网", "Set up Wi-Fi first", "請先完成配網")                                                                                                                           \
     X(CLOUD_NET_NOT_READY, "网络未就绪", "Network not ready", "網路未就緒")                                                                                                                              \
@@ -1279,8 +1284,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_NO_LOCAL_FILE, "无本地文件", "No local file", "無本地檔案")                                                                                                                                  \
     X(CLOUD_NO_NETWORK, "无网络", "No network", "無網路")                                                                                                                                            \
     X(CLOUD_NO_SD, "未检测到 SD 卡", "No SD card", "未偵測到 SD 卡")                                                                                                                                         \
+    X(CLOUD_NOT_DOWNLOADED, "尚未下载", "Not downloaded yet", "尚未下載") \
     X(CLOUD_PATH_INVALID, "路径无效", "Invalid path", "路徑無效")                                                                                                                                      \
-    X(CLOUD_PENDING, "待接收", "Incoming", "待接收")                                                                                                                                                 \
+    X(CLOUD_PENDING, "Google Drive", "Google Drive", "Google Drive")                                                                                                                                                 \
     X(CLOUD_PLEASE_WAIT, "请稍候", "Please wait", "請稍候")                                                                                                                                          \
     X(CLOUD_PREVIEW_FAIL, "无法预览", "Cannot preview", "無法預覽")                                                                                                                                    \
     X(CLOUD_PREVIEW_START_FAIL, "预览启动失败", "Failed to start preview", "預覽啟動失敗")                                                                                                                 \
@@ -1288,8 +1294,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_REFRESHED, "已刷新", "Refreshed", "已重新整理")                                                                                                                                              \
     X(CLOUD_REFRESHING, "刷新中…", "Refreshing…", "重新整理中…")                                                                                                                                          \
     X(CLOUD_REQUEST_FAIL, "请求失败", "Request failed", "請求失敗")                                                                                                                                    \
-    X(CLOUD_FETCH_FAIL, "获取推送内容失败，请检查网络后重试",                                                                                                                              \
-      "Failed to fetch incoming content. Check your network and try again.", "取得推播內容失敗，請檢查網路後重試")                                                                                                               \
+    X(CLOUD_FETCH_FAIL, "获取列表失败，请检查网络后重试",                                                                                                                              \
+      "Failed to fetch the list. Check your network and try again.", "取得清單失敗，請檢查網路後重試")                                                                                                               \
     X(CLOUD_SAVE, "保存", "Save", "儲存")                                                                                                                                                          \
     X(CLOUD_FILE_EXISTS, "此位置已有同名文件", "A file with this name already exists", "此位置已有同名檔案")                                                                                                     \
     X(CLOUD_CONFLICT_FMT, "此位置已有同名文件\n%s\n请选择保存方式", "File already exists\n%s\nChoose how to save", "此位置已有同名檔案\n%s\n請選擇儲存方式")                                                                         \
@@ -1305,10 +1311,11 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_SAVING_NAME_FMT, "正在保存\n%s", "Saving\n%s", "正在儲存\n%s")                                                                                                                                 \
     X(CLOUD_SELECT_FIRST, "请先选择", "Select items first", "請先選擇")                                                                                                                                \
     X(CLOUD_SELECTED_FMT, "已选 %d", "Selected %d", "已選 %d")                                                                                                                                        \
+    X(CLOUD_SERVICE_NOT_CONFIGURED, "尚未配置服务器地址", "Server address not configured", "尚未設定伺服器位址") \
     X(CLOUD_STORAGE_UNAVAIL, "存储目录不可用", "Storage unavailable", "儲存目錄不可用")                                                                                                                      \
     X(CLOUD_SYNC_FAIL, "同步失败", "Sync failed", "同步失敗")                                                                                                                                          \
     X(CLOUD_TAB_ALL, "全部", "All", "全部")                                                                                                                                                        \
-    X(CLOUD_TAB_APP, "APP推送", "APP Push", "APP推播")                                                                                                                                                \
+    X(CLOUD_TAB_APP, "Drive", "Drive", "Drive")                                                                                                                                                \
     X(CLOUD_TAB_AP, "AP传输", "Hotspot", "AP傳輸")                                                                                                                                                   \
     X(CLOUD_TAB_USB, "USB传输", "USB", "USB傳輸")                                                                                                                                                     \
     X(CLOUD_AP_STEP1, "第一步", "Step 1", "第一步")                                                                                                                                                  \

@@ -52,10 +52,11 @@ bool DownloadPushResource(const CloudPushResource& item, std::string& err_out,
                           DownloadGate* gate = nullptr, const char* cover_path = nullptr,
                           const char* save_path = nullptr, bool overwrite = false);
 
-/** @brief 删除远端推送任务，供下载回执和用户删除共用 */
+/** @brief 刪除裝置本機檔案（Drive 原檔不受影響；函式名沿用舊推播流程） */
 bool DeletePushResourceRemote(const CloudPushResource& item, std::string& err_out, DownloadGate* gate = nullptr);
 
-/** @brief 下载成功回执（等同远端删除任务） */
-inline bool AckPushResourceDownloaded(const CloudPushResource& item, std::string& err_out) {
-    return DeletePushResourceRemote(item, err_out);
+/** @brief 下載成功回執：Drive 模式無遠端任務要結案，直接視為成功 */
+inline bool AckPushResourceDownloaded(const CloudPushResource& /*item*/, std::string& err_out) {
+    err_out.clear();
+    return true;
 }

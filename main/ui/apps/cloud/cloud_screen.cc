@@ -28,7 +28,6 @@
 #include "ui/common/widgets/screen_options.h"
 #include "ui/common/runtime/modal.h"
 #include "business/cloud/cloud_resource_service.h"
-#include "business/yunxin_binding/yunxin_binding.h"
 #include "infra/image/image_decode.h"
 #include "wifi_station.h"
 #include "assets/lang_network.h"
@@ -36,7 +35,6 @@
 #include "boards/common/board/dual_network_board.h"
 #include "business/transfer/ap_transfer.h"
 #include "business/transfer/transfer_session.h"
-#include "ui/common/widgets/binding_panel.h"
 #include "ui/common/drawing/ui_profile.h"
 #include "ui/common/widgets/ui_qrcode.h"
 #include "ui/apps/settings/network/network_screen.h"
@@ -301,7 +299,6 @@ static void StartSelectedResourceDownloads();
 static void RefreshCloudDownload();
 static void ApplyCloudDownloadResult(const CloudResourceRequest& result);
 static int FindItemIndexByTaskId(const char* key);
-static void EraseItemAt(int index);
 static void ShowWallpaperPreviewMode(bool preview);
 static void CloseWallpaperPreview();
 static void OpenWallpaperPreview(int index);
@@ -694,10 +691,19 @@ static void OnMultiDelete(lv_event_t* /*e*/) {
     }
     SyncSelectedSize();
     std::vector<CloudPushResource> items;
+    bool any_selected = false;
     for (size_t i = 0; i < st.data.items.size() && i < st.data.selected.size(); ++i) {
         if (st.data.selected[i] != 0) {
-            items.push_back(st.data.items[i]);
+            any_selected = true;
+            // 刪除只刪本機檔案：未下載項目沒有本機檔案可刪。
+            if (st.data.items[i].IsDownloaded()) {
+                items.push_back(st.data.items[i]);
+            }
         }
+    }
+    if (any_selected && items.empty()) {
+        SetStatusTip(LangString_CLOUD_NOT_DOWNLOADED, true);
+        return;
     }
     if (!items.empty()) {
         ScreenConfirmDelete(st.chrome.screen, [items = std::move(items)]() mutable {
@@ -849,8 +855,14 @@ static lv_obj_t* CreateResourceRow(lv_obj_t* parent, const CloudPushResource& it
     lv_obj_align(title, LV_ALIGN_TOP_LEFT, text_x, show_thumb ? 4 : 0);
     lv_obj_clear_flag(title, LV_OBJ_FLAG_CLICKABLE);
 
-    char line2[80];
-    std::snprintf(line2, sizeof(line2), "%s · %s", item.TypeLabel(), FormatCloudFileSize(item.file_size).c_str());
+    char line2[96];
+    if (item.IsDownloaded()) {
+        std::snprintf(line2, sizeof(line2), "%s · %s · %s", item.TypeLabel(),
+                      FormatCloudFileSize(item.file_size).c_str(), LangString_CLOUD_DOWNLOADED);
+    } else {
+        std::snprintf(line2, sizeof(line2), "%s · %s", item.TypeLabel(),
+                      FormatCloudFileSize(item.file_size).c_str());
+    }
     lv_obj_t* meta = lv_label_create(row);
     lv_obj_set_style_text_font(meta, item_font, 0);
     lv_obj_set_style_text_color(meta, UiColorForeground(), 0);
@@ -1152,17 +1164,13 @@ static void ApplyCloudDeleteResult(const CloudResourceRequest& result) {
     if (state.chrome.list_body) {
         lv_obj_clean(state.chrome.list_body);
     }
-    for (size_t i = 0; i < result.inputs.size(); ++i) {
-        if (result.outcomes[i] == CloudResourceOutcome::Deleted) {
-            EraseItemAt(FindItemIndexByTaskId(result.inputs[i].resource.task_id.c_str()));
-        }
-    }
+    // 本機刪除後項目仍留在清單（Drive 原檔不受影響），重繪即可更新已下載標記。
     const int succeeded = result.succeeded.load(std::memory_order_acquire);
     char text[96];
     if (result.gate.IsCancelled() && result.failed == 0) {
         SetStatusTip(LangString_CLOUD_CANCELLED, true);
     } else if (succeeded > 0 && result.failed == 0) {
-        std::snprintf(text, sizeof(text), LangString_TASK_REMOVED_N_FMT, succeeded);
+        std::snprintf(text, sizeof(text), LangString_CLOUD_LOCAL_REMOVED_N_FMT, succeeded);
         SetStatusTip(text, true);
     } else if (succeeded > 0) {
         std::snprintf(text, sizeof(text), LangString_TASK_BATCH_RESULT_FMT, succeeded, result.failed);
@@ -1405,8 +1413,7 @@ static void ShowStorageErrorDialog() {
 
 static void ScheduleCloudFetch() {
     auto& state = s_cloud;
-    if (!ScreenAlive() || state.data.mode != kCloudModeApp || YunxinBinding::NeedsBinding() ||
-        state.request || state.xfer.download_busy) {
+    if (!ScreenAlive() || state.data.mode != kCloudModeApp || state.request || state.xfer.download_busy) {
         return;
     }
     if (CloudResourcesBusy()) {
@@ -1766,45 +1773,13 @@ static int FindItemIndexByTaskId(const char* key) {
     return -1;
 }
 
-static void EraseItemAt(int idx) {
-    auto& st = s_cloud;
-    if (idx < 0 || idx >= static_cast<int>(st.data.items.size())) {
-        return;
-    }
-    // 释放 RasterImage 前先清掉仍挂着 dsc 的缩略图，避免刷屏 LoadProhibited
-    if (lv_obj_t* row = FindListRow(idx)) {
-        if (lv_obj_t* thumb_box = FindRowChildBySize(row, kThumbW, kThumbH)) {
-            lv_obj_clean(thumb_box);
-        }
-    }
-    st.data.items.erase(st.data.items.begin() + idx);
-    if (idx < static_cast<int>(st.data.thumbs.size())) {
-        st.data.thumbs.erase(st.data.thumbs.begin() + idx);
-    }
-    if (idx < static_cast<int>(st.data.cover_cache.size())) {
-        st.data.cover_cache.erase(st.data.cover_cache.begin() + idx);
-    }
-    if (idx < static_cast<int>(st.data.selected.size())) {
-        st.data.selected.erase(st.data.selected.begin() + idx);
-    }
-    s_preview.OnItemErased(idx);
-    RebuildFiltered();
-    ClampPage();
-}
 
 static void ApplyCloudDownloadResult(const CloudResourceRequest& result) {
     auto& state = s_cloud;
     if (state.chrome.list_body) {
         lv_obj_clean(state.chrome.list_body);
     }
-    bool unacknowledged = false;
-    for (size_t i = 0; i < result.inputs.size(); ++i) {
-        if (result.outcomes[i] == CloudResourceOutcome::Acknowledged) {
-            EraseItemAt(FindItemIndexByTaskId(result.inputs[i].resource.task_id.c_str()));
-        } else if (result.outcomes[i] == CloudResourceOutcome::Saved) {
-            unacknowledged = true;
-        }
-    }
+    // Drive 模式：下載完成後項目保留在清單（書庫語意），列上改顯示已下載標記。
     state.xfer.download_busy = false;
     state.data.batch_busy = false;
     CloseDialog();
@@ -1814,8 +1789,6 @@ static void ApplyCloudDownloadResult(const CloudResourceRequest& result) {
         SetStatusTip(result.error[0] ? result.error : LangString_CLOUD_SAVE_FAIL, true);
     } else if (result.gate.IsCancelled()) {
         SetStatusTip(LangString_CLOUD_CANCELLED, true);
-    } else if (unacknowledged) {
-        SetStatusTip(LangString_CLOUD_SAVED_SYNC_FAIL, true);
     } else {
         SetStatusTip("", false);
     }
@@ -1871,30 +1844,8 @@ static void ShowAppBody(bool on) {
 }
 
 static bool ShowBindingPanel() {
-    auto& st = s_cloud;
-    if (st.data.mode != kCloudModeApp || !YunxinBinding::NeedsBinding()) {
-        return false;
-    }
-    ShowAppBody(false);
-    ShowObj(st.chrome.radio_status_lbl, false);
-    if (!st.chrome.binding_panel) {
-        st.chrome.binding_panel = YunxinBindingCreatePanel(st.chrome.list_frame, []() {
-            auto& st = s_cloud;
-            st.chrome.binding_panel = nullptr;
-            if (!ScreenAlive() || st.data.mode != kCloudModeApp) {
-                return;
-            }
-            ShowAppBody(true);
-            ScheduleUserCloudSync();
-        });
-        if (!st.chrome.binding_panel) {
-            if (!YunxinBinding::NeedsBinding()) {
-                return false;
-            }
-            ScreenShowToast(LangString_COMMON_MEMORY_RETRY);
-        }
-    }
-    return true;
+    // Drive 分頁改連自架代理，不再需要雲信掃碼綁定；保留函式供既有呼叫點使用。
+    return false;
 }
 
 static void FitApPanel() {
