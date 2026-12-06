@@ -484,6 +484,7 @@ extern const char* LangString_TASK_REFRESHING;
 extern const char* LangString_TASK_REFRESH_START_FAIL;
 extern const char* LangString_TASK_REMOVED_N_FMT;
 extern const char* LangString_TASK_REQUEST_FAIL;
+extern const char* LangString_TASK_SERVICE_NOT_CONFIGURED;
 extern const char* LangString_TASK_SELECTED_FMT;
 extern const char* LangString_TASK_SELECT_FIRST;
 extern const char* LangString_TASK_TAB_DONE;

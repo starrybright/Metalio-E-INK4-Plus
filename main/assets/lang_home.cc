@@ -1089,6 +1089,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TASK_REFRESH_START_FAIL, "刷新启动失败", "Failed to start refresh", "啟動重新整理失敗")                                                                                                                  \
     X(TASK_REMOVED_N_FMT, "已删除 %d 项", "Deleted %d", "已刪除 %d 項")                                                                                                                                    \
     X(TASK_REQUEST_FAIL, "请求失败", "Request failed", "請求失敗")                                                                                                                                     \
+    X(TASK_SERVICE_NOT_CONFIGURED, "未配置清单服务", "Checklist service not configured", "尚未設定清單服務")                                                                                                                     \
     X(TASK_SELECTED_FMT, "已选 %d", "Selected %d", "已選 %d")                                                                                                                                         \
     X(TASK_SELECT_FIRST, "请先选择", "Select items first", "請先選擇")                                                                                                                                 \
     X(TASK_TAB_DONE, "已完成", "Done", "已完成")                                                                                                                                                     \
@@ -1561,6 +1562,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(MCP_TOOL_GET_SYSTEM_INFORMATION, "Get system information.\n获取系统信息。") \
     X(MCP_TOOL_REBOOT_THE_SYSTEM, "Reboot the system.\n重启设备。") \
     X(MCP_TOOL_DOWNLOAD_AND_INSTALL_FIRMWARE_THEN_REBOOT, "Download and install firmware, then reboot.\n下载并安装固件，完成后重启。") \
+    X(MCP_TOOL_CHECKLIST_ADD, "Add a todo item to the daily checklist. Use when the user asks to add, create or remember a task, todo or reminder item. plan_date format YYYY-MM-DD and plan_time format HH:MM; leave empty when not specified.\n新增待辦事項到每日清單。當使用者要求新增、建立或記下待辦事項時使用。plan_date 格式 YYYY-MM-DD、plan_time 格式 HH:MM，未指定時留空。") \
+    X(MCP_TOOL_CHECKLIST_LIST, "List the daily checklist items with their ids, titles, dates and status. Call this first when you need an item id to complete or delete.\n列出每日清單項目，包含 id、標題、日期與狀態。需要項目 id 來完成或刪除時，先呼叫這個工具。") \
+    X(MCP_TOOL_CHECKLIST_COMPLETE, "Mark a daily checklist item as completed by its id. Get the id from self.checklist.list first if unknown.\n依 id 將每日清單項目標記為完成。id 不明時先用 self.checklist.list 查詢。") \
+    X(MCP_TOOL_CHECKLIST_DELETE, "Delete a daily checklist item by its id. Get the id from self.checklist.list first if unknown.\n依 id 刪除每日清單項目。id 不明時先用 self.checklist.list 查詢。") \
     X(MCP_ERROR_INVALID_TOOL_ARGUMENTS, "工具参数无效，请检查请求。Invalid tool arguments.") \
     X(MCP_ERROR_TOOL_EXECUTION_FAILED_PLEASE_RETRY, "工具执行失败，请重试。Tool execution failed. Please retry.")
 
