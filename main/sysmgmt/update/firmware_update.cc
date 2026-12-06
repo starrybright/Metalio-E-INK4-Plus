@@ -22,6 +22,7 @@
 #include "infra/ota/firmware_image.h"
 #include "infra/network/device_config_client.h"
 #include "infra/ota/firmware_ignore.h"
+#include "infra/storage/settings.h"
 #include "infra/storage/sd_paths.h"
 #include "sysmgmt/system_control.h"
 #include "sysmgmt/system_state.h"
@@ -125,7 +126,7 @@ FirmwareCheckResult FirmwareUpdate::QueryVersion(const std::function<bool()>& st
         result.status = FirmwareCheckStatus::Deferred;
         return result;
     }
-    if (!ApiHasDefaultOtaUrl()) {
+    if (FirmwareCheckUrl().empty()) {
         result.status = FirmwareCheckStatus::Current;
         return result;
     }
@@ -245,17 +246,35 @@ void FirmwareUpdate::FinishUpgrade() {
     }
 }
 
-bool FirmwareUpdate::RequestManual(const std::string& url) {
-    return RequestFromUrl(url, esp_app_get_description()->version, LangString_OTA_MANUAL);
+bool FirmwareUpdate::ManualConfirmRequired() const {
+    Settings settings("ota", false);
+    return settings.GetBool("manual_confirm", true);
 }
 
-bool FirmwareUpdate::RequestFromUrl(const std::string& url, const std::string& current, const std::string& next) try {
+bool FirmwareUpdate::SetManualConfirmRequired(bool required) {
+    Settings settings("ota", true);
+    if (!settings.SetBool("manual_confirm", required) || !settings.Commit()) {
+        ESP_LOGE(TAG, "operation=set_manual_confirm result=storage_error");
+        return false;
+    }
+    ESP_LOGI(TAG, "manual_confirm=%d", required ? 1 : 0);
+    return true;
+}
+
+bool FirmwareUpdate::RequestManual(const std::string& url) {
+    return RequestFromUrl(url, esp_app_get_description()->version, LangString_OTA_MANUAL, true);
+}
+
+bool FirmwareUpdate::RequestFromUrl(const std::string& url, const std::string& current, const std::string& next,
+                                    bool manual_prompt) try {
     bool idle = false;
     if (url.empty() || prepare_update_ == nullptr || SystemState::GetInstance().Phase() == SystemPhase::Restarting ||
         !busy_.compare_exchange_strong(idle, true)) {
         return false;
     }
-    if (!TaskExecutor::Schedule([this, url, current, next] { UpgradeFromUrl(url, current, next); })) {
+    if (!TaskExecutor::Schedule([this, url, current, next, manual_prompt] {
+            UpgradeFromUrl(url, current, next, manual_prompt);
+        })) {
         busy_.store(false, std::memory_order_release);
         return false;
     }
@@ -351,7 +370,7 @@ bool FirmwareUpdate::TrySdCard() try {
 }
 
 bool FirmwareUpdate::UpgradeFromUrl(const std::string& url, const std::string& current_version,
-                                    const std::string& new_version) try {
+                                    const std::string& new_version, bool manual_prompt) try {
     struct Completion {
         FirmwareUpdate& owner;
         ~Completion() {
@@ -363,6 +382,18 @@ bool FirmwareUpdate::UpgradeFromUrl(const std::string& url, const std::string& c
 
     // Close audio channel if it's open
     PowerNeedHold download(PowerNeed::OtaDownload);
+    if (manual_prompt) {
+        // 網路推送通知：確認模式等使用者按鍵；自動模式 15 秒未取消即升級。
+        // 取消（含逾時、UI 失敗）直接結束，會話尚未收尾故不需恢復。
+        static constexpr uint32_t kManualAutoUpgradeMs = 15000;
+        const uint32_t auto_ms = ManualConfirmRequired() ? 0 : kManualAutoUpgradeMs;
+        const auto choice = OtaConfirmDialog::ShowBlocking(cur.c_str(), next.c_str(), OtaConfirmDialog::Mode::Manual,
+                                                           auto_ms);
+        if (choice != OtaConfirmDialog::Choice::Upgrade) {
+            ESP_LOGI(TAG, "operation=manual_upgrade result=declined choice=%d", static_cast<int>(choice));
+            return false;
+        }
+    }
     if (!PrepareExecution()) {
         return false;
     }

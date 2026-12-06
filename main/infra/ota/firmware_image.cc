@@ -12,6 +12,7 @@
 #include <esp_timer.h>
 #include "firmware_image.h"
 #include "boards/common/board/board.h"
+#include "infra/network/http/api_http.h"
 #include "boards/common/bus/flash_access.h"
 
 static constexpr const char* TAG = "FirmwareImage";
@@ -119,6 +120,9 @@ bool FirmwareImage::Upgrade(const std::string& firmware_url) {
         return false;
     }
     http->SetTimeout(30000);
+    // 下載請求帶上與小智連線相同的雙標頭，讓自架伺服器前的 WAF 閘門可驗證裝置身分。
+    ApiApplyCommonHeaders(http);
+    http->SetHeader("Client-Id", Board::GetInstance().GetUuid());
     if (!http->Open("GET", firmware_url)) {
         ESP_LOGE(TAG, "Failed to open HTTP connection");
         return false;
