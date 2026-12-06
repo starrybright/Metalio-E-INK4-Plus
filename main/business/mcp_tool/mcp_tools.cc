@@ -7,6 +7,7 @@
 #include "boards/common/audio/audio_codec.h"
 #include "boards/common/camera/camera.h"
 #include "boards/common/display/backlight.h"
+#include "business/checklist/checklist_service.h"
 #include "business/conversation/vision/camera_vision.h"
 #include "lang_literals.h"
 
@@ -58,6 +59,56 @@ void InitializeDeviceMcpTools(Board& board, const McpToolActions& actions,
                            return vision.TakePhoto(*camera, properties["question"].value<std::string>());
                        });
     }
+
+    server.AddTool("self.checklist.add",
+                   LangLiteral_MCP_TOOL_CHECKLIST_ADD,
+                   PropertyList({Property("title", kPropertyTypeString),
+                                 Property("plan_date", kPropertyTypeString, std::string()),
+                                 Property("plan_time", kPropertyTypeString, std::string())}),
+                   [](const PropertyList& properties) -> ReturnValue {
+                       const std::string title = properties["title"].value<std::string>();
+                       std::string error;
+                       if (!ChecklistCreateItem(title, properties["plan_date"].value<std::string>(),
+                                                properties["plan_time"].value<std::string>(), error)) {
+                           return std::string("Error: ") + error;
+                       }
+                       return std::string("Added to checklist: ") + title;
+                   });
+
+    server.AddTool("self.checklist.list",
+                   LangLiteral_MCP_TOOL_CHECKLIST_LIST,
+                   PropertyList(), [](const PropertyList&) -> ReturnValue {
+                       std::string json;
+                       std::string error;
+                       if (!ChecklistFetchItemsText(json, error)) {
+                           return std::string("Error: ") + error;
+                       }
+                       return json;
+                   });
+
+    server.AddTool("self.checklist.complete",
+                   LangLiteral_MCP_TOOL_CHECKLIST_COMPLETE,
+                   PropertyList({Property("id", kPropertyTypeString)}),
+                   [](const PropertyList& properties) -> ReturnValue {
+                       const std::string id = properties["id"].value<std::string>();
+                       std::string error;
+                       if (!ChecklistCompleteItem(id, error)) {
+                           return std::string("Error: ") + error;
+                       }
+                       return std::string("Completed checklist item: ") + id;
+                   });
+
+    server.AddTool("self.checklist.delete",
+                   LangLiteral_MCP_TOOL_CHECKLIST_DELETE,
+                   PropertyList({Property("id", kPropertyTypeString)}),
+                   [](const PropertyList& properties) -> ReturnValue {
+                       const std::string id = properties["id"].value<std::string>();
+                       std::string error;
+                       if (!ChecklistDeleteItem(id, error)) {
+                           return std::string("Error: ") + error;
+                       }
+                       return std::string("Deleted checklist item: ") + id;
+                   });
 
     server.AddUserOnlyTool("self.get_system_info", LangLiteral_MCP_TOOL_GET_SYSTEM_INFORMATION, PropertyList(),
                            [&board](const PropertyList&) -> ReturnValue {

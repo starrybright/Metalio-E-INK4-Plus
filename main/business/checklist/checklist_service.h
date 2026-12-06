@@ -37,3 +37,29 @@ bool ChecklistIsBusy();
 
 /** @brief 在已联网的启动线程同步更新共享缓存，与异步请求共用互斥和提交逻辑。 */
 bool ChecklistSyncCache();
+
+/** @brief 是否已設定自架清單服務（小智自架位址可推導出清單 API 基底）。 */
+bool ChecklistServiceConfigured();
+
+/**
+ * @brief 同步建立待辦（供語音工具呼叫），成功後刷新共享緩存。
+ * @param title 待辦標題，不可為空
+ * @param plan_date 計劃日期 YYYY-MM-DD，可空
+ * @param plan_time 計劃時間 HH:MM，可空
+ * @param error_out 失敗時寫入可展示的錯誤說明
+ */
+bool ChecklistCreateItem(const std::string& title, const std::string& plan_date, const std::string& plan_time,
+                         std::string& error_out);
+
+/**
+ * @brief 同步拉取待辦並以 JSON 陣列文字回傳（供語音工具呼叫），同時刷新共享緩存。
+ * @param json_out 成功時寫入 [{"id","title","planDate","planTime","status"}]
+ * @param error_out 失敗時寫入可展示的錯誤說明
+ */
+bool ChecklistFetchItemsText(std::string& json_out, std::string& error_out);
+
+/** @brief 同步完成指定待辦（供語音工具呼叫），成功後更新共享緩存。 */
+bool ChecklistCompleteItem(const std::string& id, std::string& error_out);
+
+/** @brief 同步刪除指定待辦（供語音工具呼叫），成功後更新共享緩存。 */
+bool ChecklistDeleteItem(const std::string& id, std::string& error_out);
