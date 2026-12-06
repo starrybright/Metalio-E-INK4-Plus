@@ -153,11 +153,20 @@ FirmwareCheckResult FirmwareUpdate::QueryVersion(const std::function<bool()>& st
         return result;
     }
     bool newer = false;
-    if (!FirmwareVersionIsNewer(result.current, result.version, newer) || result.url.empty()) {
+    if (!FirmwareVersionIsNewer(result.current, result.version, newer)) {
         ESP_LOGE(TAG, "operation=query_firmware result=invalid_metadata");
         return result;
     }
-    result.status = newer ? FirmwareCheckStatus::Available : FirmwareCheckStatus::Current;
+    // 伺服器在已是最新時回目前版本＋空 url，屬正常回應而非資料錯誤。
+    if (!newer) {
+        result.status = FirmwareCheckStatus::Current;
+        return result;
+    }
+    if (result.url.empty()) {
+        ESP_LOGE(TAG, "operation=query_firmware result=invalid_metadata");
+        return result;
+    }
+    result.status = FirmwareCheckStatus::Available;
     return result;
 } catch (const std::bad_alloc&) {
     ESP_LOGE(TAG, "operation=query_firmware result=no_memory");
