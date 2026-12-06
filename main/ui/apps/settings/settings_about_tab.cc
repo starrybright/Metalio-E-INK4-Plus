@@ -232,6 +232,23 @@ static void OnFirmwareRowClicked(lv_event_t* e) {
     }
 }
 
+static void OnOtaConfirmToggled(lv_event_t* e) {
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED || !s_tab_alive.load(std::memory_order_acquire)) {
+        return;
+    }
+    auto* toggle = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    const bool required = lv_obj_has_state(toggle, LV_STATE_CHECKED);
+    if (!FirmwareUpdate::GetInstance().SetManualConfirmRequired(required)) {
+        // 寫入失敗時還原開關顯示，避免畫面與實際設定不一致。
+        if (required) {
+            lv_obj_clear_state(toggle, LV_STATE_CHECKED);
+        } else {
+            lv_obj_add_state(toggle, LV_STATE_CHECKED);
+        }
+        SetStatusTip(LangString_OTA_CHECK_FAILED);
+    }
+}
+
 static lv_obj_t* CreateInfoRow(lv_obj_t* parent, const SettingsAboutTabSettingsAboutInfoItem& item, bool with_divider) {
     auto* row = SettingsCreateListRow(parent, item.label, item.value,
                                       item.firmware_row ? OnFirmwareRowClicked : nullptr);
@@ -255,7 +272,13 @@ void SettingsAboutTab_Build(lv_obj_t* page) {
     lv_obj_add_event_cb(list, [](lv_event_t*) { SettingsAboutTab_Reset(); }, LV_EVENT_DELETE, nullptr);
 
     for (int i = 0; i < count; ++i) {
-        CreateInfoRow(list, items[i], i + 1 < count);
+        CreateInfoRow(list, items[i], true);
+    }
+
+    // 網路推送升級確認開關：開＝按確認才刷；關＝通知後自動升級（可取消）。
+    auto* toggle = SettingsCreateToggle(list, LangString_OTA_CONFIRM_SETTING, OnOtaConfirmToggled);
+    if (FirmwareUpdate::GetInstance().ManualConfirmRequired()) {
+        lv_obj_add_state(toggle, LV_STATE_CHECKED);
     }
 }
 

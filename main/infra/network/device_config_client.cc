@@ -26,8 +26,60 @@
 #include "infra/storage/settings.h"
 
 static constexpr const char* TAG = "DeviceConfig";
+
+// 與 business 層 xiaozhi_url.h 相同的自架位址判定；infra 層不得引用 business 標頭，
+// 故在此保留最小驗證（http/https、長度、主機非空、無空白與非 ASCII、非官方雲端）。
+static std::string TrimAsciiSpace(const std::string& input) {
+    const auto is_space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    size_t begin = 0;
+    size_t end = input.size();
+    while (begin < end && is_space(input[begin])) {
+        ++begin;
+    }
+    while (end > begin && is_space(input[end - 1])) {
+        --end;
+    }
+    return input.substr(begin, end - begin);
+}
+
+static bool IsCustomXiaozhiOtaUrl(const std::string& url) {
+    static constexpr const char* kOfficialOtaUrl = "https://api.tenclass.net/xiaozhi/ota/";
+    if (url.size() < 10 || url.size() > 255 || url == kOfficialOtaUrl) {
+        return false;
+    }
+    size_t scheme_length = 0;
+    if (url.rfind("https://", 0) == 0) {
+        scheme_length = 8;
+    } else if (url.rfind("http://", 0) == 0) {
+        scheme_length = 7;
+    } else {
+        return false;
+    }
+    const size_t host_end = url.find('/', scheme_length);
+    if (host_end == scheme_length) {
+        return false;
+    }
+    for (const unsigned char c : url) {
+        if (c <= 0x20 || c == 0x7F || c >= 0x80) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string FirmwareCheckUrl() {
+    if (ApiHasDefaultOtaUrl()) {
+        return kApiDefaultOtaUrl;
+    }
+    // CloudZao 雲端未設定時，改向小智自架伺服器查詢韌體（其 OTA 回應含 firmware 欄位）；
+    // 未設定自架位址則不查詢，避免向官方雲端索取不相符的韌體。
+    Settings settings("chat_cloud", false);
+    const std::string stored = TrimAsciiSpace(settings.GetString("xz_ota_url", ""));
+    return IsCustomXiaozhiOtaUrl(stored) ? stored : std::string();
+}
+
 static std::string FirmwareConfigurationUrl() {
-    return ApiHasDefaultOtaUrl() ? kApiDefaultOtaUrl : std::string();
+    return FirmwareCheckUrl();
 }
 
 DeviceConfigClient::DeviceConfigClient(std::function<bool()> cancelled, CloudConfiguration configuration)

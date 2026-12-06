@@ -7,6 +7,12 @@
 #include <http.h>
 #include "infra/network/cloud_configuration.h"
 
+/**
+ * @brief 取得韌體檢查端點：優先 CloudZao 預設位址，未設定時改用已儲存的小智自架位址。
+ * @return 可用的檢查位址；兩者皆未設定時回傳空字串（檢查視為無更新）。
+ */
+std::string FirmwareCheckUrl();
+
 class DeviceConfigClient {
 public:
     /** @brief 创建云配置客户端；取消回调在联网、重试及响应提交前检查 */
