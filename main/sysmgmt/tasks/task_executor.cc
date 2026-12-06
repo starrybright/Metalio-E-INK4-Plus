@@ -32,7 +32,9 @@ static std::array<TaskWorker, 8>& Workers() {
         {"app_storage", 8192, 16},
         {"app_audio", 8192, 16},
         {"app_cleanup", 4096, 24, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT},
-        {"app_network_io", 16384, 4, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, 2},
+        // TLS 作業須用內部 RAM 堆疊：外部 RAM 堆疊在快取停用（flash/NVS 寫入）期間被存取會 panic，
+        // 每日清單重新整理曾因此重開機（2026-12-07 實機日誌 reset_reason=4）。
+        {"app_network_io", 12288, 4, 0, 2},
         {"app_image", 16384, 4, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, 2},
         {"app_transfer", 8192, 4},
     }};

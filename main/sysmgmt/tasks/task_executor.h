@@ -8,7 +8,7 @@ enum class TaskDomain : uint8_t {
     Storage,  // 使用内部 RAM 栈的存储操作
     Audio,    // 本地音频服务的申请和释放
     Cleanup,  // 网络取消与资源回收，使用 PSRAM 栈，不执行 NVS 操作
-    NetworkIo, // 较长的网络作业，使用PSRAM栈，不阻塞联网控制
+    NetworkIo, // 较长的网络作业，使用内部RAM栈（TLS 不可跑在 PSRAM 栈上），不阻塞联网控制
     Image,    // 本地解码与图片保存，使用PSRAM栈，与联网控制及存储提交独立
     Transfer, // 文件传输及提交，内部RAM栈；不占用配置保存或联网控制通道
 };
