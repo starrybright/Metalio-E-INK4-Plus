@@ -180,7 +180,7 @@ static lv_obj_t* MakeButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb
     return btn;
 }
 
-void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mode mode) {
+void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mode mode, int auto_seconds = 0) {
     TeardownUi();
 
     if (StandbyPresentation::IsActive()) {
@@ -205,6 +205,7 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
 
     const bool boot = (mode == OtaConfirmDialog::Mode::Boot);
     const bool sd = (mode == OtaConfirmDialog::Mode::Sd);
+    const bool manual = (mode == OtaConfirmDialog::Mode::Manual);
 
     lv_obj_t* card = lv_obj_create(root);
     lv_obj_remove_style_all(card);
@@ -221,6 +222,10 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
     char msg[kMsgCap];
     if (sd) {
         std::snprintf(msg, sizeof(msg), LangString_OTA_SD_CONFIRM_FMT, current_ver);
+    } else if (manual && auto_seconds > 0) {
+        std::snprintf(msg, sizeof(msg), LangString_OTA_MANUAL_AUTO_FMT, auto_seconds);
+    } else if (manual) {
+        std::snprintf(msg, sizeof(msg), LangString_OTA_MANUAL_CONFIRM_FMT, current_ver);
     } else {
         std::snprintf(msg, sizeof(msg), LangString_OTA_CONFIRM_FMT, new_ver);
     }
@@ -275,12 +280,14 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
     s_root = root;
     s_window_modal.Bind(root, [](void*) { FinishChoice(OtaConfirmDialog::Choice::RemindLater); });
     s_ui_alive.store(true, std::memory_order_release);
-    ESP_LOGI(TAG, "shown mode=%s cur=%s new=%s", boot ? "boot" : (sd ? "sd" : "about"), current_ver, new_ver);
+    ESP_LOGI(TAG, "shown mode=%s cur=%s new=%s", boot ? "boot" : (sd ? "sd" : (manual ? "manual" : "about")),
+             current_ver, new_ver);
 }
 
 struct OtaConfirmBuildMsg {
     uint32_t gen = 0;
     OtaConfirmDialog::Mode mode = OtaConfirmDialog::Mode::Boot;
+    int auto_seconds = 0;
     char current[kVerCap] = {};
     char next[kVerCap] = {};
 };
@@ -293,7 +300,7 @@ static void AsyncBuild(void* p) {
     const bool still =
         (msg->gen == s_gen.load(std::memory_order_acquire)) && s_input_locked.load(std::memory_order_acquire);
     if (still) {
-        BuildUi(msg->current, msg->next, msg->mode);
+        BuildUi(msg->current, msg->next, msg->mode, msg->auto_seconds);
     }
     if (s_choice_done != nullptr && (!still || !s_ui_alive.load(std::memory_order_acquire))) {
         // 建页失败：通知调用方重试，不伪造用户选择
@@ -305,7 +312,7 @@ static void AsyncBuild(void* p) {
 }
 
 static bool BeginShow(const char* current_version, const char* new_version, OtaConfirmDialog::Mode mode, bool blocking,
-                      OtaConfirmDialog::ChoiceCallback cb) {
+                      OtaConfirmDialog::ChoiceCallback cb, int auto_seconds = 0) {
     if (OtaUpgradeScreen::IsActive() || OtaConfirmDialog::IsActive()) {
         ESP_LOGW(TAG, "BeginShow rejected: overlay busy");
         return false;
@@ -356,6 +363,7 @@ static bool BeginShow(const char* current_version, const char* new_version, OtaC
     }
     msg->gen = gen;
     msg->mode = mode;
+    msg->auto_seconds = auto_seconds;
     CopyCapped(msg->current, sizeof(msg->current), current_version);
     CopyCapped(msg->next, sizeof(msg->next), new_version);
 
@@ -368,13 +376,19 @@ static bool BeginShow(const char* current_version, const char* new_version, OtaC
 }
 
 OtaConfirmDialog::Choice OtaConfirmDialog::ShowBlocking(const char* current_version, const char* new_version,
-                                                        Mode mode) {
-    if (!BeginShow(current_version, new_version, mode, true, nullptr)) {
+                                                        Mode mode, uint32_t auto_upgrade_ms) {
+    const int auto_seconds = auto_upgrade_ms > 0 ? static_cast<int>(auto_upgrade_ms / 1000) : 0;
+    if (!BeginShow(current_version, new_version, mode, true, nullptr, auto_seconds)) {
         return Choice::Failed;
     }
-    if (xSemaphoreTake(s_choice_done, pdMS_TO_TICKS(kUserChoiceTimeoutMs)) != pdTRUE) {
-        ESP_LOGI(TAG, "confirmation timed out; remind later");
+    const uint32_t wait_ms = auto_upgrade_ms > 0 ? auto_upgrade_ms : kUserChoiceTimeoutMs;
+    if (xSemaphoreTake(s_choice_done, pdMS_TO_TICKS(wait_ms)) != pdTRUE) {
         Dismiss();
+        if (auto_upgrade_ms > 0) {
+            ESP_LOGI(TAG, "auto upgrade after %u ms without cancel", static_cast<unsigned>(auto_upgrade_ms));
+            return Choice::Upgrade;
+        }
+        ESP_LOGI(TAG, "confirmation timed out; remind later");
         return Choice::RemindLater;
     }
     return s_sync.choice;
