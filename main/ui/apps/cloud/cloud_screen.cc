@@ -480,7 +480,10 @@ static void UpdateDownloadButton(lv_obj_t* button, int index) {
         lv_obj_t* label = lv_obj_get_child(button, 0);
         const bool on = index >= 0 && index < static_cast<int>(st.data.selected.size()) &&
                         st.data.selected[static_cast<size_t>(index)] != 0;
-        lv_label_set_text(label, on ? "\xE2\x9C\x93" : "");
+        // U+2713 (✓) is absent from the zh-TW fontpack and renders as a
+        // missing-glyph box; U+221A (√) is present at 25@2/30@2/30@4 and
+        // matches the bookshelf multi-select mark.
+        lv_label_set_text(label, on ? "√" : "");
         lv_obj_center(label);
         lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
         return;
