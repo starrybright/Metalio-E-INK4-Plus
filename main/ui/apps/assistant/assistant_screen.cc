@@ -290,8 +290,8 @@ lv_obj_t* AssistantScreen::Create() {
     // 顶栏与其它 App 共用 ScreenCreateStatusBar（25@2），勿用会话 30px 字
     EpdStatusBar status = ScreenCreateStatusBar(scr);
     const lv_coord_t header_h = status.height;
-    // 分人記憶人員列佔狀態欄下方一列，正文高度相應扣除（不覆蓋既有元素）。
-    const lv_coord_t person_strip_h = kAssistantPersonStripH;
+    // 分人記憶人員列佔狀態欄下方一列，正文高度相應扣除（不覆蓋既有元素）；非小智服務商高度為 0。
+    const lv_coord_t person_strip_h = AssistantPerson_StripHeight();
     const lv_coord_t body_h = LV_VER_RES - header_h - person_strip_h - kFooterH - kPageIndicatorH;
     Assistant_State().layout.viewport_w = LV_HOR_RES - kContentPadX * 2;
     Assistant_State().layout.viewport_h = body_h - kContentPadY * 2;

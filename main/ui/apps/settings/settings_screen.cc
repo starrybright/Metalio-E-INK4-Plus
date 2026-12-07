@@ -58,7 +58,7 @@ enum class SettingsTab : int {
     kPower = 4,
     kFrontlight = 5,
     kConversation = 6,
-    kPerson = 17,  // 對話與記憶（分人記憶人員管理）
+    kPerson = 17,  // 人員與記憶（分人記憶人員管理；由對話分頁進入）
     kBluetooth = 7,
     kPager = 12,  // BLE 翻页器
     kKeys = 13,   // 按键与手势
@@ -115,6 +115,7 @@ struct SettingsShellUi {
 };
 
 static SettingsShellUi s_ui;
+static int s_back_tab = -1;  // 子頁返回目標分頁索引（-1 表示返回設定首頁）
 static UiPageLifecycle s_page_lifecycle;
 static SettingsTab s_pending_tab = SettingsTab::kHome;
 static lv_obj_t* s_settings_scr = nullptr;
@@ -272,6 +273,11 @@ static void ShowTab(int index) {
     VkKey_SetScreenFactory(kScreenId, FactoryForTab(id));
 }
 
+void SettingsOpenPersonTab() {
+    s_back_tab = TabIndexOf(SettingsTab::kConversation);
+    ShowTab(TabIndexOf(SettingsTab::kPerson));
+}
+
 static const char* TabIcon(SettingsTab id) {
     switch (id) {
         case SettingsTab::kWifi: return FONT_AWESOME_WIFI;
@@ -335,6 +341,7 @@ static void DrawGestureIcon(lv_event_t* event) {
 static void OnHomeRowClicked(lv_event_t* event) {
     s_ui.home_offset = lv_obj_get_scroll_y(s_ui.content_page);
     const int index = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    s_back_tab = -1;
     lv_obj_clean(s_ui.content_page);
     ShowTab(index);
 }
@@ -427,6 +434,7 @@ static void ShowHome() {
     TearDownActiveTab();
     lv_obj_clean(s_ui.content_page);
     s_ui.active_tab = -1;
+    s_back_tab = -1;
     lv_obj_set_style_pad_row(s_ui.content_page, UiSy(8), 0);
     SettingsScreen::SetTitle(LangString_HOME_APP_SETTINGS);
     lv_obj_add_flag(s_ui.back, LV_OBJ_FLAG_HIDDEN);
@@ -443,7 +451,7 @@ static void ShowHome() {
     SettingsCreateSectionTitle(s_ui.content_page, LangString_SETTINGS_PREFERENCES);
     auto* preferences = SettingsCreateListGroup(s_ui.content_page);
     for (auto id : {SettingsTab::kHaptic, SettingsTab::kKeys, SettingsTab::kConversation,
-                    SettingsTab::kPerson, SettingsTab::kPower, SettingsTab::kLanguage}) {
+                    SettingsTab::kPower, SettingsTab::kLanguage}) {
         CreateHomeRow(preferences, id);
     }
     SettingsCreateSectionTitle(s_ui.content_page, LangString_SETTINGS_SYSTEM);
@@ -478,6 +486,12 @@ static bool HandleSettingsBack() {
     }
     if (s_ui.active_tab >= 0) {
         if (SettingsFontTab_Back()) {
+            return true;
+        }
+        if (kTabs[s_ui.active_tab].id == SettingsTab::kPerson && s_back_tab >= 0) {
+            const int back = s_back_tab;
+            s_back_tab = -1;
+            ShowTab(back);
             return true;
         }
         ShowHome();
@@ -541,6 +555,7 @@ static lv_obj_t* CreateInternal() {
     s_font_tab_name = LangString_SETTINGS_FONT_SYSTEM_FONT;
     s_screen_tab_name = LangString_SETTINGS_SCREEN;
     s_ui = {};
+    s_back_tab = -1;
 
     lv_obj_t* scr = lv_obj_create(nullptr);
     s_settings_scr = scr;

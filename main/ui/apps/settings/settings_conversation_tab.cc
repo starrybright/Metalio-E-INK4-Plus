@@ -10,6 +10,7 @@
 #include "business/conversation/conversation_settings.h"
 #include "business/conversation/xiaozhi_url.h"
 #include "ui/apps/settings/settings_common.h"
+#include "ui/apps/settings/settings_tabs.h"
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/runtime/modal.h"
 #include "ui/common/runtime/page_lifecycle.h"
@@ -24,6 +25,7 @@ struct SettingsConversationUi {
     lv_obj_t* status_lbl = nullptr;
     lv_obj_t* cloud_status_lbl = nullptr;
     lv_obj_t* provider_rows[kChatCloudProviderCount] = {};
+    lv_obj_t* person_section = nullptr;
     lv_obj_t* url_row = nullptr;
     lv_obj_t* url_value_lbl = nullptr;
     bool alive = false;
@@ -99,6 +101,15 @@ static void RefreshOptions() {
     }
     if (s_ui.url_row != nullptr) {
         lv_obj_set_state(s_ui.url_row, LV_STATE_DISABLED, busy);
+    }
+    if (s_ui.person_section != nullptr) {
+        // 分人記憶僅小智自架伺服器支援；依已儲存服務商即時顯示/隱藏入口。
+        const bool xiaozhi = ChatCloudSavedProvider() == ChatCloudProvider::Xiaozhi;
+        if (xiaozhi) {
+            lv_obj_clear_flag(s_ui.person_section, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_ui.person_section, LV_OBJ_FLAG_HIDDEN);
+        }
     }
     if (s_ui.url_value_lbl != nullptr) {
         const std::string effective_url = ChatCloudXiaozhiEffectiveOtaUrl();
@@ -433,6 +444,11 @@ void SettingsConversationTab_Build(lv_obj_t* page) {
     s_ui.url_value_lbl = lv_obj_get_child(s_ui.url_row, 1);
     SettingsCreateSectionHint(cloud, LangString_SETTINGS_CONV_XZ_URL_SECTION_HINT);
     s_ui.cloud_status_lbl = MakeStatusLabel(cloud);
+
+    s_ui.person_section = SettingsCreateSection(page, LangString_SETTINGS_TAB_PERSON);
+    auto* person_group = SettingsCreateListGroup(s_ui.person_section);
+    SettingsCreateListRow(person_group, LangString_SETTINGS_CONV_PERSON_MANAGE, "",
+                          [](lv_event_t*) { SettingsOpenPersonTab(); }, 0, true);
 
     RefreshOptions();
 }

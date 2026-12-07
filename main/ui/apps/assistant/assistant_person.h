@@ -6,6 +6,9 @@
 /** @brief 人員列高度（狀態欄下方，正文高度須扣除） */
 constexpr lv_coord_t kAssistantPersonStripH = UiSy(40);
 
+/** @brief 目前人員列實際高度：僅小智服務商顯示人員列，其餘服務商為 0（版面回收高度） */
+lv_coord_t AssistantPerson_StripHeight();
+
 /** @brief 在對話畫面建立人員列（標記點＋名稱＋切換入口），位於狀態欄正下方 */
 void AssistantPerson_BuildStrip(lv_obj_t* scr, lv_coord_t header_h);
 

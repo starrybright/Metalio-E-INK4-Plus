@@ -763,7 +763,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_CONV_DISABLING, "正在关闭…", "Disabling…", "正在關閉…") \
     X(SETTINGS_CONV_BUSY, "忙，请稍候", "Busy, please wait", "忙，請稍候") \
     X(SETTINGS_CONV_CONNECTING, "连接网络…", "Connecting…", "連線網路…") \
-    X(SETTINGS_TAB_PERSON, "对话与记忆", "Conversation & memory", "對話與記憶") \
+    X(SETTINGS_TAB_PERSON, "人员与记忆", "People & memory", "人員與記憶") \
+    X(SETTINGS_CONV_PERSON_MANAGE, "管理人员与记忆", "Manage people & memory", "管理人員與記憶") \
     X(PERSON_SECTION_LIST, "人员名单", "People", "人員清單") \
     X(PERSON_ADD, "新增人员", "Add person", "新增人員") \
     X(PERSON_DEFAULT_BADGE, "默认", "Default", "預設") \
@@ -779,7 +780,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(PERSON_PICKER_TIMEOUT_HINT, "未选择时将以默认人员进入对话。", "Without a choice, the default person is used.", "未選擇時將以預設人員進入對話。") \
     X(PERSON_STRIP_SWITCH, "切换", "Switch", "切換") \
     X(PERSON_DEFAULT_NAME, "默认对话", "Default conversation", "預設對話") \
-    X(PERSON_NONE_HINT, "尚未新增人员，请至设置＞对话与记忆新增。", "No people yet. Add them in Settings > Conversation & memory.", "尚未新增人員，請至設定＞對話與記憶新增。") \
+    X(PERSON_NONE_HINT, "尚未新增人员，请至设置＞对话＞人员与记忆新增。", "No people yet. Add them in Settings > Chat > People & memory.", "尚未新增人員，請至設定＞對話＞人員與記憶新增。") \
     X(PERSON_ACTION_SET_DEFAULT, "设为默认对话", "Set as default", "設為預設對話") \
     X(PERSON_ACTION_RENAME, "改名", "Rename", "改名") \
     X(PERSON_ACTION_COLOR, "更换标记", "Change marker", "更換標記") \

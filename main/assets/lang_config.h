@@ -264,6 +264,7 @@ extern const char* LangString_SETTINGS_CONV_DISABLING;
 extern const char* LangString_SETTINGS_CONV_BUSY;
 extern const char* LangString_SETTINGS_CONV_CONNECTING;
 extern const char* LangString_SETTINGS_TAB_PERSON;
+extern const char* LangString_SETTINGS_CONV_PERSON_MANAGE;
 extern const char* LangString_PERSON_SECTION_LIST;
 extern const char* LangString_PERSON_ADD;
 extern const char* LangString_PERSON_DEFAULT_BADGE;
