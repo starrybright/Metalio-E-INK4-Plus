@@ -46,17 +46,44 @@ static esp_err_t FinishFirmwareWrite(esp_ota_handle_t& handle) {
     });
 }
 
-static bool ValidFirmwareHeader(const char* data, size_t size) {
+static bool ParseFirmwareHeader(const char* data, size_t size, esp_app_desc_t& description_out) {
     constexpr size_t required =
         sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t);
     if (size < required) {
         return false;
     }
     esp_image_header_t header{};
-    esp_app_desc_t description{};
     memcpy(&header, data, sizeof(header));
-    memcpy(&description, data + sizeof(header) + sizeof(esp_image_segment_header_t), sizeof(description));
-    return header.magic == ESP_IMAGE_HEADER_MAGIC && description.magic_word == ESP_APP_DESC_MAGIC_WORD;
+    memcpy(&description_out, data + sizeof(header) + sizeof(esp_image_segment_header_t), sizeof(description_out));
+    return header.magic == ESP_IMAGE_HEADER_MAGIC && description_out.magic_word == ESP_APP_DESC_MAGIC_WORD;
+}
+
+static bool ValidFirmwareHeader(const char* data, size_t size) {
+    esp_app_desc_t description{};
+    return ParseFirmwareHeader(data, size, description);
+}
+
+bool FirmwareImage::ReadFileVersion(const std::string& path, std::string& version_out) {
+    version_out.clear();
+    constexpr size_t required =
+        sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t);
+    FILE* file = fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        return false;
+    }
+    char buffer[required];
+    const size_t count = fread(buffer, 1, required, file);
+    fclose(file);
+    esp_app_desc_t description{};
+    if (!ParseFirmwareHeader(buffer, count, description)) {
+        return false;
+    }
+    description.version[sizeof(description.version) - 1] = '\0';
+    if (description.version[0] == '\0') {
+        return false;
+    }
+    version_out = description.version;
+    return true;
 }
 
 void FirmwareImage::MarkCurrentVersionValid() {

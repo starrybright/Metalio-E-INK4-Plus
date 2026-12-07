@@ -220,7 +220,9 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
     lv_obj_add_event_cb(card, [](lv_event_t* e) { lv_event_stop_bubbling(e); }, LV_EVENT_CLICKED, nullptr);
 
     char msg[kMsgCap];
-    if (sd) {
+    if (sd && new_ver != nullptr && new_ver[0] != '\0') {
+        std::snprintf(msg, sizeof(msg), LangString_OTA_SD_CONFIRM_VER_FMT, current_ver, new_ver);
+    } else if (sd) {
         std::snprintf(msg, sizeof(msg), LangString_OTA_SD_CONFIRM_FMT, current_ver);
     } else if (manual && auto_seconds > 0) {
         std::snprintf(msg, sizeof(msg), LangString_OTA_MANUAL_AUTO_FMT, auto_seconds);

@@ -1044,6 +1044,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(OTA_HINT, "升级过程请勿断电", "Do not power off during upgrade", "升級過程請勿斷電")                                                                                                                     \
     X(OTA_CONFIRM_FMT, "发现新版本 %s\n是否升级？", "New version %s\nUpgrade?", "發現新版本 %s\n是否升級？")                                                                                                            \
     X(OTA_SD_CONFIRM_FMT, "SD 固件升级\n当前 %s\n是否升级？", "SD firmware\nCurrent %s\nUpgrade?", "SD 韌體升級\n目前 %s\n是否升級？")                                                                                         \
+    X(OTA_SD_CONFIRM_VER_FMT, "SD 固件升级\n当前 %s，SD %s\n是否升级？", "SD firmware\nCurrent %s, SD %s\nUpgrade?", "SD 韌體升級\n目前 %s，SD %s\n是否升級？")                                                                                         \
     X(OTA_MANUAL_CONFIRM_FMT, "收到网络升级请求\n当前 %s\n是否升级？", "Network upgrade requested\nCurrent %s\nUpgrade?", "收到網路升級請求\n目前 %s\n是否升級？") \
     X(OTA_MANUAL_AUTO_FMT, "收到网络升级请求\n%d 秒后自动升级\n可按取消", "Network upgrade requested\nAuto-upgrade in %d s\nTap Cancel to stop", "收到網路升級請求\n%d 秒後自動升級\n可按取消") \
     X(OTA_CONFIRM_SETTING, "升级前确认", "Confirm before upgrade", "升級前確認") \

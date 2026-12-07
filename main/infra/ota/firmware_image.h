@@ -14,6 +14,9 @@ public:
     /** @brief 从本地镜像写入非运行分区，不删除源文件 */
     bool StartUpgradeFromFile(const std::string& path, std::function<void(int, size_t)> progress);
 
+    /** @brief 只讀取本地韌體檔標頭中的版本號，不寫入任何分區；標頭無效回傳 false */
+    static bool ReadFileVersion(const std::string& path, std::string& version_out);
+
 private:
     bool Upgrade(const std::string& url);
     bool UpgradeFromFile(const std::string& path);

@@ -439,6 +439,7 @@ extern const char* LangString_OTA_NEW_VER_FMT;
 extern const char* LangString_OTA_HINT;
 extern const char* LangString_OTA_CONFIRM_FMT;
 extern const char* LangString_OTA_SD_CONFIRM_FMT;
+extern const char* LangString_OTA_SD_CONFIRM_VER_FMT;
 extern const char* LangString_OTA_MANUAL_CONFIRM_FMT;
 extern const char* LangString_OTA_MANUAL_AUTO_FMT;
 extern const char* LangString_OTA_CONFIRM_SETTING;

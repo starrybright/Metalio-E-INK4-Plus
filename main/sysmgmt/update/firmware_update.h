@@ -34,6 +34,10 @@ public:
     /** @brief 在网络工作线程查询版本；结果回调在该线程调用，页面需自行转交 UI 线程 */
     bool RequestVersionCheck(std::function<bool()> still_needed, std::function<void(FirmwareCheckResult)> completed);
 
+    /** @brief 手動檢查更新：先探測 SD 卡韌體，有新版先跳 SD 升級確認，取消或無新版再做網路檢查 */
+    bool RequestManualVersionCheck(std::function<bool()> still_needed,
+                                   std::function<void(FirmwareCheckResult)> completed);
+
     /** @brief 查询本次启动的版本检查是否已处理 */
     bool VersionChecked() const;
 
@@ -42,8 +46,11 @@ public:
         return busy_.load(std::memory_order_acquire);
     }
 
-    /** @brief 在内部 RAM 启动线程检查 SD 固件并执行升级 */
-    bool TrySdCard();
+    /**
+     * @brief 检查 SD 固件并执行升级
+     * @param only_newer true 時僅在 SD 版本比目前新時提示（手動檢查用）；false 時有檔案即提示（開機用，保留降版救援）
+     */
+    bool TrySdCard(bool only_newer = false);
 
     /**
      * @brief 请求从指定地址升级；接纳结果不代表升级完成
@@ -64,6 +71,8 @@ public:
 private:
     FirmwareUpdate() = default;
     FirmwareCheckResult QueryVersion(const std::function<bool()>& still_needed);
+    bool ScheduleVersionCheck(std::function<bool()> still_needed, std::function<void(FirmwareCheckResult)> completed,
+                              bool sd_first);
     bool UpgradeFromUrl(const std::string& url, const std::string& current_version, const std::string& new_version,
                         bool manual_prompt = false);
     void FinishUpgrade();

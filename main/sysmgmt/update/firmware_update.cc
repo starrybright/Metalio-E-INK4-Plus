@@ -174,14 +174,29 @@ FirmwareCheckResult FirmwareUpdate::QueryVersion(const std::function<bool()>& st
 }
 
 bool FirmwareUpdate::RequestVersionCheck(std::function<bool()> still_needed,
-                                         std::function<void(FirmwareCheckResult)> completed) try {
+                                         std::function<void(FirmwareCheckResult)> completed) {
+    return ScheduleVersionCheck(std::move(still_needed), std::move(completed), false);
+}
+
+bool FirmwareUpdate::RequestManualVersionCheck(std::function<bool()> still_needed,
+                                               std::function<void(FirmwareCheckResult)> completed) {
+    return ScheduleVersionCheck(std::move(still_needed), std::move(completed), true);
+}
+
+bool FirmwareUpdate::ScheduleVersionCheck(std::function<bool()> still_needed,
+                                          std::function<void(FirmwareCheckResult)> completed, bool sd_first) try {
     bool idle = false;
     if (!completed || !checking_.compare_exchange_strong(idle, true)) {
         return false;
     }
     if (!TaskExecutor::Schedule(
-            [this, still_needed = std::move(still_needed), completed = std::move(completed)]() {
+            [this, still_needed = std::move(still_needed), completed = std::move(completed), sd_first]() {
                 FirmwareCheckOccupancy occupancy{checking_};
+                // 手動檢查先看 SD 卡：有新版韌體先跳 SD 升級確認；升級啟動（將重開）就不再查網路，
+                // 取消、無檔案或非新版則接著做網路檢查。
+                if (sd_first && TrySdCard(true)) {
+                    return;
+                }
                 auto result = QueryVersion(still_needed);
                 completed(std::move(result));
             },
@@ -294,7 +309,7 @@ bool FirmwareUpdate::RequestFromUrl(const std::string& url, const std::string& c
     return false;
 }
 
-bool FirmwareUpdate::TrySdCard() try {
+bool FirmwareUpdate::TrySdCard(bool only_newer) try {
     if (!SdCardManager::GetInstance().IsMounted()) {
         return false;
     }
@@ -306,6 +321,20 @@ bool FirmwareUpdate::TrySdCard() try {
 
     ESP_LOGI(TAG, "SD firmware found: %s (%ld bytes)", SD_PATH_OTA_FIRMWARE, static_cast<long>(st.st_size));
 
+    const esp_app_desc_t* app_desc = esp_app_get_description();
+    const std::string current_version = (app_desc != nullptr && app_desc->version[0] != '\0') ? app_desc->version : "—";
+
+    // 只讀標頭取得 SD 韌體版本：手動檢查僅在比目前新時提示；開機檢查有檔案即提示（保留降版救援）。
+    std::string sd_version;
+    const bool sd_version_valid = FirmwareImage::ReadFileVersion(SD_PATH_OTA_FIRMWARE, sd_version);
+    if (only_newer) {
+        bool newer = false;
+        if (!sd_version_valid || !FirmwareVersionIsNewer(current_version, sd_version, newer) || !newer) {
+            ESP_LOGI(TAG, "operation=sd_probe result=not_newer valid=%d", sd_version_valid);
+            return false;
+        }
+    }
+
     bool idle = false;
     if (prepare_update_ == nullptr || !busy_.compare_exchange_strong(idle, true)) {
         return false;
@@ -316,11 +345,10 @@ bool FirmwareUpdate::TrySdCard() try {
             owner.FinishUpgrade();
         }
     } completion{*this};
-    const esp_app_desc_t* app_desc = esp_app_get_description();
-    const std::string current_version = (app_desc != nullptr && app_desc->version[0] != '\0') ? app_desc->version : "—";
 
-    // Sd 模式：立刻升级 / 取消；文案仅「SD卡发现新固件 + 当前版本」
-    const auto choice = OtaConfirmDialog::ShowBlocking(current_version.c_str(), "", OtaConfirmDialog::Mode::Sd);
+    // Sd 模式：立刻升级 / 取消；文案顯示目前版本與 SD 韌體版本（讀不到版本時只顯示目前版本）
+    const auto choice =
+        OtaConfirmDialog::ShowBlocking(current_version.c_str(), sd_version.c_str(), OtaConfirmDialog::Mode::Sd);
     if (choice != OtaConfirmDialog::Choice::Upgrade) {
         ESP_LOGI(TAG, "SD firmware upgrade cancelled; keep %s for next boot", SD_PATH_OTA_FIRMWARE);
         return false;
@@ -332,8 +360,8 @@ bool FirmwareUpdate::TrySdCard() try {
     }
 
     InputSamplingPause touch_pause;
-    // 进度页不传最新版本（空串隐藏「最新版本」行）
-    if (!OtaUpgradeScreen::Show(current_version.c_str(), "")) {
+    // 进度页顯示 SD 韌體版本（空串隐藏「最新版本」行）
+    if (!OtaUpgradeScreen::Show(current_version.c_str(), sd_version.c_str())) {
         ESP_LOGW(TAG, "SD OTA upgrade UI show incomplete; continuing with keys locked");
     }
     OtaUpgradeScreen::SetProgress(0);

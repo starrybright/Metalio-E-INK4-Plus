@@ -221,7 +221,7 @@ static void OnFirmwareRowClicked(lv_event_t* e) {
 
     const uint32_t gen = s_check_gen.fetch_add(1, std::memory_order_acq_rel) + 1;
     SetStatusTip(LangString_CHECKING_NEW_VERSION);
-    if (!FirmwareUpdate::GetInstance().RequestVersionCheck(
+    if (!FirmwareUpdate::GetInstance().RequestManualVersionCheck(
             [gen] {
                 return s_tab_alive.load(std::memory_order_acquire) &&
                        gen == s_check_gen.load(std::memory_order_acquire);
