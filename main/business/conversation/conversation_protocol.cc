@@ -50,8 +50,11 @@ void ConversationController::EnsureProtocolReady() {
     }
     if (protocol_) {
         // 通道未開時同步最新人員；通道已開的人員切換走 Stop→Start 重建，不在此變更。
+        // person_id 僅小智自架送出；其他服務商送空字串（不帶標頭）。
         if (!protocol_->IsAudioChannelOpened()) {
-            protocol_->SetPersonId(PersonStore::GetInstance().CurrentProtocolPersonId());
+            protocol_->SetPersonId(ChatCloudIsXiaozhiSelfhost()
+                                       ? PersonStore::GetInstance().CurrentProtocolPersonId()
+                                       : std::string{});
         }
         return;
     }
@@ -78,8 +81,9 @@ void ConversationController::EnsureProtocolReady() {
     } else {
         protocol_ = std::make_unique<WebsocketProtocol>(ChatCloudConfiguration(SystemInfo::GetMacAddress()));
     }
-    // 分人記憶：連線前注入目前人員（標頭＋hello 雙路徑由協定層送出）。
-    protocol_->SetPersonId(PersonStore::GetInstance().CurrentProtocolPersonId());
+    // 分人記憶：連線前注入目前人員（標頭＋hello 雙路徑由協定層送出）；僅小智自架送出。
+    protocol_->SetPersonId(ChatCloudIsXiaozhiSelfhost() ? PersonStore::GetInstance().CurrentProtocolPersonId()
+                                                        : std::string{});
 
     const auto generation = requests_.Generation();
     const auto current_session = [this, generation]() {

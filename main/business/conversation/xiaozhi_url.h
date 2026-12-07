@@ -90,3 +90,34 @@ inline bool XiaozhiOtaUrlIsCustom(const std::string& stored) {
     const std::string trimmed = XiaozhiOtaUrlTrim(stored);
     return XiaozhiOtaUrlValid(trimmed) && trimmed != kXiaozhiDefaultOtaUrl;
 }
+
+// --- 小智自架服務商（2.0.89.7）：遷移判定與位址選擇（純邏輯，主機可測） ---
+
+/** @brief 服務商編號：與 ChatCloudProvider 列舉一致（純邏輯層以整數傳遞）。 */
+inline constexpr int kProviderBaiwen = 0;
+inline constexpr int kProviderXiaozhi = 1;
+inline constexpr int kProviderYunxin = 2;
+inline constexpr int kProviderXiaozhiSelfhost = 3;
+
+/**
+ * @brief 是否需要把「小智＋自架位址」遷移為「小智自架」服務商。
+ * @note 僅在尚未遷移、目前服務商為小智、且 xz_ota_url 為有效自架位址時成立；
+ *       官方雲端（空位址或官方預設）不遷移。遷移成功後以旗標記住，只做一次，
+ *       使用者日後主動切回小智不會被再次遷移。
+ */
+inline bool SelfhostMigrationNeeded(int stored_provider, const std::string& xz_ota_url, bool already_migrated) {
+    if (already_migrated || stored_provider != kProviderXiaozhi) {
+        return false;
+    }
+    return XiaozhiOtaUrlIsCustom(xz_ota_url);
+}
+
+/**
+ * @brief 自架相關服務（記憶/清單/Drive/天氣/韌體查詢）推導位址用的已儲存 OTA 位址。
+ * @note 優先用小智自架位址 sh_ota_url（有效時取 Trim 後值）；否則沿用舊 xz_ota_url
+ *       原始值（未遷移裝置相容，下游 *FromXiaozhiOtaUrl 會再驗證）。
+ */
+inline std::string SelfhostStoredOtaUrl(const std::string& sh_ota_url, const std::string& xz_ota_url) {
+    const std::string trimmed = XiaozhiOtaUrlTrim(sh_ota_url);
+    return XiaozhiOtaUrlValid(trimmed) ? trimmed : xz_ota_url;
+}

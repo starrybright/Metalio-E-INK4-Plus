@@ -1358,6 +1358,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_CONVERSATION_CLOUD_SERVICE, "云服务", "Cloud service", "雲端服務") \
     X(SETTINGS_CONVERSATION_BAIWEN_AI, "百问AI", "Baiwen AI", "百問AI") \
     X(SETTINGS_CONVERSATION_XIAOZHI_AI, "小智AI", "Xiaozhi AI", "小智AI") \
+    X(SETTINGS_CONVERSATION_XIAOZHI_SELFHOST_AI, "小智自架", "Xiaozhi Self-hosted", "小智自架") \
     X(SETTINGS_CONVERSATION_NETEASE_AI, "网易AI", "NetEase AI", "網易AI") \
     X(SETTINGS_FONT_DEFAULT_FONT, "默认字体", "Default font", "預設字型") \
     X(SETTINGS_FONT_LOAD_FORMAT, "字体格式无效或不支持，请选择其他字体", "Invalid or unsupported font. Choose another font.", "字型格式無效或不支援，請選擇其他字型") \
@@ -1501,6 +1502,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(ASSISTANT_LET_S_CHAT, "陪伴聊天", "Let's chat", "陪伴聊天") \
     X(ASSISTANT_RELAX_SHARE_FEELINGS_AND_PASS_THE_TIME, "放松交流、分享心情、打发时间", "Relax, share feelings and pass the time", "放鬆交流、分享心情、打發時間") \
     X(ASSISTANT_XZ_AI, "小智AI", "XZ AI", "小智AI") \
+    X(ASSISTANT_SH_AI, "自架AI", "SH AI", "自架AI") \
     X(ASSISTANT_NE_AI, "网易AI", "NE AI", "網易AI") \
     X(ASSISTANT_BW_AI, "百问AI", "BW AI", "百問AI") \
     X(ASSISTANT_HOLD_TO_TALK, "长\n按\n对\n话", "Hold\nto talk", "長\n按\n對\n話") \
@@ -1520,6 +1522,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_CONV_XZ_URL_INVALID, "地址无效：须以 http:// 或 https:// 开头且包含主机", "Invalid address: it must start with http:// or https:// and include a host", "位址無效：須以 http:// 或 https:// 開頭且包含主機") \
     X(SETTINGS_CONV_XZ_URL_CONFIRM_FMT, "保存后设备将重启并连接：\n%s\n是否继续？", "The device will restart and connect to:\n%s\nContinue?", "儲存後裝置將重新啟動並連線：\n%s\n是否繼續？") \
     X(SETTINGS_CONV_XZ_URL_CONFIRM, "确认保存", "Save", "確認儲存") \
+    X(SETTINGS_CONV_SH_URL_TITLE, "自架服务器地址", "Self-hosted server address", "自架伺服器位址") \
+    X(SETTINGS_CONV_SH_URL_SECTION_HINT, "服务器地址用于小智自架服务；分人记忆等扩展功能需要自架服务器。", "The address is used by Xiaozhi Self-hosted; per-person memory and other extensions need your own server.", "伺服器位址用於小智自架服務；分人記憶等擴充功能需要自架伺服器。") \
+    X(SETTINGS_CONV_SH_URL_HINT, "输入自建服务器地址，示例：http://192.168.1.10:8003/xiaozhi/ota/。留空表示未设置。点击勾选键后确认。", "Enter your self-hosted server address, e.g. http://192.168.1.10:8003/xiaozhi/ota/. Leave empty if not set. Tap the checkmark to review.", "輸入自架伺服器位址，範例：http://192.168.1.10:8003/xiaozhi/ota/。留空表示未設定。點選勾選鍵後確認。") \
     X(OTA_SD_CONFIRM_VER_FMT, "SD 固件升级\n当前 %s，SD %s\n是否升级？", "SD firmware\nCurrent %s, SD %s\nUpgrade?", "SD 韌體升級\n目前 %s，SD %s\n是否升級？") \
     X(OTA_MANUAL_CONFIRM_FMT, "收到网络升级请求\n当前 %s\n是否升级？", "Network upgrade requested\nCurrent %s\nUpgrade?", "收到網路升級請求\n目前 %s\n是否升級？") \
     X(OTA_MANUAL_CONFIRM_VER_FMT, "收到网络升级请求\n当前 %s，新版 %s\n是否升级？", "Network upgrade requested\nCurrent %s, new %s\nUpgrade?", "收到網路升級請求\n目前 %s，新版 %s\n是否升級？") \

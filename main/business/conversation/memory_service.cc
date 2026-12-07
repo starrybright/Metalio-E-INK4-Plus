@@ -7,9 +7,9 @@
 #include "business/conversation/memory_service.h"
 #include "assets/lang_config.h"
 #include "boards/common/board/board.h"
+#include "business/conversation/chat_cloud.h"
 #include "business/conversation/memory_url.h"
 #include "infra/network/http/api_http.h"
-#include "infra/storage/settings.h"
 #include "sysmgmt/power/policy/power_policy.h"
 #include "sysmgmt/tasks/task_executor.h"
 
@@ -17,10 +17,9 @@ static constexpr const char* TAG = "Memory";
 static constexpr int kHttpTimeoutMs = 15000;
 static std::atomic<bool> s_busy{false};
 
-/** @brief 由已儲存的小智自架位址推導記憶 API 基底；未設定時回傳空字串。 */
+/** @brief 由小智自架位址（sh_ota_url，未遷移時沿用 xz_ota_url）推導記憶 API 基底；未設定時回傳空字串。 */
 static std::string MemoryBaseUrl() {
-    Settings settings("chat_cloud");
-    return MemoryBaseUrlFromXiaozhiOtaUrl(settings.GetString("xz_ota_url", ""));
+    return MemoryBaseUrlFromXiaozhiOtaUrl(ChatCloudSelfhostOtaUrl());
 }
 
 /** @brief 同步 HTTP JSON 請求（比照清單服務：雙標頭、短時聯網、逾時 15 秒）。 */

@@ -143,6 +143,8 @@ const char* AssistantScreen::DisplayName(bool compact) {
     switch (ChatCloudActiveProvider()) {
         case ChatCloudProvider::Xiaozhi:
             return compact ? LangString_ASSISTANT_XZ_AI : LangString_SETTINGS_CONVERSATION_XIAOZHI_AI;
+        case ChatCloudProvider::XiaozhiSelfhost:
+            return compact ? LangString_ASSISTANT_SH_AI : LangString_SETTINGS_CONVERSATION_XIAOZHI_SELFHOST_AI;
         case ChatCloudProvider::Yunxin:
             return compact ? LangString_ASSISTANT_NE_AI : LangString_SETTINGS_CONVERSATION_NETEASE_AI;
         default:

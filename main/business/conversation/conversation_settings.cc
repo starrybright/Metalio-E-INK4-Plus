@@ -143,7 +143,8 @@ static ConversationSettingsRequest SubmitSettings(ConversationSettingsOperation 
                                                   ChatCloudProvider provider, std::string url = {}) try {
     std::lock_guard<std::mutex> lock(s_mutex);
     const bool storage_op = operation == ConversationSettingsOperation::SaveProvider ||
-                            operation == ConversationSettingsOperation::SaveXiaozhiUrl;
+                            operation == ConversationSettingsOperation::SaveXiaozhiUrl ||
+                            operation == ConversationSettingsOperation::SaveSelfhostUrl;
     auto& pending = storage_op ? s_provider_request : s_request;
     const auto active = pending.lock();
     if (active && !active->completed.load(std::memory_order_acquire)) {
@@ -165,6 +166,11 @@ static ConversationSettingsRequest SubmitSettings(ConversationSettingsOperation 
                 if (!result->ok) {
                     std::snprintf(result->error, sizeof(result->error), "%s", LangString_SETTINGS_SCREEN_MARGIN_SAVE_FAILED);
                 }
+            } else if (result->operation == ConversationSettingsOperation::SaveSelfhostUrl) {
+                result->ok = ChatCloudSaveSelfhostOtaUrl(url);
+                if (!result->ok) {
+                    std::snprintf(result->error, sizeof(result->error), "%s", LangString_SETTINGS_SCREEN_MARGIN_SAVE_FAILED);
+                }
             } else {
                 RunTtsRequest(*result, enabled);
             }
@@ -178,7 +184,8 @@ static ConversationSettingsRequest SubmitSettings(ConversationSettingsOperation 
         }
         result->completed.store(true, std::memory_order_release);
         if (result->ok && (result->operation == ConversationSettingsOperation::SaveProvider ||
-                           result->operation == ConversationSettingsOperation::SaveXiaozhiUrl)) {
+                           result->operation == ConversationSettingsOperation::SaveXiaozhiUrl ||
+                           result->operation == ConversationSettingsOperation::SaveSelfhostUrl)) {
             SystemRequestReboot();
         }
     }, domain)) {
@@ -205,6 +212,10 @@ ConversationSettingsRequest ConversationSettingsSaveProvider(ChatCloudProvider p
 
 ConversationSettingsRequest ConversationSettingsSaveXiaozhiUrl(const std::string& url) {
     return SubmitSettings(ConversationSettingsOperation::SaveXiaozhiUrl, false, kChatCloudDefaultProvider, url);
+}
+
+ConversationSettingsRequest ConversationSettingsSaveSelfhostUrl(const std::string& url) {
+    return SubmitSettings(ConversationSettingsOperation::SaveSelfhostUrl, false, kChatCloudDefaultProvider, url);
 }
 
 ConversationSettingsRequest ConversationSettingsCurrent() {

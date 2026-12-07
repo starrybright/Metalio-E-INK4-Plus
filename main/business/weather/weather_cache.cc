@@ -14,6 +14,7 @@
 #include "weather_url.h"
 #include "assets/lang_config.h"
 #include "boards/common/board/board.h"
+#include "business/conversation/chat_cloud.h"
 #include "infra/network/endpoints/api_endpoints.h"
 #include "infra/network/http/api_http.h"
 #include "infra/storage/settings.h"
@@ -159,9 +160,7 @@ static bool WeatherHttpGet(std::string& body_out, std::string& err_out) {
     }
     // 自架小智伺服器設定時，天氣改走同主機 /weather/latest（雙標頭閘門）；
     // 未設定時沿用原 CloudZao 天氣端點（公開原始碼為空字串，維持跳過）。
-    Settings chat_settings("chat_cloud");
-    const std::string self_hosted_url =
-        WeatherLatestUrlFromXiaozhiOtaUrl(chat_settings.GetString("xz_ota_url", ""));
+    const std::string self_hosted_url = WeatherLatestUrlFromXiaozhiOtaUrl(ChatCloudSelfhostOtaUrl());
     const std::string url = self_hosted_url.empty() ? ApiWeatherLatestUrl() : self_hosted_url;
     if (url.empty()) {
         err_out = "weather api not configured";

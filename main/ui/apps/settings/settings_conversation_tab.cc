@@ -27,7 +27,9 @@ struct SettingsConversationUi {
     lv_obj_t* provider_rows[kChatCloudProviderCount] = {};
     lv_obj_t* person_section = nullptr;
     lv_obj_t* url_row = nullptr;
+    lv_obj_t* url_title_lbl = nullptr;
     lv_obj_t* url_value_lbl = nullptr;
+    lv_obj_t* url_hint_lbl = nullptr;
     bool alive = false;
     bool known = false;
     bool enabled = true;
@@ -45,6 +47,7 @@ static lv_obj_t* s_url_box = nullptr;             // 輸入框。
 static lv_obj_t* s_url_keyboard = nullptr;        // 與 Wi-Fi 共用的鍵盤。
 static char s_edited_url[kXiaozhiOtaUrlMaxLength + 1] = {};   // 目前編輯內容。
 static char s_pending_url[kXiaozhiOtaUrlMaxLength + 1] = {};  // 勾選時凍結的待確認位址。
+static bool s_url_for_selfhost = false;  // 本次編輯目標：true=小智自架位址，false=小智位址。
 static UiModal s_url_modal;
 
 static constexpr int kConversationContentPad = UiSx(14);  // 對話頁內邊距，與設定頁一致。
@@ -100,21 +103,42 @@ static void RefreshOptions() {
         }
     }
     if (s_ui.url_row != nullptr) {
+        // 位址列依已儲存服務商綁定：小智→xz_ota_url、小智自架→sh_ota_url，其餘隱藏。
+        const bool selfhost = ChatCloudSavedProvider() == ChatCloudProvider::XiaozhiSelfhost;
+        const bool xiaozhi = ChatCloudSavedProvider() == ChatCloudProvider::Xiaozhi;
+        if (selfhost || xiaozhi) {
+            lv_obj_clear_flag(s_ui.url_row, LV_OBJ_FLAG_HIDDEN);
+            if (s_ui.url_hint_lbl != nullptr) {
+                lv_obj_clear_flag(s_ui.url_hint_lbl, LV_OBJ_FLAG_HIDDEN);
+                lv_label_set_text(s_ui.url_hint_lbl, selfhost ? LangString_SETTINGS_CONV_SH_URL_SECTION_HINT
+                                                               : LangString_SETTINGS_CONV_XZ_URL_SECTION_HINT);
+            }
+            if (s_ui.url_title_lbl != nullptr) {
+                lv_label_set_text(s_ui.url_title_lbl,
+                                  selfhost ? LangString_SETTINGS_CONV_SH_URL_TITLE : LangString_SETTINGS_CONV_XZ_URL_TITLE);
+            }
+            if (s_ui.url_value_lbl != nullptr) {
+                const std::string effective_url =
+                    selfhost ? ChatCloudSelfhostEffectiveOtaUrl() : ChatCloudXiaozhiEffectiveOtaUrl();
+                if (effective_url != lv_label_get_text(s_ui.url_value_lbl)) {
+                    lv_label_set_text(s_ui.url_value_lbl, effective_url.c_str());
+                }
+            }
+        } else {
+            lv_obj_add_flag(s_ui.url_row, LV_OBJ_FLAG_HIDDEN);
+            if (s_ui.url_hint_lbl != nullptr) {
+                lv_obj_add_flag(s_ui.url_hint_lbl, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
         lv_obj_set_state(s_ui.url_row, LV_STATE_DISABLED, busy);
     }
     if (s_ui.person_section != nullptr) {
-        // 分人記憶僅小智自架伺服器支援；依已儲存服務商即時顯示/隱藏入口。
-        const bool xiaozhi = ChatCloudSavedProvider() == ChatCloudProvider::Xiaozhi;
-        if (xiaozhi) {
+        // 分人記憶僅小智自架服務商支援；依已儲存服務商即時顯示/隱藏入口。
+        const bool selfhost = ChatCloudSavedProvider() == ChatCloudProvider::XiaozhiSelfhost;
+        if (selfhost) {
             lv_obj_clear_flag(s_ui.person_section, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(s_ui.person_section, LV_OBJ_FLAG_HIDDEN);
-        }
-    }
-    if (s_ui.url_value_lbl != nullptr) {
-        const std::string effective_url = ChatCloudXiaozhiEffectiveOtaUrl();
-        if (effective_url != lv_label_get_text(s_ui.url_value_lbl)) {
-            lv_label_set_text(s_ui.url_value_lbl, effective_url.c_str());
         }
     }
 }
@@ -125,7 +149,8 @@ static void PollConversationSettings() {
     }
     auto result = std::move(s_request);
     if (result->operation == ConversationSettingsOperation::SaveProvider ||
-        result->operation == ConversationSettingsOperation::SaveXiaozhiUrl) {
+        result->operation == ConversationSettingsOperation::SaveXiaozhiUrl ||
+        result->operation == ConversationSettingsOperation::SaveSelfhostUrl) {
         // 保存成功後由業務層請求重啟，狀態文字保留到重啟為止。
         SetCloudStatus(result->ok ? LangString_SETTINGS_CONV_SAVING_REBOOT
                                   : (result->error[0] ? result->error : LangString_SETTINGS_CONV_REQUEST_FAIL));
@@ -287,7 +312,8 @@ static void ShowUrlConfirmation() {
     lv_obj_set_style_pad_column(row, kScreenOptionGap, 0);
     auto* cancel = MakeActionButton(row, LangString_COMMON_CANCEL, [](lv_event_t*) { CloseUrlConfirmation(); });
     auto* confirm = MakeActionButton(row, LangString_SETTINGS_CONV_XZ_URL_CONFIRM, [](lv_event_t*) {
-        s_request = ConversationSettingsSaveXiaozhiUrl(s_pending_url);
+        s_request = s_url_for_selfhost ? ConversationSettingsSaveSelfhostUrl(s_pending_url)
+                                       : ConversationSettingsSaveXiaozhiUrl(s_pending_url);
         CloseUrlKeyboard();
         SetCloudStatus(s_request ? LangString_SETTINGS_CONV_SAVING_REBOOT : LangString_SETTINGS_CONV_BUSY);
         RefreshOptions();
@@ -345,8 +371,10 @@ static void OpenUrlKeyboard() {
             }
         },
         LV_EVENT_CLICKED, nullptr);
+    s_url_for_selfhost = ChatCloudSavedProvider() == ChatCloudProvider::XiaozhiSelfhost;
     s_url_hint = lv_label_create(panel);
-    lv_label_set_text(s_url_hint, LangString_SETTINGS_CONV_XZ_URL_HINT);
+    lv_label_set_text(s_url_hint,
+                      s_url_for_selfhost ? LangString_SETTINGS_CONV_SH_URL_HINT : LangString_SETTINGS_CONV_XZ_URL_HINT);
     lv_obj_set_width(s_url_hint, lv_pct(100));
     lv_label_set_long_mode(s_url_hint, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(s_url_hint, UiFont(), 0);
@@ -373,7 +401,9 @@ static void OpenUrlKeyboard() {
     lv_obj_set_style_line_width(cursor, UiSx(2), 0);
     lv_obj_set_style_line_color(cursor, UiColorForeground(), 0);
     lv_obj_clear_flag(cursor, LV_OBJ_FLAG_CLICKABLE);
-    std::snprintf(s_edited_url, sizeof(s_edited_url), "%s", ChatCloudXiaozhiStoredOtaUrl().c_str());
+    std::snprintf(s_edited_url, sizeof(s_edited_url), "%s",
+                  s_url_for_selfhost ? ChatCloudSelfhostStoredOtaUrl().c_str()
+                                     : ChatCloudXiaozhiStoredOtaUrl().c_str());
     s_url_keyboard = ScreenKeyboardCreate(panel, [](ScreenKeyboardEvent event, const char* text, void*) {
         size_t length = std::strlen(s_edited_url);
         switch (event) {
@@ -434,15 +464,17 @@ void SettingsConversationTab_Build(lv_obj_t* page) {
     auto* group = SettingsCreateListGroup(cloud);
     const char* provider_names[kChatCloudProviderCount] = {LangString_SETTINGS_CONVERSATION_BAIWEN_AI,
                                                             LangString_SETTINGS_CONVERSATION_XIAOZHI_AI,
-                                                            LangString_SETTINGS_CONVERSATION_NETEASE_AI};
+                                                            LangString_SETTINGS_CONVERSATION_NETEASE_AI,
+                                                            LangString_SETTINGS_CONVERSATION_XIAOZHI_SELFHOST_AI};
     for (int i = 0; i < kChatCloudProviderCount; ++i) {
         s_ui.provider_rows[i] = SettingsCreateListRow(group, provider_names[i], "", OnProviderClicked,
                                                       static_cast<intptr_t>(i), false);
     }
     s_ui.url_row = SettingsCreateListRow(group, LangString_SETTINGS_CONV_XZ_URL_TITLE,
                                          ChatCloudXiaozhiEffectiveOtaUrl().c_str(), OnUrlRowClicked, 0, true);
+    s_ui.url_title_lbl = lv_obj_get_child(s_ui.url_row, 0);
     s_ui.url_value_lbl = lv_obj_get_child(s_ui.url_row, 1);
-    SettingsCreateSectionHint(cloud, LangString_SETTINGS_CONV_XZ_URL_SECTION_HINT);
+    s_ui.url_hint_lbl = SettingsCreateSectionHint(cloud, LangString_SETTINGS_CONV_XZ_URL_SECTION_HINT);
     s_ui.cloud_status_lbl = MakeStatusLabel(cloud);
 
     s_ui.person_section = SettingsCreateSection(page, LangString_SETTINGS_TAB_PERSON);
@@ -469,7 +501,8 @@ void SettingsConversationTab_OnActivated() {
         s_request = ConversationSettingsQueryTts();
     }
     if (s_request && (s_request->operation == ConversationSettingsOperation::SaveProvider ||
-                      s_request->operation == ConversationSettingsOperation::SaveXiaozhiUrl)) {
+                      s_request->operation == ConversationSettingsOperation::SaveXiaozhiUrl ||
+                      s_request->operation == ConversationSettingsOperation::SaveSelfhostUrl)) {
         SetCloudStatus(LangString_SETTINGS_CONV_SAVING_REBOOT);
     } else {
         SetStatus(s_request ? LangString_SETTINGS_CONV_CONNECTING : LangString_SETTINGS_CONV_BUSY);

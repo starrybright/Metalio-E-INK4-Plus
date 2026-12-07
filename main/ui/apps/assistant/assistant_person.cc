@@ -507,12 +507,12 @@ static void OpenPicker() {
 }
 
 lv_coord_t AssistantPerson_StripHeight() {
-    // 分人記憶僅小智自架伺服器支援；其他服務商不顯示人員列。
-    return ChatCloudIsXiaozhi() ? kAssistantPersonStripH : 0;
+    // 分人記憶僅小智自架服務商支援；其他服務商不顯示人員列。
+    return ChatCloudIsXiaozhiSelfhost() ? kAssistantPersonStripH : 0;
 }
 
 void AssistantPerson_BuildStrip(lv_obj_t* scr, lv_coord_t header_h) {
-    if (!ChatCloudIsXiaozhi()) {
+    if (!ChatCloudIsXiaozhiSelfhost()) {
         return;
     }
     s_strip = lv_obj_create(scr);
@@ -553,8 +553,8 @@ void AssistantPerson_OnScreenLoaded(bool hold_through) {
     s_session_started = false;
     s_verified_id.clear();
     PersonStore::GetInstance().BeginEntry();
-    if (!ChatCloudIsXiaozhi()) {
-        // 非小智服務商無分人記憶：不選人、不驗 PIN，直接啟動工作階段。
+    if (!ChatCloudIsXiaozhiSelfhost()) {
+        // 非小智自架服務商無分人記憶：不選人、不驗 PIN，直接啟動工作階段。
         s_entry_pending = false;
         s_session_started = true;
         ConversationController::GetInstance().StartSession(hold_through);

@@ -17,6 +17,7 @@
 #include "business/cloud/push_resources_priv.h"
 #include "business/cloud/wallpaper_cloud_library.h"
 #include "business/cloud/drive_url.h"
+#include "business/conversation/chat_cloud.h"
 #include "infra/network/endpoints/api_endpoints.h"
 #include "infra/storage/settings.h"
 #include "infra/network/http/api_http.h"
@@ -316,10 +317,9 @@ bool FetchPushResources(std::vector<CloudPushResource>& out, std::string& err_ou
         return false;
     }
 
-    // Drive 代理與小智自架伺服器同主機：位址由 xz_ota_url 推導（/drive 路徑）。
+    // Drive 代理與小智自架伺服器同主機：位址由小智自架位址推導（/drive 路徑）。
     // 未設定自架伺服器時直接回報未設定，不送出請求。
-    Settings settings("chat_cloud");
-    const std::string url = DriveListUrl(DriveBaseUrlFromXiaozhiOtaUrl(settings.GetString("xz_ota_url", "")));
+    const std::string url = DriveListUrl(DriveBaseUrlFromXiaozhiOtaUrl(ChatCloudSelfhostOtaUrl()));
     if (url.empty()) {
         err_out = LangString_CLOUD_SERVICE_NOT_CONFIGURED;
         return false;

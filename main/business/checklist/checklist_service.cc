@@ -16,6 +16,7 @@
 #include "business/checklist/checklist_model.h"
 #include "business/checklist/checklist_parse.h"
 #include "business/checklist/checklist_url.h"
+#include "business/conversation/chat_cloud.h"
 #include "infra/network/http/api_http.h"
 #include "infra/storage/settings.h"
 #include "sysmgmt/power/policy/power_policy.h"
@@ -26,10 +27,9 @@ static constexpr int kHttpTimeoutMs = 15000;
 static constexpr int kMaxItems = CHECKLIST_CACHE_MAX_ITEMS;
 static std::atomic<bool> s_busy{false}; // 包括启动同步和异步操作
 
-/** @brief 由已儲存的小智自架位址推導清單 API 基底；未設定自架伺服器時回傳空字串。 */
+/** @brief 由小智自架位址（sh_ota_url，未遷移時沿用 xz_ota_url）推導清單 API 基底；未設定時回傳空字串。 */
 static std::string ChecklistBaseUrl() {
-    Settings settings("chat_cloud");
-    return ChecklistBaseUrlFromXiaozhiOtaUrl(settings.GetString("xz_ota_url", ""));
+    return ChecklistBaseUrlFromXiaozhiOtaUrl(ChatCloudSelfhostOtaUrl());
 }
 
 /** @brief 同步操作的忙碌互斥：取得失敗回傳 false，解構時自動釋放。 */

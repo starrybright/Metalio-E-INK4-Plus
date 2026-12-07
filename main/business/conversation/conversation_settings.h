@@ -4,7 +4,7 @@
 #include <string>
 
 enum class ChatCloudProvider;
-enum class ConversationSettingsOperation { QueryTts, SaveTts, SaveProvider, SaveXiaozhiUrl };
+enum class ConversationSettingsOperation { QueryTts, SaveTts, SaveProvider, SaveXiaozhiUrl, SaveSelfhostUrl };
 
 struct ConversationSettingsResult {
     ConversationSettingsOperation operation = ConversationSettingsOperation::QueryTts;
@@ -27,6 +27,9 @@ ConversationSettingsRequest ConversationSettingsSaveProvider(ChatCloudProvider p
 
 /** @brief 保存小智自架伺服器位址（空字串回到官方雲端），成功提交後請求重啟。 */
 ConversationSettingsRequest ConversationSettingsSaveXiaozhiUrl(const std::string& url);
+
+/** @brief 保存小智自架服務商位址（空字串清除設定），成功提交後請求重啟。 */
+ConversationSettingsRequest ConversationSettingsSaveSelfhostUrl(const std::string& url);
 
 /** @brief 获取尚未完成的操作，重新进入的页面可继续展示其状态。 */
 ConversationSettingsRequest ConversationSettingsCurrent();

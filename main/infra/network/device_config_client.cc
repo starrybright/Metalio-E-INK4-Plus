@@ -73,7 +73,12 @@ std::string FirmwareCheckUrl() {
     }
     // CloudZao 雲端未設定時，改向小智自架伺服器查詢韌體（其 OTA 回應含 firmware 欄位）；
     // 未設定自架位址則不查詢，避免向官方雲端索取不相符的韌體。
+    // 位址優先 sh_ota_url（小智自架），未遷移裝置沿用 xz_ota_url。
     Settings settings("chat_cloud", false);
+    const std::string selfhost = TrimAsciiSpace(settings.GetString("sh_ota_url", ""));
+    if (IsCustomXiaozhiOtaUrl(selfhost)) {
+        return selfhost;
+    }
     const std::string stored = TrimAsciiSpace(settings.GetString("xz_ota_url", ""));
     return IsCustomXiaozhiOtaUrl(stored) ? stored : std::string();
 }
