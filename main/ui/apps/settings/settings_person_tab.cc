@@ -1,0 +1,499 @@
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <lvgl.h>
+#include "ui/apps/settings/settings_person_tab.h"
+#include "assets/lang_config.h"
+#include "business/conversation/person_store.h"
+#include "ui/apps/settings/settings_common.h"
+#include "ui/common/runtime/haptic_feedback.h"
+#include "ui/common/runtime/modal.h"
+#include "ui/common/drawing/font/ui_fonts.h"
+#include "ui/common/drawing/ui_theme.h"
+#include "ui/common/widgets/person_marker.h"
+#include "ui/common/widgets/screen_keyboard.h"
+#include "ui/common/widgets/screen_options.h"
+#include "ui/common/widgets/screen_text.h"
+
+static lv_obj_t* s_page = nullptr;
+static lv_obj_t* s_status_lbl = nullptr;
+static lv_obj_t* s_modal_mask = nullptr;
+static UiModal s_modal;
+static std::string s_selected_id;  // 動作對話方塊目前人員
+static char s_name_buf[64] = {};
+static bool s_name_is_new = false;
+static lv_obj_t* s_name_hint = nullptr;
+static lv_obj_t* s_name_input = nullptr;
+static lv_obj_t* s_name_box = nullptr;
+
+static void Rebuild();
+static void CloseModal();
+
+static void SetStatus(const char* text) {
+    if (s_status_lbl == nullptr) {
+        return;
+    }
+    lv_label_set_text(s_status_lbl, text != nullptr ? text : "");
+    if (text != nullptr && text[0] != '\0') {
+        lv_obj_clear_flag(s_status_lbl, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_status_lbl, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static bool SaveCore(const PersonStoreCore& core) {
+    const bool ok = PersonStore::GetInstance().Save(core);
+    SetStatus(ok ? "" : LangString_PERSON_SAVE_FAIL);
+    return ok;
+}
+
+static void StripContainer(lv_obj_t* obj) {
+    lv_obj_remove_style_all(obj);
+    lv_obj_set_style_pad_all(obj, 0, 0);
+    lv_obj_set_style_border_width(obj, 0, 0);
+    lv_obj_set_style_radius(obj, 0, 0);
+    lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+}
+
+static lv_obj_t* MakeButton(lv_obj_t* parent, const char* label, lv_event_cb_t callback, intptr_t data = 0) {
+    auto* btn = lv_obj_create(parent);
+    lv_obj_remove_style_all(btn);
+    lv_obj_set_height(btn, kScreenOptionH);
+    lv_obj_set_style_pad_hor(btn, kScreenOptionPad, 0);
+    lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+    HapticAttachClick(btn);
+    lv_obj_add_event_cb(btn, callback, LV_EVENT_CLICKED, reinterpret_cast<void*>(data));
+    auto* lbl = lv_label_create(btn);
+    lv_label_set_text(lbl, label);
+    lv_obj_set_style_text_font(lbl, UiFont(), 0);
+    lv_obj_center(lbl);
+    lv_obj_clear_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
+    ScreenStyleSelectable(btn, lbl, false);
+    return btn;
+}
+
+static void CloseModal() {
+    if (s_modal_mask != nullptr) {
+        lv_obj_delete(s_modal_mask);  // DELETE 回呼清除指標
+    }
+}
+
+/** @brief 建立置中卡片對話方塊，回傳卡片容器供呼叫端填內容 */
+static lv_obj_t* OpenCard(const char* title) {
+    CloseModal();
+    auto* mask = lv_obj_create(lv_screen_active());
+    s_modal_mask = mask;
+    s_modal.Bind(mask, [](void*) { CloseModal(); });
+    StripContainer(mask);
+    lv_obj_set_size(mask, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_bg_opa(mask, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(mask, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(
+        mask,
+        [](lv_event_t* e) {
+            if (lv_event_get_target(e) == lv_event_get_current_target(e)) {
+                CloseModal();
+            }
+        },
+        LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(
+        mask,
+        [](lv_event_t*) {
+            s_modal_mask = nullptr;
+            s_name_hint = s_name_input = s_name_box = nullptr;
+        },
+        LV_EVENT_DELETE, nullptr);
+    auto* card = lv_obj_create(mask);
+    StripContainer(card);
+    lv_obj_set_width(card, LV_HOR_RES - UiSx(80));
+    lv_obj_set_height(card, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(card, UiSx(20), 0);
+    lv_obj_set_style_pad_row(card, UiSy(14), 0);
+    lv_obj_set_style_bg_color(card, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(card, kScreenBorderW, 0);
+    lv_obj_set_style_border_color(card, UiColorForeground(), 0);
+    lv_obj_set_style_radius(card, kScreenOptionRadius, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_center(card);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    if (title != nullptr && title[0] != '\0') {
+        auto* label = lv_label_create(card);
+        lv_label_set_text(label, title);
+        lv_obj_set_width(label, lv_pct(100));
+        lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_font(label, UiFont(UiFontRole::Emphasis), 0);
+        lv_obj_set_style_text_color(label, UiColorForeground(), 0);
+        lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
+    }
+    return card;
+}
+
+static void AddPersonDot(lv_obj_t* row, int color) {
+    auto* dot = PersonMarkerCreate(row, color);
+    lv_obj_move_to_index(dot, 0);
+}
+
+// ---------- 人員動作 ----------
+
+static void OpenNameEditor(bool is_new);
+static void OpenDeleteConfirm();
+
+static void OnActionClicked(lv_event_t* event) {
+    const int action = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    auto core = PersonStore::GetInstance().Snapshot();
+    switch (action) {
+        case 0:  // 設為預設對話
+            core.SetDefault(s_selected_id);
+            SaveCore(core);
+            CloseModal();
+            Rebuild();
+            break;
+        case 1:  // 改名
+            OpenNameEditor(false);
+            break;
+        case 2:  // 更換標記
+            core.CycleColor(s_selected_id);
+            SaveCore(core);
+            CloseModal();
+            Rebuild();
+            break;
+        case 3:  // 刪除人員
+            OpenDeleteConfirm();
+            break;
+        default:
+            CloseModal();
+            break;
+    }
+}
+
+static void OpenPersonActions(const std::string& person_id) {
+    const auto core = PersonStore::GetInstance().Snapshot();
+    const auto* person = core.Find(person_id);
+    if (person == nullptr) {
+        return;
+    }
+    s_selected_id = person_id;
+    auto* card = OpenCard(person->name.c_str());
+    if (core.DefaultId() != person_id) {
+        MakeButton(card, LangString_PERSON_ACTION_SET_DEFAULT, OnActionClicked, 0);
+    }
+    MakeButton(card, LangString_PERSON_ACTION_RENAME, OnActionClicked, 1);
+    MakeButton(card, LangString_PERSON_ACTION_COLOR, OnActionClicked, 2);
+    MakeButton(card, LangString_PERSON_ACTION_DELETE, OnActionClicked, 3);
+    MakeButton(card, LangString_COMMON_CANCEL, OnActionClicked, 4);
+    for (uint32_t i = 1; i < lv_obj_get_child_count(card); ++i) {
+        lv_obj_set_width(lv_obj_get_child(card, i), lv_pct(100));
+    }
+}
+
+static void OpenDeleteConfirm() {
+    const auto core = PersonStore::GetInstance().Snapshot();
+    const auto* person = core.Find(s_selected_id);
+    if (person == nullptr) {
+        CloseModal();
+        return;
+    }
+    auto* card = OpenCard(nullptr);
+    auto* message = lv_label_create(card);
+    lv_label_set_text_fmt(message, LangString_PERSON_DELETE_CONFIRM_FMT, person->name.c_str());
+    lv_obj_set_width(message, lv_pct(100));
+    lv_label_set_long_mode(message, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(message, UiFont(), 0);
+    lv_obj_set_style_text_color(message, UiColorForeground(), 0);
+    lv_obj_clear_flag(message, LV_OBJ_FLAG_CLICKABLE);
+    auto* row = lv_obj_create(card);
+    StripContainer(row);
+    lv_obj_set_size(row, lv_pct(100), kScreenOptionH);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, kScreenOptionGap, 0);
+    auto* cancel = MakeButton(row, LangString_COMMON_CANCEL, [](lv_event_t*) { CloseModal(); });
+    auto* confirm = MakeButton(row, LangString_PERSON_ACTION_DELETE, [](lv_event_t*) {
+        auto core = PersonStore::GetInstance().Snapshot();
+        core.RemovePerson(s_selected_id);
+        SaveCore(core);
+        CloseModal();
+        Rebuild();
+    });
+    for (auto* button : {cancel, confirm}) {
+        lv_obj_set_width(button, 0);
+        lv_obj_set_flex_grow(button, 1);
+    }
+}
+
+// ---------- 名稱編輯（新增／改名） ----------
+
+static void RefreshNameInput() {
+    if (s_name_input == nullptr) {
+        return;
+    }
+    const char* tail = s_name_buf;
+    const auto* font = UiFont();
+    const int width = lv_obj_get_content_width(s_name_box) - UiSx(12);
+    lv_point_t size;
+    while (true) {
+        lv_text_get_size(&size, tail, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        if (width <= 0 || size.x <= width || *tail == '\0') {
+            break;
+        }
+        do {
+            ++tail;
+        } while ((static_cast<unsigned char>(*tail) & 0xC0) == 0x80);
+    }
+    lv_label_set_text(s_name_input, tail);
+    lv_obj_set_width(s_name_input, size.x > 0 ? size.x : 1);
+}
+
+static void ConfirmName() {
+    auto core = PersonStore::GetInstance().Snapshot();
+    if (PersonStoreCore::SanitizeName(s_name_buf).empty()) {
+        lv_label_set_text(s_name_hint, LangString_PERSON_NAME_EMPTY);
+        return;
+    }
+    if (s_name_is_new) {
+        if (core.AddPerson(s_name_buf).empty()) {
+            lv_label_set_text(s_name_hint, LangString_PERSON_LIMIT);
+            return;
+        }
+    } else if (!core.RenamePerson(s_selected_id, s_name_buf)) {
+        lv_label_set_text(s_name_hint, LangString_PERSON_NAME_EMPTY);
+        return;
+    }
+    SaveCore(core);
+    CloseModal();
+    Rebuild();
+}
+
+static void OpenNameEditor(bool is_new) {
+    s_name_is_new = is_new;
+    s_name_buf[0] = '\0';
+    if (!is_new) {
+        const auto core = PersonStore::GetInstance().Snapshot();
+        const auto* person = core.Find(s_selected_id);
+        if (person == nullptr) {
+            return;
+        }
+        std::snprintf(s_name_buf, sizeof(s_name_buf), "%s", person->name.c_str());
+    }
+    CloseModal();
+    auto* mask = lv_obj_create(lv_screen_active());
+    s_modal_mask = mask;
+    s_modal.Bind(mask, [](void*) { CloseModal(); });
+    StripContainer(mask);
+    lv_obj_set_size(mask, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_bg_opa(mask, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(mask, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(
+        mask,
+        [](lv_event_t* e) {
+            if (lv_event_get_target(e) == lv_event_get_current_target(e)) {
+                CloseModal();
+            }
+        },
+        LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(
+        mask,
+        [](lv_event_t*) {
+            s_modal_mask = nullptr;
+            s_name_hint = s_name_input = s_name_box = nullptr;
+            s_name_buf[0] = '\0';
+        },
+        LV_EVENT_DELETE, nullptr);
+    auto* panel = lv_obj_create(mask);
+    StripContainer(panel);
+    lv_obj_set_size(panel, lv_pct(100), ScreenKeyboardPreferredHeight() + UiSy(210) + kSettingsContentPad * 2);
+    lv_obj_align(panel, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(panel, UiColorForeground(), 0);
+    lv_obj_set_style_border_width(panel, kScreenBorderW, 0);
+    lv_obj_set_style_pad_all(panel, kSettingsContentPad, 0);
+    lv_obj_set_style_pad_row(panel, UiSy(8), 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_add_flag(panel, LV_OBJ_FLAG_CLICKABLE);
+    s_name_hint = lv_label_create(panel);
+    lv_label_set_text(s_name_hint, LangString_PERSON_NAME_HINT);
+    lv_obj_set_width(s_name_hint, lv_pct(100));
+    lv_label_set_long_mode(s_name_hint, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(s_name_hint, UiFont(), 0);
+    lv_obj_set_style_text_color(s_name_hint, UiColorForeground(), 0);
+    lv_obj_clear_flag(s_name_hint, LV_OBJ_FLAG_CLICKABLE);
+    s_name_box = lv_obj_create(panel);
+    StripContainer(s_name_box);
+    lv_obj_set_size(s_name_box, lv_pct(100), UiSy(64));
+    lv_obj_set_style_border_width(s_name_box, kScreenBorderW, 0);
+    lv_obj_set_style_border_color(s_name_box, UiColorForeground(), 0);
+    lv_obj_set_style_pad_hor(s_name_box, UiSx(10), 0);
+    lv_obj_set_flex_flow(s_name_box, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_name_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_flag(s_name_box, LV_OBJ_FLAG_CLICKABLE);
+    s_name_input = lv_label_create(s_name_box);
+    lv_label_set_long_mode(s_name_input, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(s_name_input, UiFont(), 0);
+    lv_obj_set_style_text_color(s_name_input, UiColorForeground(), 0);
+    lv_obj_clear_flag(s_name_input, LV_OBJ_FLAG_CLICKABLE);
+    auto* keyboard = ScreenKeyboardCreate(panel, [](ScreenKeyboardEvent event, const char* text, void*) {
+        size_t length = std::strlen(s_name_buf);
+        switch (event) {
+            case ScreenKeyboardEvent::kInsert:
+                if (length + std::strlen(text) < sizeof(s_name_buf)) {
+                    std::strcat(s_name_buf, text);
+                }
+                break;
+            case ScreenKeyboardEvent::kBackspace:
+                if (length > 0) {
+                    do {
+                        --length;
+                    } while (length > 0 && (static_cast<unsigned char>(s_name_buf[length]) & 0xC0) == 0x80);
+                    s_name_buf[length] = '\0';
+                }
+                break;
+            case ScreenKeyboardEvent::kClear:
+                s_name_buf[0] = '\0';
+                break;
+            case ScreenKeyboardEvent::kConfirm:
+                ConfirmName();
+                return;
+        }
+        RefreshNameInput();
+    });
+    if (keyboard == nullptr) {
+        CloseModal();
+        return;
+    }
+    lv_obj_set_height(keyboard, 0);
+    lv_obj_set_flex_grow(keyboard, 1);
+    ScreenKeyboardReset(keyboard);
+    lv_obj_update_layout(panel);
+    RefreshNameInput();
+}
+
+// ---------- 預設人員選擇 ----------
+
+static void OnDefaultPersonClicked(lv_event_t* event) {
+    const int index = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    auto core = PersonStore::GetInstance().Snapshot();
+    if (index >= 0 && index < static_cast<int>(core.Persons().size())) {
+        core.SetDefault(core.Persons()[index].id);
+        SaveCore(core);
+    }
+    CloseModal();
+    Rebuild();
+}
+
+static void OpenDefaultChooser() {
+    const auto core = PersonStore::GetInstance().Snapshot();
+    if (core.Persons().empty()) {
+        SetStatus(LangString_PERSON_NONE_HINT);
+        return;
+    }
+    auto* card = OpenCard(LangString_PERSON_SECTION_DEFAULT);
+    for (size_t i = 0; i < core.Persons().size(); ++i) {
+        const auto& person = core.Persons()[i];
+        auto* btn = MakeButton(card, person.name.c_str(), OnDefaultPersonClicked, static_cast<intptr_t>(i));
+        lv_obj_set_width(btn, lv_pct(100));
+        auto* dot = PersonMarkerCreate(btn, person.color);
+        lv_obj_align(dot, LV_ALIGN_LEFT_MID, UiSx(4), 0);
+        if (core.DefaultId() == person.id) {
+            auto* badge = lv_label_create(btn);
+            lv_label_set_text(badge, LangString_PERSON_DEFAULT_BADGE);
+            lv_obj_set_style_text_font(badge, UiFont(UiFontRole::Caption), 0);
+            lv_obj_align(badge, LV_ALIGN_RIGHT_MID, -UiSx(4), 0);
+            lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
+    auto* cancel = MakeButton(card, LangString_COMMON_CANCEL, [](lv_event_t*) { CloseModal(); });
+    lv_obj_set_width(cancel, lv_pct(100));
+}
+
+// ---------- 主頁面 ----------
+
+static void OnPersonRowClicked(lv_event_t* event) {
+    const int index = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    const auto core = PersonStore::GetInstance().Snapshot();
+    if (index >= 0 && index < static_cast<int>(core.Persons().size())) {
+        OpenPersonActions(core.Persons()[index].id);
+    }
+}
+
+static void OnModeClicked(lv_event_t* event) {
+    const bool ask = reinterpret_cast<intptr_t>(lv_event_get_user_data(event)) != 0;
+    auto core = PersonStore::GetInstance().Snapshot();
+    if (core.AskEachTime() == ask) {
+        return;
+    }
+    core.SetAskEachTime(ask);
+    SaveCore(core);
+    Rebuild();
+}
+
+static void OnGuestToggleClicked(lv_event_t* event) {
+    const bool enabled = lv_obj_has_state(lv_event_get_current_target_obj(event), LV_STATE_CHECKED);
+    auto core = PersonStore::GetInstance().Snapshot();
+    if (core.GuestEnabled() == enabled) {
+        return;
+    }
+    core.SetGuestEnabled(enabled);
+    SaveCore(core);
+    Rebuild();
+}
+
+static void Rebuild() {
+    if (s_page == nullptr || !lv_obj_is_valid(s_page)) {
+        return;
+    }
+    lv_obj_clean(s_page);
+    s_status_lbl = nullptr;
+    const auto core = PersonStore::GetInstance().Snapshot();
+
+    auto* list_section = SettingsCreateSection(s_page, LangString_PERSON_SECTION_LIST);
+    auto* list_group = SettingsCreateListGroup(list_section);
+    for (size_t i = 0; i < core.Persons().size(); ++i) {
+        const auto& person = core.Persons()[i];
+        const bool is_default = core.DefaultId() == person.id;
+        auto* row = SettingsCreateListRow(list_group, person.name.c_str(),
+                                          is_default ? LangString_PERSON_DEFAULT_BADGE : "", OnPersonRowClicked,
+                                          static_cast<intptr_t>(i), true);
+        AddPersonDot(row, person.color);
+    }
+    SettingsCreateListRow(list_group, LangString_PERSON_ADD, "", [](lv_event_t*) { OpenNameEditor(true); }, 0, true);
+    s_status_lbl = lv_label_create(list_section);
+    lv_label_set_text(s_status_lbl, "");
+    lv_obj_add_flag(s_status_lbl, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_width(s_status_lbl, lv_pct(100));
+    lv_label_set_long_mode(s_status_lbl, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(s_status_lbl, UiFont(UiFontRole::Caption), 0);
+    lv_obj_set_style_text_color(s_status_lbl, UiColorForeground(), 0);
+    lv_obj_clear_flag(s_status_lbl, LV_OBJ_FLAG_CLICKABLE);
+
+    auto* default_section = SettingsCreateSection(s_page, LangString_PERSON_SECTION_DEFAULT);
+    auto* default_group = SettingsCreateListGroup(default_section);
+    auto* fixed_row = SettingsCreateListRow(default_group, LangString_PERSON_MODE_FIXED, "", OnModeClicked, 0, false);
+    SettingsSetListRowCurrent(fixed_row, !core.AskEachTime());
+    auto* ask_row = SettingsCreateListRow(default_group, LangString_PERSON_MODE_ASK, "", OnModeClicked, 1, false);
+    SettingsSetListRowCurrent(ask_row, core.AskEachTime());
+    const auto* default_person = core.Find(core.DefaultId());
+    SettingsCreateListRow(default_group, LangString_PERSON_DEFAULT_NAME,
+                          default_person != nullptr ? default_person->name.c_str() : "-",
+                          [](lv_event_t*) { OpenDefaultChooser(); }, 0, true);
+
+    auto* guest_section = SettingsCreateSection(s_page, LangString_PERSON_SECTION_GUEST);
+    auto* guest_group = SettingsCreateListGroup(guest_section);
+    auto* toggle = SettingsCreateToggle(guest_group, LangString_PERSON_GUEST_TOGGLE, OnGuestToggleClicked);
+    lv_obj_set_state(toggle, LV_STATE_CHECKED, core.GuestEnabled());
+    SettingsCreateSectionHint(guest_section, LangString_PERSON_GUEST_HINT);
+    SettingsCreateSectionHint(s_page, LangString_PERSON_SETTINGS_HINT);
+}
+
+void SettingsPersonTab_Build(lv_obj_t* page) {
+    s_page = page;
+    Rebuild();
+}
+
+void SettingsPersonTab_Reset() {
+    CloseModal();
+    s_page = nullptr;
+    s_status_lbl = nullptr;
+    s_selected_id.clear();
+}

@@ -763,6 +763,34 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_CONV_DISABLING, "正在关闭…", "Disabling…", "正在關閉…") \
     X(SETTINGS_CONV_BUSY, "忙，请稍候", "Busy, please wait", "忙，請稍候") \
     X(SETTINGS_CONV_CONNECTING, "连接网络…", "Connecting…", "連線網路…") \
+    X(SETTINGS_TAB_PERSON, "对话与记忆", "Conversation & memory", "對話與記憶") \
+    X(PERSON_SECTION_LIST, "人员名单", "People", "人員清單") \
+    X(PERSON_ADD, "新增人员", "Add person", "新增人員") \
+    X(PERSON_DEFAULT_BADGE, "默认", "Default", "預設") \
+    X(PERSON_SECTION_DEFAULT, "默认对话", "Default conversation", "預設對話") \
+    X(PERSON_MODE_FIXED, "固定默认人员", "Fixed default person", "固定預設人員") \
+    X(PERSON_MODE_ASK, "每次询问", "Ask each time", "每次詢問") \
+    X(PERSON_SECTION_GUEST, "访客模式", "Guest mode", "訪客模式") \
+    X(PERSON_GUEST_TOGGLE, "允许访客对话", "Allow guest conversations", "允許訪客對話") \
+    X(PERSON_GUEST_HINT, "访客对话不读取也不保存记忆。", "Guest conversations neither read nor save memory.", "訪客對話不讀取也不保存記憶。") \
+    X(PERSON_GUEST_NAME, "访客", "Guest", "訪客") \
+    X(PERSON_PICKER_TITLE, "谁在对话？", "Who is talking?", "誰在對話？") \
+    X(PERSON_PICKER_CURRENT, "当前", "Current", "目前") \
+    X(PERSON_PICKER_TIMEOUT_HINT, "未选择时将以默认人员进入对话。", "Without a choice, the default person is used.", "未選擇時將以預設人員進入對話。") \
+    X(PERSON_STRIP_SWITCH, "切换", "Switch", "切換") \
+    X(PERSON_DEFAULT_NAME, "默认对话", "Default conversation", "預設對話") \
+    X(PERSON_NONE_HINT, "尚未新增人员，请至设置＞对话与记忆新增。", "No people yet. Add them in Settings > Conversation & memory.", "尚未新增人員，請至設定＞對話與記憶新增。") \
+    X(PERSON_ACTION_SET_DEFAULT, "设为默认对话", "Set as default", "設為預設對話") \
+    X(PERSON_ACTION_RENAME, "改名", "Rename", "改名") \
+    X(PERSON_ACTION_COLOR, "更换标记", "Change marker", "更換標記") \
+    X(PERSON_ACTION_DELETE, "删除人员", "Delete person", "刪除人員") \
+    X(PERSON_DELETE_CONFIRM_FMT, "确定要删除「%s」吗？其对话记忆将不再被使用。", "Delete \"%s\"? Their conversation memory will no longer be used.", "確定要刪除「%s」嗎？其對話記憶將不再被使用。") \
+    X(PERSON_NAME_HINT, "输入人员名称", "Enter a name", "輸入人員名稱") \
+    X(PERSON_NAME_EMPTY, "名称不可空白", "Name must not be empty", "名稱不可空白") \
+    X(PERSON_LIMIT, "已达人员上限", "Person limit reached", "已達人員上限") \
+    X(PERSON_SAVE_FAIL, "保存失败，请重试", "Save failed, please retry", "儲存失敗，請重試") \
+    X(PERSON_SWITCHED_FMT, "已切换为 %s", "Switched to %s", "已切換為 %s") \
+    X(PERSON_SETTINGS_HINT, "人员与记忆设置保存在设备与家中服务器。", "People and memory settings are stored on this device and your home server.", "人員與記憶設定保存在裝置與家中伺服器。") \
     X(SETTINGS_STORAGE_PC_BUSY, "内存卡：电脑使用中", "SD: in use by PC", "記憶卡：電腦使用中") \
     X(SETTINGS_STORAGE_INSERTED, "内存卡：已插入，正在检测容量...", "SD: inserted, checking capacity...", "記憶卡：已插入，正在偵測容量...") \
     X(SETTINGS_STORAGE_MISSING, "内存卡：未检测到", "SD: not detected", "記憶卡：未偵測到") \

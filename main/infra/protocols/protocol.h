@@ -73,6 +73,20 @@ public:
     /** @brief 设置控制连接断开后的通知 */
     void OnDisconnected(std::function<void()> callback);
 
+    /**
+     * @brief 設定本次工作階段的對話人員 ID（分人記憶用）。
+     * 須在 OpenAudioChannel 前設定；空字串表示不送（伺服器以 default 處理）。
+     * WebSocket 以 person-id 標頭與 hello 的 person_id 欄位雙路徑送出。
+     */
+    void SetPersonId(std::string person_id) {
+        person_id_ = std::move(person_id);
+    }
+
+    /** @brief 目前設定的人員 ID（空表示未設定） */
+    const std::string& person_id() const {
+        return person_id_;
+    }
+
     /** @brief 初始化协议资源或建立按需使用的控制连接 */
     virtual bool Start() = 0;
 
@@ -116,6 +130,7 @@ protected:
     int server_frame_duration_ = 60;
     bool error_occurred_ = false;
     std::string session_id_;
+    std::string person_id_;  // 分人記憶人員 ID；空表示不送
     std::chrono::time_point<std::chrono::steady_clock> last_incoming_time_;
 
     /** @brief 构造客户端 hello，失败时清空输出并返回 false */
