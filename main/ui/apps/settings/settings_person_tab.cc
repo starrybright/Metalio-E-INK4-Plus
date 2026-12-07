@@ -4,6 +4,7 @@
 #include <lvgl.h>
 #include "ui/apps/settings/settings_person_tab.h"
 #include "assets/lang_config.h"
+#include "business/conversation/memory_service.h"
 #include "business/conversation/person_store.h"
 #include "ui/apps/settings/settings_common.h"
 #include "ui/common/runtime/haptic_feedback.h"
@@ -11,6 +12,7 @@
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/widgets/person_marker.h"
+#include "ui/common/widgets/pin_pad.h"
 #include "ui/common/widgets/screen_keyboard.h"
 #include "ui/common/widgets/screen_options.h"
 #include "ui/common/widgets/screen_text.h"
@@ -25,6 +27,25 @@ static bool s_name_is_new = false;
 static lv_obj_t* s_name_hint = nullptr;
 static lv_obj_t* s_name_input = nullptr;
 static lv_obj_t* s_name_box = nullptr;
+static lv_obj_t* s_pin_pad = nullptr;
+static std::string s_pin_first_entry;
+static PinAttemptTracker s_pin_attempts;
+static unsigned int s_memory_generation = 0;
+static MemoryRequest s_memory_request;
+static lv_timer_t* s_memory_timer = nullptr;
+static int s_memory_ticks = 0;
+static lv_obj_t* s_memory_body = nullptr;
+static std::string s_memory_person_id;
+static bool s_memory_is_clear = false;
+
+static void StopMemoryPoll() {
+    if (s_memory_timer != nullptr) {
+        lv_timer_delete(s_memory_timer);
+        s_memory_timer = nullptr;
+    }
+    s_memory_request.reset();
+    s_memory_body = nullptr;
+}
 
 static void Rebuild();
 static void CloseModal();
@@ -102,6 +123,9 @@ static lv_obj_t* OpenCard(const char* title) {
         [](lv_event_t*) {
             s_modal_mask = nullptr;
             s_name_hint = s_name_input = s_name_box = nullptr;
+            s_pin_pad = nullptr;
+            ++s_memory_generation;
+            StopMemoryPoll();
         },
         LV_EVENT_DELETE, nullptr);
     auto* card = lv_obj_create(mask);
@@ -139,6 +163,10 @@ static void AddPersonDot(lv_obj_t* row, int color) {
 
 static void OpenNameEditor(bool is_new);
 static void OpenDeleteConfirm();
+static void OpenPinSetFlow();
+static void OpenPinRemoveFlow();
+static void OpenMemoryView();
+static void OpenMemoryClearConfirm();
 
 static void OnActionClicked(lv_event_t* event) {
     const int action = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
@@ -162,6 +190,18 @@ static void OnActionClicked(lv_event_t* event) {
         case 3:  // 刪除人員
             OpenDeleteConfirm();
             break;
+        case 5:  // 設定/變更 PIN
+            OpenPinSetFlow();
+            break;
+        case 6:  // 移除 PIN
+            OpenPinRemoveFlow();
+            break;
+        case 7:  // 查看記憶
+            OpenMemoryView();
+            break;
+        case 8:  // 清除記憶
+            OpenMemoryClearConfirm();
+            break;
         default:
             CloseModal();
             break;
@@ -181,10 +221,275 @@ static void OpenPersonActions(const std::string& person_id) {
     }
     MakeButton(card, LangString_PERSON_ACTION_RENAME, OnActionClicked, 1);
     MakeButton(card, LangString_PERSON_ACTION_COLOR, OnActionClicked, 2);
+    MakeButton(card, core.HasPin(person_id) ? LangString_PERSON_PIN_CHANGE : LangString_PERSON_PIN_SET,
+               OnActionClicked, 5);
+    if (core.HasPin(person_id)) {
+        MakeButton(card, LangString_PERSON_PIN_REMOVE, OnActionClicked, 6);
+    }
+    MakeButton(card, LangString_PERSON_MEMORY_VIEW, OnActionClicked, 7);
+    MakeButton(card, LangString_PERSON_MEMORY_CLEAR, OnActionClicked, 8);
     MakeButton(card, LangString_PERSON_ACTION_DELETE, OnActionClicked, 3);
     MakeButton(card, LangString_COMMON_CANCEL, OnActionClicked, 4);
     for (uint32_t i = 1; i < lv_obj_get_child_count(card); ++i) {
         lv_obj_set_width(lv_obj_get_child(card, i), lv_pct(100));
+    }
+}
+
+// ---------- PIN 設定/變更/移除 ----------
+
+static void OpenPinStage(const char* title, std::function<void(const std::string&)> on_complete) {
+    auto* card = OpenCard(nullptr);
+    PinPadConfig config;
+    config.title = title;
+    config.hint = LangString_PERSON_PIN_HINT;
+    config.on_complete = std::move(on_complete);
+    config.on_cancel = []() { CloseModal(); };
+    s_pin_pad = PinPadCreate(card, std::move(config));
+}
+
+static void OpenPinNewStage(bool confirm_stage) {
+    OpenPinStage(confirm_stage ? LangString_PERSON_PIN_CONFIRM_TITLE : LangString_PERSON_PIN_NEW_TITLE,
+                 [confirm_stage](const std::string& pin) {
+                     if (!confirm_stage) {
+                         s_pin_first_entry = pin;
+                         OpenPinNewStage(true);
+                         return;
+                     }
+                     if (pin != s_pin_first_entry) {
+                         s_pin_first_entry.clear();
+                         OpenPinNewStage(false);
+                         if (s_pin_pad != nullptr) {
+                             PinPadSetError(s_pin_pad, LangString_PERSON_PIN_MISMATCH);
+                         }
+                         return;
+                     }
+                     s_pin_first_entry.clear();
+                     auto core = PersonStore::GetInstance().Snapshot();
+                     if (core.SetPin(s_selected_id, pin)) {
+                         SaveCore(core);
+                         SetStatus(LangString_PERSON_PIN_SET_DONE);
+                     }
+                     CloseModal();
+                     Rebuild();
+                 });
+}
+
+static void OpenPinSetFlow() {
+    const auto core = PersonStore::GetInstance().Snapshot();
+    s_pin_first_entry.clear();
+    s_pin_attempts.Reset();
+    if (!core.HasPin(s_selected_id)) {
+        OpenPinNewStage(false);
+        return;
+    }
+    // 變更 PIN：先驗證目前 PIN。
+    OpenPinStage(LangString_PERSON_PIN_OLD_TITLE, [](const std::string& pin) {
+        const auto core = PersonStore::GetInstance().Snapshot();
+        if (core.VerifyPin(s_selected_id, pin)) {
+            OpenPinNewStage(false);
+            return;
+        }
+        if (s_pin_attempts.RegisterFailure()) {
+            CloseModal();
+            SetStatus(LangString_PERSON_PIN_TOO_MANY);
+            return;
+        }
+        if (s_pin_pad != nullptr) {
+            PinPadSetError(s_pin_pad, LangString_PERSON_PIN_WRONG);
+        }
+    });
+}
+
+static void OpenPinRemoveConfirm() {
+    const auto core = PersonStore::GetInstance().Snapshot();
+    const auto* person = core.Find(s_selected_id);
+    if (person == nullptr) {
+        CloseModal();
+        return;
+    }
+    auto* card = OpenCard(nullptr);
+    auto* message = lv_label_create(card);
+    lv_label_set_text_fmt(message, LangString_PERSON_PIN_REMOVE_CONFIRM_FMT, person->name.c_str());
+    lv_obj_set_width(message, lv_pct(100));
+    lv_label_set_long_mode(message, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(message, UiFont(), 0);
+    lv_obj_set_style_text_color(message, UiColorForeground(), 0);
+    lv_obj_clear_flag(message, LV_OBJ_FLAG_CLICKABLE);
+    auto* row = lv_obj_create(card);
+    StripContainer(row);
+    lv_obj_set_size(row, lv_pct(100), kScreenOptionH);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, kScreenOptionGap, 0);
+    auto* cancel = MakeButton(row, LangString_COMMON_CANCEL, [](lv_event_t*) { CloseModal(); });
+    auto* confirm = MakeButton(row, LangString_PERSON_PIN_REMOVE, [](lv_event_t*) {
+        auto core = PersonStore::GetInstance().Snapshot();
+        core.ClearPin(s_selected_id);
+        SaveCore(core);
+        SetStatus(LangString_PERSON_PIN_REMOVED);
+        CloseModal();
+        Rebuild();
+    });
+    for (auto* button : {cancel, confirm}) {
+        lv_obj_set_width(button, 0);
+        lv_obj_set_flex_grow(button, 1);
+    }
+}
+
+static void OpenPinRemoveFlow() {
+    s_pin_attempts.Reset();
+    OpenPinStage(LangString_PERSON_PIN_OLD_TITLE, [](const std::string& pin) {
+        const auto core = PersonStore::GetInstance().Snapshot();
+        if (core.VerifyPin(s_selected_id, pin)) {
+            OpenPinRemoveConfirm();
+            return;
+        }
+        if (s_pin_attempts.RegisterFailure()) {
+            CloseModal();
+            SetStatus(LangString_PERSON_PIN_TOO_MANY);
+            return;
+        }
+        if (s_pin_pad != nullptr) {
+            PinPadSetError(s_pin_pad, LangString_PERSON_PIN_WRONG);
+        }
+    });
+}
+
+// ---------- 記憶查看/清除 ----------
+
+static void OnMemoryPoll(lv_timer_t*);
+
+static void OpenMemoryView() {
+    const auto core = PersonStore::GetInstance().Snapshot();
+    const auto* person = core.Find(s_selected_id);
+    if (person == nullptr) {
+        return;
+    }
+    char title[128];
+    std::snprintf(title, sizeof(title), LangString_PERSON_MEMORY_TITLE_FMT, person->name.c_str());
+    auto* card = OpenCard(title);
+    auto* body_box = lv_obj_create(card);
+    StripContainer(body_box);
+    lv_obj_set_size(body_box, lv_pct(100), UiSy(520));
+    lv_obj_set_style_border_width(body_box, kScreenBorderW, 0);
+    lv_obj_set_style_border_color(body_box, UiColorForeground(), 0);
+    lv_obj_set_style_pad_all(body_box, UiSx(12), 0);
+    auto* body = lv_label_create(body_box);
+    lv_label_set_text(body, LangString_PERSON_MEMORY_LOADING);
+    lv_obj_set_width(body, lv_pct(100));
+    lv_label_set_long_mode(body, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(body, UiFont(), 0);
+    lv_obj_set_style_text_color(body, UiColorForeground(), 0);
+    lv_obj_clear_flag(body, LV_OBJ_FLAG_CLICKABLE);
+    auto* close = MakeButton(card, LangString_COMMON_CANCEL, [](lv_event_t*) { CloseModal(); });
+    lv_obj_set_width(close, lv_pct(100));
+
+    ++s_memory_generation;
+    s_memory_person_id = s_selected_id;
+    s_memory_is_clear = false;
+    s_memory_body = body;
+    s_memory_request = MemoryFetchSubmit(s_memory_person_id);
+    if (s_memory_request == nullptr) {
+        lv_label_set_text(body, LangString_PERSON_MEMORY_OFFLINE);
+        return;
+    }
+    s_memory_ticks = 0;
+    s_memory_timer = lv_timer_create(OnMemoryPoll, 200, nullptr);
+}
+
+static void OnMemoryPoll(lv_timer_t*) {
+    if (s_memory_request == nullptr || s_modal_mask == nullptr) {
+        StopMemoryPoll();
+        return;
+    }
+    if (!s_memory_request->completed.load(std::memory_order_acquire)) {
+        if (++s_memory_ticks > 100) {  // 約 20 秒放棄
+            const bool is_clear = s_memory_is_clear;
+            lv_obj_t* body = s_memory_body;
+            StopMemoryPoll();
+            if (is_clear) {
+                SetStatus(LangString_PERSON_MEMORY_OFFLINE);
+                CloseModal();
+            } else if (body != nullptr && lv_obj_is_valid(body)) {
+                lv_label_set_text(body, LangString_PERSON_MEMORY_OFFLINE);
+            }
+        }
+        return;
+    }
+    const auto request = s_memory_request;
+    const bool is_clear = s_memory_is_clear;
+    lv_obj_t* body = s_memory_body;
+    StopMemoryPoll();
+    if (is_clear) {
+        if (request->ok) {
+            SetStatus(LangString_PERSON_MEMORY_CLEARED);
+            CloseModal();
+            Rebuild();
+        } else {
+            SetStatus(LangString_PERSON_MEMORY_OFFLINE);
+            CloseModal();
+        }
+        return;
+    }
+    if (body == nullptr || !lv_obj_is_valid(body)) {
+        return;
+    }
+    if (!request->ok) {
+        lv_label_set_text(body, LangString_PERSON_MEMORY_OFFLINE);
+        return;
+    }
+    if (!request->info.found) {
+        lv_label_set_text(body, LangString_PERSON_MEMORY_EMPTY);
+        return;
+    }
+    std::string text;
+    if (!request->info.last_topic.empty()) {
+        char topic[192];
+        std::snprintf(topic, sizeof(topic), LangString_PERSON_MEMORY_LAST_TOPIC_FMT,
+                      request->info.last_topic.c_str());
+        text += topic;
+        text += "\n\n";
+    }
+    text += request->info.summary;
+    lv_label_set_text(body, text.c_str());
+}
+
+static void OpenMemoryClearConfirm() {
+    const auto core = PersonStore::GetInstance().Snapshot();
+    const auto* person = core.Find(s_selected_id);
+    if (person == nullptr) {
+        return;
+    }
+    auto* card = OpenCard(nullptr);
+    auto* message = lv_label_create(card);
+    lv_label_set_text_fmt(message, LangString_PERSON_MEMORY_CLEAR_CONFIRM_FMT, person->name.c_str());
+    lv_obj_set_width(message, lv_pct(100));
+    lv_label_set_long_mode(message, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(message, UiFont(), 0);
+    lv_obj_set_style_text_color(message, UiColorForeground(), 0);
+    lv_obj_clear_flag(message, LV_OBJ_FLAG_CLICKABLE);
+    auto* row = lv_obj_create(card);
+    StripContainer(row);
+    lv_obj_set_size(row, lv_pct(100), kScreenOptionH);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, kScreenOptionGap, 0);
+    auto* cancel = MakeButton(row, LangString_COMMON_CANCEL, [](lv_event_t*) { CloseModal(); });
+    auto* confirm = MakeButton(row, LangString_PERSON_MEMORY_CLEAR, [](lv_event_t*) {
+        ++s_memory_generation;
+        s_memory_person_id = s_selected_id;
+        s_memory_is_clear = true;
+        s_memory_body = nullptr;
+        s_memory_request = MemoryClearSubmit(s_memory_person_id);
+        if (s_memory_request == nullptr) {
+            SetStatus(LangString_PERSON_MEMORY_OFFLINE);
+            CloseModal();
+            return;
+        }
+        s_memory_ticks = 0;
+        s_memory_timer = lv_timer_create(OnMemoryPoll, 200, nullptr);
+    });
+    for (auto* button : {cancel, confirm}) {
+        lv_obj_set_width(button, 0);
+        lv_obj_set_flex_grow(button, 1);
     }
 }
 

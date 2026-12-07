@@ -791,6 +791,31 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(PERSON_SAVE_FAIL, "保存失败，请重试", "Save failed, please retry", "儲存失敗，請重試") \
     X(PERSON_SWITCHED_FMT, "已切换为 %s", "Switched to %s", "已切換為 %s") \
     X(PERSON_SETTINGS_HINT, "人员与记忆设置保存在设备与家中服务器。", "People and memory settings are stored on this device and your home server.", "人員與記憶設定保存在裝置與家中伺服器。") \
+    X(PERSON_PIN_CLEAR, "清除", "Clear", "清除") \
+    X(PERSON_PIN_BACKSPACE, "退格", "Delete", "退格") \
+    X(PERSON_PIN_SET, "设置 PIN", "Set PIN", "設定 PIN") \
+    X(PERSON_PIN_CHANGE, "更改 PIN", "Change PIN", "變更 PIN") \
+    X(PERSON_PIN_REMOVE, "移除 PIN", "Remove PIN", "移除 PIN") \
+    X(PERSON_PIN_TITLE_FMT, "输入「%s」的 PIN", "Enter PIN for \"%s\"", "輸入「%s」的 PIN") \
+    X(PERSON_PIN_NEW_TITLE, "设置新的 PIN", "Set a new PIN", "設定新的 PIN") \
+    X(PERSON_PIN_CONFIRM_TITLE, "再次输入 PIN 确认", "Enter PIN again to confirm", "再次輸入 PIN 確認") \
+    X(PERSON_PIN_OLD_TITLE, "输入当前的 PIN", "Enter current PIN", "輸入目前的 PIN") \
+    X(PERSON_PIN_HINT, "4 位数字", "4 digits", "4 位數字") \
+    X(PERSON_PIN_WRONG, "PIN 错误，请重试", "Wrong PIN, try again", "PIN 錯誤，請再試一次") \
+    X(PERSON_PIN_MISMATCH, "两次输入不一致，请重新设置", "PINs do not match, set again", "兩次輸入不一致，請重新設定") \
+    X(PERSON_PIN_TOO_MANY, "错误次数过多，请重新选择", "Too many wrong attempts, choose again", "錯誤次數過多，請重新選擇") \
+    X(PERSON_PIN_REMOVE_CONFIRM_FMT, "确定要移除「%s」的 PIN 吗？", "Remove the PIN for \"%s\"?", "確定要移除「%s」的 PIN 嗎？") \
+    X(PERSON_PIN_SET_DONE, "PIN 已设置", "PIN set", "PIN 已設定") \
+    X(PERSON_PIN_REMOVED, "PIN 已移除", "PIN removed", "PIN 已移除") \
+    X(PERSON_MEMORY_VIEW, "查看记忆", "View memory", "查看記憶") \
+    X(PERSON_MEMORY_CLEAR, "清除记忆", "Clear memory", "清除記憶") \
+    X(PERSON_MEMORY_CLEAR_CONFIRM_FMT, "确定要清除「%s」的对话记忆吗？清除后无法恢复。", "Clear the conversation memory for \"%s\"? This cannot be undone.", "確定要清除「%s」的對話記憶嗎？清除後無法復原。") \
+    X(PERSON_MEMORY_CLEARED, "记忆已清除", "Memory cleared", "記憶已清除") \
+    X(PERSON_MEMORY_EMPTY, "尚无记忆", "No memory yet", "尚無記憶") \
+    X(PERSON_MEMORY_LOADING, "加载中", "Loading", "載入中") \
+    X(PERSON_MEMORY_OFFLINE, "无法连接，记忆暂时无法显示", "Cannot connect; memory is unavailable right now", "無法連線，記憶暫時無法顯示") \
+    X(PERSON_MEMORY_LAST_TOPIC_FMT, "上次：%s", "Last: %s", "上次：%s") \
+    X(PERSON_MEMORY_TITLE_FMT, "「%s」的记忆", "Memory of \"%s\"", "「%s」的記憶") \
     X(SETTINGS_STORAGE_PC_BUSY, "内存卡：电脑使用中", "SD: in use by PC", "記憶卡：電腦使用中") \
     X(SETTINGS_STORAGE_INSERTED, "内存卡：已插入，正在检测容量...", "SD: inserted, checking capacity...", "記憶卡：已插入，正在偵測容量...") \
     X(SETTINGS_STORAGE_MISSING, "内存卡：未检测到", "SD: not detected", "記憶卡：未偵測到") \
