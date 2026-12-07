@@ -723,6 +723,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_THEME_BORDER, "黑色描边", "Black border", "黑色描邊") \
     X(SETTINGS_THEME_SLASH, "斜切棋盘", "Slash grid", "斜切棋盤") \
     X(SETTINGS_LANG_TITLE, "系统语言", "System language", "系統語言") \
+    X(SETTINGS_IME_TITLE, "输入法", "Input methods", "輸入法") \
+    X(SETTINGS_IME_HINT, "至少保留一种；取消当前使用中的输入法时，自动切到第一个已勾选的。", "Keep at least one. If the current input method is unchecked, the first checked one is used.", "至少保留一種；取消目前使用中的輸入法時，自動切到第一個已勾選的。") \
     X(SETTINGS_LANG_ZH_CN, "简体中文", "简体中文", "簡體中文") \
     X(SETTINGS_LANG_EN_US, "English", "English", "English") \
     X(SETTINGS_HAPTIC_TITLE, "震动反馈", "Haptic feedback", "震動回饋") \
@@ -1535,6 +1537,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TASK_SERVICE_NOT_CONFIGURED, "未配置清单服务", "Checklist service not configured", "尚未設定清單服務") \
     X(IME_MODE_ZHUYIN, "注音", "ZY", "注音") \
     X(IME_MODE_PINYIN, "拼音", "PY", "拼音") \
+    X(IME_MODE_ENGLISH, "英文", "EN", "英文") \
     X(IME_CLEAR_KEY, "清除", "Clear", "清除") \
     X(ZHUYIN_TOO_LONG, "注音过长，请先选择候选词", "Too many syllables. Select a candidate first.", "注音過長，請先選擇候選詞") \
     X(CLOUD_LOCAL_REMOVED_N_FMT, "已删除 %d 个本地文件", "Deleted %d local files", "已刪除 %d 個本機檔案") \

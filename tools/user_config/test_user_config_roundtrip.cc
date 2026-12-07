@@ -97,7 +97,8 @@ static void CheckNvsGood(const char* stage) {
 
 // All Shared-scope kFields keys expected in sys_config.json.
 static const char* kExpectedShared[][2] = {
-    {"ui", "language"}, {"display", "dark"}, {"display", "card_style"},
+    {"ui", "language"}, {"ime", "zhuyin"}, {"ime", "pinyin"}, {"ime", "english"},
+    {"display", "dark"}, {"display", "card_style"},
     {"display", "system_font"}, {"display", "haptic"}, {"display", "haptic_lvl"},
     {"display", "sd_log"}, {"frontlight", "brightness"}, {"frontlight", "warmth"},
     {"frontlight", "cct"}, {"audio", "output_volume"}, {"reader", "font"},
@@ -246,6 +247,60 @@ static int ScenarioExportBackfill() {
     return failures;
 }
 
+static int ScenarioImePrefs() {
+    PreloadGoodNvs();
+    // Non-default IME selection: zhuyin+english only (pinyin off).
+    FakeNvsSetU8("ime", "zhuyin", 1);
+    FakeNvsSetU8("ime", "pinyin", 0);
+    FakeNvsSetU8("ime", "english", 1);
+    UserConfigInitialize();
+    cJSON* root = LoadSysConfig();
+    Check(root != nullptr, "ime: sys_config.json created");
+    if (root) {
+        Check(JsonBoolEq(root, "ime", "zhuyin", true), "ime: export zhuyin true");
+        Check(JsonBoolEq(root, "ime", "pinyin", false), "ime: export pinyin false");
+        Check(JsonBoolEq(root, "ime", "english", true), "ime: export english true");
+        cJSON_Delete(root);
+    }
+    // Reboot import: mirror values round-trip back into NVS.
+    FakeSdBumpGeneration();
+    UserConfigRetry();
+    uint8_t u = 255;
+    Check(FakeNvsGetU8("ime", "pinyin", u) && u == 0, "ime: reboot import keeps pinyin off");
+    Check(FakeNvsGetU8("ime", "zhuyin", u) && u == 1, "ime: reboot import keeps zhuyin on");
+    return failures;
+}
+
+static const char* kImeMissingJson = R"JSON({
+  "version": 1,
+  "shared": {
+    "ui": {"language": "zh-TW"},
+    "ime": {"english": false}
+  }
+})JSON";
+
+static int ScenarioImeMissingKeys() {
+    PreloadGoodNvs();
+    FakeNvsSetU8("ime", "zhuyin", 1);
+    FakeNvsSetU8("ime", "pinyin", 0);
+    FakeNvsSetU8("ime", "english", 1);
+    Check(FakeSdWriteFile(SD_PATH_SYS_CONFIG, kImeMissingJson), "ime: write partial json");
+    UserConfigInitialize();
+    uint8_t u = 255;
+    // Missing ime keys preserve NVS (89.1 rule); present english=false imports.
+    Check(FakeNvsGetU8("ime", "zhuyin", u) && u == 1, "ime: missing zhuyin key preserves NVS");
+    Check(FakeNvsGetU8("ime", "pinyin", u) && u == 0, "ime: missing pinyin key preserves NVS off");
+    Check(FakeNvsGetU8("ime", "english", u) && u == 0, "ime: present english false imports");
+    cJSON* root = LoadSysConfig();
+    Check(root != nullptr, "ime: sys_config.json readable after sync");
+    if (root) {
+        Check(JsonBoolEq(root, "ime", "zhuyin", true), "ime: backfill zhuyin from NVS");
+        Check(JsonBoolEq(root, "ime", "pinyin", false), "ime: backfill pinyin from NVS");
+        cJSON_Delete(root);
+    }
+    return failures;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: %s <scenario>\n", argv[0]);
@@ -260,6 +315,8 @@ int main(int argc, char** argv) {
     else if (scenario == "import_corrected") result = ScenarioImportCorrected();
     else if (scenario == "corrupt_defaults") result = ScenarioCorruptDefaults();
     else if (scenario == "export_backfill") result = ScenarioExportBackfill();
+    else if (scenario == "ime_prefs") result = ScenarioImePrefs();
+    else if (scenario == "ime_missing_keys") result = ScenarioImeMissingKeys();
     else std::printf("unknown scenario: %s\n", argv[1]);
     std::printf("%s: %s (%d failures)\n", argv[1], result == 0 ? "PASS" : "FAIL", result);
     return result == 0 ? 0 : 1;

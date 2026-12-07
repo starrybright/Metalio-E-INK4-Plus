@@ -74,6 +74,9 @@ struct ConfigField {
 #define CFG_READING(key, kind, value, text, limit) {"reader", key, ConfigKind::kind, ConfigScope::Reading, value, 0, limit, text}
 static const ConfigField kFields[] = {
     CFG_TEXT("ui", "language", LANG_DEFAULT_CODE, 5),
+    CFG_BOOL("ime", "zhuyin", true),
+    CFG_BOOL("ime", "pinyin", true),
+    CFG_BOOL("ime", "english", true),
     CFG_BOOL("display", "dark", BOARD_THEME_DARK_DEFAULT),
     CFG_INT("display", "card_style", BOARD_HOME_STYLE_DEFAULT, 0, 4),
     CFG_TEXT("display", "system_font", "", SD_FILE_NAME_MAX_BYTES),

@@ -33,13 +33,13 @@ void ScreenKeyboardReset(lv_obj_t* keyboard);
 
 /** @brief 将大小写键替换为语言切换键，按键布局及反馈沿用原键盘 */
 struct ScreenKeyboardLanguageKey {
-    const char* label = nullptr;     // 語言鍵文案（目前輸入模式），由語言資源或靜態字串持有
+    const char* label = nullptr;     // 語言鍵文案（zh-TW 顯示下一個語言），由語言資源或靜態字串持有
     bool uppercase = false;          // 英文大寫狀態
-    bool zhuyin_layout = false;      // 顯示大千式注音布局（11 欄 × 5 列）
+    bool zhuyin_layout = false;      // 顯示大千式注音布局（10 欄 × 5 列，依手機排列）
     bool tall = false;               // 使用注音鍵盤高度（zh-TW 搜尋固定高度，避免模式切換跳動）
-    const char* alt_label = nullptr;  // 注音布局的直接切換鍵文案（如「拼音」），為空則不顯示
+    const char* return_label = nullptr;  // 符號版面返回鍵文案（目前基本模式，如「注音」），為空顯示 abc
+    bool show_switch = true;             // 是否顯示語言切換鍵（只勾一種輸入法時隱藏，空格吸收寬度）
     void (*switch_language)(void*) = nullptr;  // 語言鍵：循環切換輸入模式
-    void (*switch_alt)(void*) = nullptr;       // 直接切換鍵：切到 alt_label 對應模式
 };
 
 void ScreenKeyboardSetLanguageKey(lv_obj_t* keyboard, const ScreenKeyboardLanguageKey& key);

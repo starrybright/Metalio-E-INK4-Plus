@@ -16,6 +16,7 @@
 #include "assets/lang_screen.h"
 #include "boards/common/storage/sd_access.h"
 #include "business/ime/dictionary_download.h"
+#include "business/ime/ime_prefs.h"
 #include "ui/common/runtime/page_lifecycle.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "infra/storage/sd_paths.h"
@@ -28,6 +29,7 @@
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/widgets/screen_common.h"
+#include "infra/ime/ime_mode_cycle.h"
 #include "ui/common/widgets/screen_keyboard.h"
 #include "ui/common/widgets/ime/zh_CN/screen_pinyin_input.h"
 #include "ui/common/widgets/screen_text.h"
@@ -193,12 +195,14 @@ struct ScreenPinyinInput {
     int32_t composition_start = 0;  // 待选片段起始字符位置
     bool chinese = true;  // 中英文候选模式（注音与拼音皆为中文模式）
     bool zhuyin_mode = false;  // 注音输入模式（仅 zh-TW）
+    ImeEnabled enabled;  // 輸入法勾選（設定＞語言＞輸入法，開啟鍵盤時載入）
     bool uppercase = false;  // 英文大写状态
     bool backspace_composition = false;  // 长按退格不误删组合之前的文字
     bool ready = false;  // 候选对应当前组合串
     bool dictionary_warning = false;  // 同一输入会话仅记录或提示一次词表异常
     unsigned received = 0;  // 最近消费的查询代次
     uint32_t changed_after_submit = 0;  // 拒绝尚未落墨的新候选被旧画面选中
+    ImeSwitchDebounce switch_debounce;  // 語言切換防連點（250ms，第一次必接受）
     void (*confirm)() = nullptr;  // 执行搜索并允许关闭输入
 
     void StartDownload();
@@ -209,7 +213,6 @@ struct ScreenPinyinInput {
     void Resize(lv_coord_t candidate_height);
     void UpdateLanguageKey();
     void SwitchLanguage();
-    void SwitchToPinyin();
     bool CompositionPending() const {
         return zhuyin_mode ? !zhuyin.Empty() : composition.Letters()[0] != '\0';
     }
@@ -595,63 +598,46 @@ void ScreenPinyinInput::UpdateLanguageKey() {
     key.switch_language = [](void* context) {
         static_cast<ScreenPinyinInput*>(context)->SwitchLanguage();
     };
-    if (zhuyin_mode) {
-        key.label = LangString_IME_MODE_ZHUYIN;
-        key.zhuyin_layout = true;
-        key.alt_label = LangString_IME_MODE_PINYIN;
-        key.switch_alt = [](void* context) {
-            static_cast<ScreenPinyinInput*>(context)->SwitchToPinyin();
-        };
-    } else if (chinese) {
-        key.label = LangIsTraditional() ? LangString_IME_MODE_PINYIN : LangString_PINYIN_MODE_KEY;
-    } else {
-        key.label = uppercase ? "ABC" : "abc";
+    key.zhuyin_layout = zhuyin_mode;
+    // 符號版面返回鍵顯示目前基本模式（注音版面返回注音，其餘返回 abc）
+    key.return_label = zhuyin_mode ? LangString_IME_MODE_ZHUYIN : "abc";
+    // 只勾一種輸入法（站點 ≤1）時切換鍵隱藏
+    key.show_switch = ImeSwitchKeyVisible(LangIsTraditional(), enabled);
+    // zh-TW 切換鍵顯示「下一個語言」（依勾選循環）；zh-CN 維持顯示目前模式
+    switch (ImeSwitchKeyLabel({zhuyin_mode, chinese, uppercase}, LangIsTraditional(), enabled)) {
+        case ImeModeLabel::kZhuyin:
+            key.label = LangString_IME_MODE_ZHUYIN;
+            break;
+        case ImeModeLabel::kPinyin:
+            key.label = LangString_IME_MODE_PINYIN;
+            break;
+        case ImeModeLabel::kEnglish:
+            key.label = LangString_IME_MODE_ENGLISH;
+            break;
+        case ImeModeLabel::kAbcLower:
+            key.label = "abc";
+            break;
+        case ImeModeLabel::kAbcUpper:
+            key.label = "ABC";
+            break;
+        case ImeModeLabel::kChineseCn:
+            key.label = LangString_PINYIN_MODE_KEY;
+            break;
     }
     ScreenKeyboardSetLanguageKey(keyboard, key);
 }
 
 void ScreenPinyinInput::SwitchLanguage() {
-    if (static_cast<int32_t>(EpdGetStats().completed - changed_after_submit) <= 0) {
+    // 防連點取代舊電子紙刷新守門：舊守門防候選字未落墨誤觸（ViewReady 保留），
+    // 語言切換不選候選字，卻會讓鍵盤剛出現時第一下被吞。
+    if (!switch_debounce.Accept(lv_tick_get())) {
         return;
     }
     ClearComposition();
-    if (LangIsTraditional()) {
-        // zh-TW 循環：注音 → 拼音 → abc → ABC → 注音
-        if (zhuyin_mode) {
-            zhuyin_mode = false;
-            chinese = true;
-            uppercase = false;
-        } else if (chinese) {
-            chinese = false;
-            uppercase = false;
-        } else if (!uppercase) {
-            uppercase = true;
-        } else {
-            zhuyin_mode = true;
-            chinese = true;
-            uppercase = false;
-        }
-    } else if (chinese) {
-        chinese = false;
-        uppercase = false;
-    } else if (!uppercase) {
-        uppercase = true;
-    } else {
-        chinese = true;
-        uppercase = false;
-    }
-    Query();
-    UpdateLanguageKey();
-}
-
-void ScreenPinyinInput::SwitchToPinyin() {
-    if (!zhuyin_mode || static_cast<int32_t>(EpdGetStats().completed - changed_after_submit) <= 0) {
-        return;
-    }
-    ClearComposition();
-    zhuyin_mode = false;
-    chinese = true;
-    uppercase = false;
+    const ImeModeState next = ImeCycleNext({zhuyin_mode, chinese, uppercase}, LangIsTraditional(), enabled);
+    zhuyin_mode = next.zhuyin;
+    chinese = next.chinese;
+    uppercase = next.uppercase;
     Query();
     UpdateLanguageKey();
 }
@@ -772,7 +758,13 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
     state->lookup = std::make_shared<PinyinLookupSession>();
     state->textarea = textarea;
     state->confirm = confirm;
-    state->zhuyin_mode = LangIsTraditional();  // zh-TW 搜尋預設注音
+    state->enabled = ImePrefsGet();
+    // zh-TW 預設注音；目前模式被取消勾選時落到第一個已勾選的
+    const ImeModeState initial = ImeResolveEnabled({LangIsTraditional(), true, false},
+                                                   LangIsTraditional(), state->enabled);
+    state->zhuyin_mode = initial.zhuyin;
+    state->chinese = initial.chinese;
+    state->uppercase = initial.uppercase;
     auto* root = ScreenKeyboardCardCreate(parent);
     if (!root) {
         return nullptr;

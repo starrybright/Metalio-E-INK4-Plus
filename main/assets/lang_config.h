@@ -218,6 +218,8 @@ extern const char* LangString_SETTINGS_THEME_GRAY;
 extern const char* LangString_SETTINGS_THEME_BORDER;
 extern const char* LangString_SETTINGS_THEME_SLASH;
 extern const char* LangString_SETTINGS_LANG_TITLE;
+extern const char* LangString_SETTINGS_IME_TITLE;
+extern const char* LangString_SETTINGS_IME_HINT;
 extern const char* LangString_SETTINGS_LANG_ZH_CN;
 extern const char* LangString_SETTINGS_LANG_ZH_TW;
 extern const char* LangString_SETTINGS_LANG_EN_US;
@@ -804,6 +806,7 @@ extern const char* LangString_PINYIN_TOO_LONG;
 extern const char* LangString_PINYIN_MODE_KEY;
 extern const char* LangString_IME_MODE_ZHUYIN;
 extern const char* LangString_IME_MODE_PINYIN;
+extern const char* LangString_IME_MODE_ENGLISH;
 extern const char* LangString_IME_CLEAR_KEY;
 extern const char* LangString_ZHUYIN_TOO_LONG;
 
