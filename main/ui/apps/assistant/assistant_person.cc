@@ -89,7 +89,7 @@ static void RefreshStrip() {
     if (s_strip_dot != nullptr) {
         const auto* person = core.Find(current);
         if (person != nullptr) {
-            lv_obj_set_style_bg_color(s_strip_dot, PersonMarkerColor(person->color), 0);
+            PersonMarkerSetIndex(s_strip_dot, person->marker);
             lv_obj_clear_flag(s_strip_dot, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(s_strip_dot, LV_OBJ_FLAG_HIDDEN);
@@ -527,7 +527,7 @@ static void OpenPicker() {
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(row, UiSx(10), 0);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
-        auto* dot = PersonMarkerCreate(row, person.color);
+        auto* dot = PersonMarkerCreate(row, person.marker);
         if (is_current) {
             lv_obj_set_style_border_color(dot, UiColorBackground(), 0);
         }
@@ -561,6 +561,58 @@ static void OpenPicker() {
         lv_obj_clear_flag(topic, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(topic, LV_OBJ_FLAG_HIDDEN);
         s_topic_labels.emplace_back(person.id, topic);
+    }
+
+    {
+        // 預設對話身分（無標記、無 PIN），與人員並列可選。
+        const bool is_current = current == kPersonDefaultId;
+        auto* btn = lv_obj_create(card);
+        lv_obj_remove_style_all(btn);
+        lv_obj_set_width(btn, lv_pct(100));
+        lv_obj_set_height(btn, LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_hor(btn, kScreenOptionPad, 0);
+        lv_obj_set_style_pad_ver(btn, UiSy(10), 0);
+        lv_obj_set_style_pad_row(btn, UiSy(4), 0);
+        lv_obj_set_style_radius(btn, kScreenOptionRadius, 0);
+        lv_obj_set_style_border_width(btn, kScreenBorderW, 0);
+        lv_obj_set_style_border_color(btn, UiColorForeground(), 0);
+        lv_obj_set_style_bg_color(btn, is_current ? UiColorForeground() : UiColorBackground(), 0);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+        lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
+        HapticAttachClick(btn);
+        lv_obj_add_event_cb(btn, [](lv_event_t*) { PickPerson(kPersonDefaultId); }, LV_EVENT_CLICKED, nullptr);
+        auto* row = lv_obj_create(btn);
+        StripContainer(row);
+        lv_obj_set_size(row, lv_pct(100), UiSy(36));
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(row, UiSx(10), 0);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        auto* name = lv_label_create(row);
+        lv_label_set_text(name, LangString_PERSON_DEFAULT_NAME);
+        lv_obj_set_style_text_font(name, UiFont(), 0);
+        lv_obj_set_style_text_color(name, is_current ? UiColorBackground() : UiColorForeground(), 0);
+        lv_obj_set_width(name, 0);
+        lv_obj_set_flex_grow(name, 1);
+        lv_obj_clear_flag(name, LV_OBJ_FLAG_CLICKABLE);
+        if (is_current) {
+            auto* badge = lv_label_create(row);
+            lv_label_set_text(badge, LangString_PERSON_PICKER_CURRENT);
+            lv_obj_set_style_text_font(badge, UiFont(UiFontRole::Caption), 0);
+            lv_obj_set_style_text_color(badge, UiColorBackground(), 0);
+            lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+        }
+        auto* topic = lv_label_create(btn);
+        lv_label_set_text(topic, "");
+        lv_obj_set_width(topic, lv_pct(100));
+        lv_label_set_long_mode(topic, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(topic, UiFont(UiFontRole::Caption), 0);
+        lv_obj_set_style_text_color(topic, is_current ? UiColorBackground() : UiColorForeground(), 0);
+        lv_obj_clear_flag(topic, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(topic, LV_OBJ_FLAG_HIDDEN);
+        s_topic_labels.emplace_back(kPersonDefaultId, topic);
     }
 
     if (core.GuestEnabled()) {

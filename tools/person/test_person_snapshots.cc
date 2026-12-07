@@ -55,6 +55,16 @@ int main() {
     Check("guest save rejected", !store.Save("guest", MakePayload(0, 5), 5));
     Check("guest not stored", !store.Has("guest") && store.Count() == 0);
 
+    // Default conversation snapshot (89.9): switch person -> default -> person
+    // restores each side's content; default is retained like a person.
+    Check("save default", store.Save("default", MakePayload(200, 2), 2));
+    Check("save p1 again", store.Save("p1", MakePayload(300, 4), 4));
+    auto default_taken = store.Take("default");
+    Check("take default content", default_taken.has_value() && (*default_taken)[0] == 200);
+    Check("p1 retained while on default", store.Has("p1"));
+    auto p1_taken = store.Take("p1");
+    Check("take p1 after default", p1_taken.has_value() && (*p1_taken)[0] == 300);
+
     // Re-save replaces items accounting.
     store.Save("p2", MakePayload(0, 10), 10);
     store.Save("p2", MakePayload(0, 4), 4);

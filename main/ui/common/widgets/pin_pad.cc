@@ -10,9 +10,23 @@ namespace {
 struct PinPadState {
     PinPadConfig config;
     std::string entered;
+    bool completed = false;  // 已滿 4 位並排程完成回呼，忽略後續按鍵
     lv_obj_t* dots[4] = {};
     lv_obj_t* error_label = nullptr;
 };
+
+struct PinCompleteArgs {
+    std::function<void(const std::string&)> on_complete;
+    std::string pin;
+};
+
+void CompleteAsync(void* data) {
+    auto* args = static_cast<PinCompleteArgs*>(data);
+    if (args->on_complete) {
+        args->on_complete(args->pin);
+    }
+    delete args;
+}
 
 void StripContainer(lv_obj_t* obj) {
     lv_obj_remove_style_all(obj);
@@ -36,14 +50,22 @@ void RefreshDots(PinPadState* state) {
 
 void OnKey(lv_event_t* event) {
     auto* state = static_cast<PinPadState*>(lv_event_get_user_data(event));
+    if (state->completed) {
+        return;
+    }
     const int key = static_cast<int>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(event))));
     if (key >= 0 && key <= 9) {
         if (state->entered.size() < 4) {
             state->entered += static_cast<char>('0' + key);
             RefreshDots(state);
             if (state->entered.size() == 4 && state->config.on_complete) {
-                const std::string pin = state->entered;
-                state->config.on_complete(pin);
+                // 第 4 位按下當下完成；回呼延到下一輪事件迴圈執行，
+                // 避免在按鍵事件中銷毀按鍵本身（完成流程常關閉對話方塊）。
+                state->completed = true;
+                auto* args = new PinCompleteArgs{state->config.on_complete, state->entered};
+                if (lv_async_call(CompleteAsync, args) != LV_RESULT_OK) {
+                    CompleteAsync(args);
+                }
             }
         }
     } else if (key == 10) {  // 清除
@@ -70,7 +92,9 @@ lv_obj_t* MakeKey(lv_obj_t* parent, const char* label, int key, PinPadState* sta
     lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_user_data(btn, reinterpret_cast<void*>(static_cast<intptr_t>(key)));
     HapticAttachClick(btn);
-    lv_obj_add_event_cb(btn, OnKey, LV_EVENT_CLICKED, state);
+    // 輸入鍵按下即反應（比照 screen_keyboard）：電子紙刷新期間 CLICKED 的
+    // 按下/放開配對容易遺失而吞鍵；PRESSED 每按只觸發一次、無長按重複路徑。
+    lv_obj_add_event_cb(btn, OnKey, LV_EVENT_PRESSED, state);
     auto* lbl = lv_label_create(btn);
     lv_label_set_text(lbl, label);
     lv_obj_set_style_text_font(lbl, UiFont(UiFontRole::Emphasis), 0);
@@ -194,6 +218,7 @@ void PinPadSetError(lv_obj_t* pad, const char* text) {
         return;
     }
     state->entered.clear();
+    state->completed = false;
     RefreshDots(state);
     if (state->error_label != nullptr) {
         lv_label_set_text(state->error_label, text != nullptr ? text : "");

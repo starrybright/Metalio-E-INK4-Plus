@@ -772,6 +772,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(PERSON_DEFAULT_BADGE, "默认", "Default", "預設") \
     X(PERSON_SECTION_DEFAULT, "默认对话", "Default conversation", "預設對話") \
     X(PERSON_MODE_FIXED, "固定默认人员", "Fixed default person", "固定預設人員") \
+    X(PERSON_MODE_FIXED_DEFAULT, "固定默认对话", "Fixed default conversation", "固定預設對話") \
     X(PERSON_MODE_ASK, "每次询问", "Ask each time", "每次詢問") \
     X(PERSON_SECTION_GUEST, "访客模式", "Guest mode", "訪客模式") \
     X(PERSON_GUEST_TOGGLE, "允许访客对话", "Allow guest conversations", "允許訪客對話") \
@@ -787,6 +788,14 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(PERSON_ACTION_SET_DEFAULT, "设为默认对话", "Set as default", "設為預設對話") \
     X(PERSON_ACTION_RENAME, "改名", "Rename", "改名") \
     X(PERSON_ACTION_COLOR, "更换标记", "Change marker", "更換標記") \
+    X(PERSON_MARKER_0, "实心圆", "Solid circle", "實心圓") \
+    X(PERSON_MARKER_1, "空心圆", "Hollow circle", "空心圓") \
+    X(PERSON_MARKER_2, "实心方", "Solid square", "實心方") \
+    X(PERSON_MARKER_3, "空心方", "Hollow square", "空心方") \
+    X(PERSON_MARKER_4, "半圆", "Half circle", "半圓") \
+    X(PERSON_MARKER_5, "圆环点", "Ring dot", "圓環點") \
+    X(PERSON_MARKER_6, "菱形", "Diamond", "菱形") \
+    X(PERSON_MARKER_7, "方框点", "Square dot", "方框點") \
     X(PERSON_ACTION_DELETE, "删除人员", "Delete person", "刪除人員") \
     X(PERSON_DELETE_CONFIRM_FMT, "确定要删除「%s」吗？其对话记忆将不再被使用。", "Delete \"%s\"? Their conversation memory will no longer be used.", "確定要刪除「%s」嗎？其對話記憶將不再被使用。") \
     X(PERSON_NAME_HINT, "输入人员名称", "Enter a name", "輸入人員名稱") \

@@ -155,14 +155,15 @@ static lv_obj_t* OpenCard(const char* title) {
     return card;
 }
 
-static void AddPersonDot(lv_obj_t* row, int color) {
-    auto* dot = PersonMarkerCreate(row, color);
+static void AddPersonDot(lv_obj_t* row, int marker) {
+    auto* dot = PersonMarkerCreate(row, marker);
     lv_obj_move_to_index(dot, 0);
 }
 
 // ---------- 人員動作 ----------
 
 static void OpenNameEditor(bool is_new);
+static void OpenMarkerPicker();
 static void OpenDeleteConfirm();
 static void OpenPinSetFlow();
 static void OpenPinRemoveFlow();
@@ -183,10 +184,7 @@ static void OnActionClicked(lv_event_t* event) {
             OpenNameEditor(false);
             break;
         case 2:  // 更換標記
-            core.CycleColor(s_selected_id);
-            SaveCore(core);
-            CloseModal();
-            Rebuild();
+            OpenMarkerPicker();
             break;
         case 3:  // 刪除人員
             OpenDeleteConfirm();
@@ -234,6 +232,59 @@ static void OpenPersonActions(const std::string& person_id) {
     for (uint32_t i = 1; i < lv_obj_get_child_count(card); ++i) {
         lv_obj_set_width(lv_obj_get_child(card, i), lv_pct(100));
     }
+}
+
+// ---------- 標記挑選 ----------
+
+static void OnMarkerPicked(lv_event_t* event) {
+    const int marker = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    auto core = PersonStore::GetInstance().Snapshot();
+    if (core.SetMarker(s_selected_id, marker)) {
+        SaveCore(core);
+    }
+    CloseModal();
+    Rebuild();
+}
+
+static void OpenMarkerPicker() {
+    const auto core = PersonStore::GetInstance().Snapshot();
+    const auto* person = core.Find(s_selected_id);
+    if (person == nullptr) {
+        return;
+    }
+    const int current = ClampPersonMarker(person->marker);
+    auto* card = OpenCard(LangString_PERSON_ACTION_COLOR);
+    auto* grid = lv_obj_create(card);
+    StripContainer(grid);
+    lv_obj_set_width(grid, lv_pct(100));
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_column(grid, UiSx(10), 0);
+    lv_obj_set_style_pad_row(grid, UiSy(10), 0);
+    for (int i = 0; i < kPersonMarkerCount; ++i) {
+        auto* cell = lv_obj_create(grid);
+        lv_obj_remove_style_all(cell);
+        lv_obj_set_size(cell, UiSx(88), UiSy(84));
+        lv_obj_set_style_bg_color(cell, UiColorBackground(), 0);
+        lv_obj_set_style_bg_opa(cell, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(cell, UiColorForeground(), 0);
+        lv_obj_set_style_border_width(cell, i == current ? UiSx(3) : UiSx(1), 0);
+        lv_obj_set_style_radius(cell, kScreenOptionRadius, 0);
+        lv_obj_set_flex_flow(cell, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_row(cell, UiSy(6), 0);
+        lv_obj_clear_flag(cell, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(cell, LV_OBJ_FLAG_CLICKABLE);
+        HapticAttachClick(cell);
+        lv_obj_add_event_cb(cell, OnMarkerPicked, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+        PersonMarkerCreate(cell, i);
+        auto* label = lv_label_create(cell);
+        lv_label_set_text(label, PersonMarkerName(i));
+        lv_obj_set_style_text_font(label, UiFont(UiFontRole::Caption), 0);
+        lv_obj_set_style_text_color(label, UiColorForeground(), 0);
+        lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
+    }
+    MakeButton(card, LangString_COMMON_CANCEL, OnActionClicked, 4);
+    lv_obj_set_width(lv_obj_get_child(card, lv_obj_get_child_count(card) - 1), lv_pct(100));
 }
 
 // ---------- PIN 設定/變更/移除 ----------
@@ -359,14 +410,23 @@ static void OpenPinRemoveFlow() {
 
 static void OnMemoryPoll(lv_timer_t*);
 
+/** @brief 目前選取身分的顯示名（人員或預設對話）；無效回傳空字串 */
+static std::string SelectedDisplayName(const PersonStoreCore& core) {
+    if (s_selected_id == kPersonDefaultId) {
+        return LangString_PERSON_DEFAULT_NAME;
+    }
+    const auto* person = core.Find(s_selected_id);
+    return person != nullptr ? person->name : "";
+}
+
 static void OpenMemoryView() {
     const auto core = PersonStore::GetInstance().Snapshot();
-    const auto* person = core.Find(s_selected_id);
-    if (person == nullptr) {
+    const std::string name = SelectedDisplayName(core);
+    if (name.empty()) {
         return;
     }
     char title[128];
-    std::snprintf(title, sizeof(title), LangString_PERSON_MEMORY_TITLE_FMT, person->name.c_str());
+    std::snprintf(title, sizeof(title), LangString_PERSON_MEMORY_TITLE_FMT, name.c_str());
     auto* card = OpenCard(title);
     auto* body_box = lv_obj_create(card);
     StripContainer(body_box);
@@ -456,13 +516,13 @@ static void OnMemoryPoll(lv_timer_t*) {
 
 static void OpenMemoryClearConfirm() {
     const auto core = PersonStore::GetInstance().Snapshot();
-    const auto* person = core.Find(s_selected_id);
-    if (person == nullptr) {
+    const std::string name = SelectedDisplayName(core);
+    if (name.empty()) {
         return;
     }
     auto* card = OpenCard(nullptr);
     auto* message = lv_label_create(card);
-    lv_label_set_text_fmt(message, LangString_PERSON_MEMORY_CLEAR_CONFIRM_FMT, person->name.c_str());
+    lv_label_set_text_fmt(message, LangString_PERSON_MEMORY_CLEAR_CONFIRM_FMT, name.c_str());
     lv_obj_set_width(message, lv_pct(100));
     lv_label_set_long_mode(message, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(message, UiFont(), 0);
@@ -649,6 +709,19 @@ static void OpenNameEditor(bool is_new) {
     lv_obj_update_layout(panel);
 }
 
+// ---------- 預設對話動作（唯讀身分：僅記憶查看/清除） ----------
+
+static void OpenDefaultConversationActions() {
+    s_selected_id = kPersonDefaultId;
+    auto* card = OpenCard(LangString_PERSON_DEFAULT_NAME);
+    MakeButton(card, LangString_PERSON_MEMORY_VIEW, OnActionClicked, 7);
+    MakeButton(card, LangString_PERSON_MEMORY_CLEAR, OnActionClicked, 8);
+    MakeButton(card, LangString_COMMON_CANCEL, OnActionClicked, 4);
+    for (uint32_t i = 1; i < lv_obj_get_child_count(card); ++i) {
+        lv_obj_set_width(lv_obj_get_child(card, i), lv_pct(100));
+    }
+}
+
 // ---------- 預設人員選擇 ----------
 
 static void OnDefaultPersonClicked(lv_event_t* event) {
@@ -664,16 +737,30 @@ static void OnDefaultPersonClicked(lv_event_t* event) {
 
 static void OpenDefaultChooser() {
     const auto core = PersonStore::GetInstance().Snapshot();
-    if (core.Persons().empty()) {
-        SetStatus(LangString_PERSON_NONE_HINT);
-        return;
-    }
     auto* card = OpenCard(LangString_PERSON_SECTION_DEFAULT);
+    {
+        auto* btn = MakeButton(card, LangString_PERSON_DEFAULT_NAME,
+                               [](lv_event_t*) {
+                                   auto core = PersonStore::GetInstance().Snapshot();
+                                   core.SetDefault(kPersonDefaultId);
+                                   SaveCore(core);
+                                   CloseModal();
+                                   Rebuild();
+                               });
+        lv_obj_set_width(btn, lv_pct(100));
+        if (core.DefaultIsConversation()) {
+            auto* badge = lv_label_create(btn);
+            lv_label_set_text(badge, LangString_PERSON_DEFAULT_BADGE);
+            lv_obj_set_style_text_font(badge, UiFont(UiFontRole::Caption), 0);
+            lv_obj_align(badge, LV_ALIGN_RIGHT_MID, -UiSx(4), 0);
+            lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
     for (size_t i = 0; i < core.Persons().size(); ++i) {
         const auto& person = core.Persons()[i];
         auto* btn = MakeButton(card, person.name.c_str(), OnDefaultPersonClicked, static_cast<intptr_t>(i));
         lv_obj_set_width(btn, lv_pct(100));
-        auto* dot = PersonMarkerCreate(btn, person.color);
+        auto* dot = PersonMarkerCreate(btn, person.marker);
         lv_obj_align(dot, LV_ALIGN_LEFT_MID, UiSx(4), 0);
         if (core.DefaultId() == person.id) {
             auto* badge = lv_label_create(btn);
@@ -697,13 +784,37 @@ static void OnPersonRowClicked(lv_event_t* event) {
     }
 }
 
+/** @brief 預設模式：0 固定預設人員、1 每次詢問、2 固定預設對話 */
 static void OnModeClicked(lv_event_t* event) {
-    const bool ask = reinterpret_cast<intptr_t>(lv_event_get_user_data(event)) != 0;
+    const int mode = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
     auto core = PersonStore::GetInstance().Snapshot();
-    if (core.AskEachTime() == ask) {
-        return;
+    if (mode == 1) {
+        if (core.AskEachTime()) {
+            return;
+        }
+        core.SetAskEachTime(true);
+    } else if (mode == 2) {
+        if (!core.AskEachTime() && core.DefaultIsConversation()) {
+            return;
+        }
+        core.SetAskEachTime(false);
+        core.SetDefault(kPersonDefaultId);
+    } else {
+        if (!core.AskEachTime() && !core.DefaultIsConversation()) {
+            return;
+        }
+        core.SetAskEachTime(false);
+        if (core.DefaultIsConversation()) {
+            // 由固定預設對話切回固定人員：先選一位人員（無人員時維持預設對話回退）。
+            if (core.Persons().empty()) {
+                return;
+            }
+            SaveCore(core);
+            Rebuild();
+            OpenDefaultChooser();
+            return;
+        }
     }
-    core.SetAskEachTime(ask);
     SaveCore(core);
     Rebuild();
 }
@@ -729,13 +840,17 @@ static void Rebuild() {
 
     auto* list_section = SettingsCreateSection(s_page, LangString_PERSON_SECTION_LIST);
     auto* list_group = SettingsCreateListGroup(list_section);
+    // 預設對話唯讀列：無標記、不可改名/刪除/PIN，僅記憶查看/清除。
+    SettingsCreateListRow(list_group, LangString_PERSON_DEFAULT_NAME,
+                          core.DefaultIsConversation() ? LangString_PERSON_DEFAULT_BADGE : "",
+                          [](lv_event_t*) { OpenDefaultConversationActions(); }, 0, true);
     for (size_t i = 0; i < core.Persons().size(); ++i) {
         const auto& person = core.Persons()[i];
         const bool is_default = core.DefaultId() == person.id;
         auto* row = SettingsCreateListRow(list_group, person.name.c_str(),
                                           is_default ? LangString_PERSON_DEFAULT_BADGE : "", OnPersonRowClicked,
                                           static_cast<intptr_t>(i), true);
-        AddPersonDot(row, person.color);
+        AddPersonDot(row, person.marker);
     }
     SettingsCreateListRow(list_group, LangString_PERSON_ADD, "", [](lv_event_t*) { OpenNameEditor(true); }, 0, true);
     s_status_lbl = lv_label_create(list_section);
@@ -750,12 +865,17 @@ static void Rebuild() {
     auto* default_section = SettingsCreateSection(s_page, LangString_PERSON_SECTION_DEFAULT);
     auto* default_group = SettingsCreateListGroup(default_section);
     auto* fixed_row = SettingsCreateListRow(default_group, LangString_PERSON_MODE_FIXED, "", OnModeClicked, 0, false);
-    SettingsSetListRowCurrent(fixed_row, !core.AskEachTime());
+    SettingsSetListRowCurrent(fixed_row, !core.AskEachTime() && !core.DefaultIsConversation());
+    auto* fixed_default_row =
+        SettingsCreateListRow(default_group, LangString_PERSON_MODE_FIXED_DEFAULT, "", OnModeClicked, 2, false);
+    SettingsSetListRowCurrent(fixed_default_row, !core.AskEachTime() && core.DefaultIsConversation());
     auto* ask_row = SettingsCreateListRow(default_group, LangString_PERSON_MODE_ASK, "", OnModeClicked, 1, false);
     SettingsSetListRowCurrent(ask_row, core.AskEachTime());
     const auto* default_person = core.Find(core.DefaultId());
     SettingsCreateListRow(default_group, LangString_PERSON_DEFAULT_NAME,
-                          default_person != nullptr ? default_person->name.c_str() : "-",
+                          core.DefaultIsConversation() ? LangString_PERSON_DEFAULT_NAME
+                          : default_person != nullptr  ? default_person->name.c_str()
+                                                       : "-",
                           [](lv_event_t*) { OpenDefaultChooser(); }, 0, true);
 
     auto* guest_section = SettingsCreateSection(s_page, LangString_PERSON_SECTION_GUEST);

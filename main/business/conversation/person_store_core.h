@@ -22,7 +22,7 @@
 struct PersonEntry {
     std::string id;        // 穩定 ID，如 p1；訪客與預設不入清單
     std::string name;      // 顯示名稱（UTF-8，已消毒）
-    int color = 0;         // 標記色索引 0..kPersonColorCount-1（灰階色階由 UI 對應）
+    int marker = 0;        // 標記索引 0..kPersonMarkerCount-1（呈現方式由 UI 對應；舊灰階編號直接對應）
     std::string pin_hash;  // PIN 雜湊（64 hex）；空表示未設定 PIN
 };
 
@@ -43,7 +43,12 @@ struct PinAttemptTracker {
     }
 };
 
-constexpr int kPersonColorCount = 6;
+constexpr int kPersonMarkerCount = 8;
+
+/** @brief 標記索引夾取到 0..kPersonMarkerCount-1（負數與舊編號皆安全對應） */
+constexpr int ClampPersonMarker(int index) {
+    return ((index % kPersonMarkerCount) + kPersonMarkerCount) % kPersonMarkerCount;
+}
 constexpr size_t kPersonMaxCount = 8;
 constexpr size_t kPersonNameMaxBytes = 36;
 constexpr const char* kPersonGuestId = "guest";
@@ -82,7 +87,7 @@ public:
         PersonEntry entry;
         entry.id = "p" + std::to_string(next_seq_++);
         entry.name = name;
-        entry.color = static_cast<int>(persons_.size()) % kPersonColorCount;
+        entry.marker = static_cast<int>(persons_.size()) % kPersonMarkerCount;
         persons_.push_back(entry);
         if (default_id_.empty()) {
             default_id_ = entry.id;
@@ -104,10 +109,11 @@ public:
         return false;
     }
 
-    bool CycleColor(const std::string& id) {
+    /** @brief 直接設定標記索引（夾取至合法範圍）；人員不存在回傳 false */
+    bool SetMarker(const std::string& id, int marker) {
         for (auto& person : persons_) {
             if (person.id == id) {
-                person.color = (person.color + 1) % kPersonColorCount;
+                person.marker = ClampPersonMarker(marker);
                 return true;
             }
         }
@@ -178,9 +184,14 @@ public:
         return diff == 0 && candidate.size() == person->pin_hash.size();
     }
 
-    /** @brief 固定預設進對話時是否需要 PIN 驗證（每次詢問模式在選人時驗證） */
+    /** @brief 固定預設是否為「預設對話」身分（default_id_ == kPersonDefaultId） */
+    bool DefaultIsConversation() const {
+        return default_id_ == kPersonDefaultId;
+    }
+
+    /** @brief 固定預設進對話時是否需要 PIN 驗證（每次詢問模式在選人時驗證；預設對話無 PIN） */
     bool EntryRequiresPin() const {
-        if (ask_each_time_ || default_id_.empty()) {
+        if (ask_each_time_ || default_id_.empty() || DefaultIsConversation()) {
             return false;
         }
         return HasPin(default_id_);
@@ -200,8 +211,9 @@ public:
         return false;
     }
 
+    /** @brief 設定固定預設：人員 ID 或 kPersonDefaultId（固定預設對話） */
     bool SetDefault(const std::string& id) {
-        if (Find(id) == nullptr) {
+        if (id != kPersonDefaultId && Find(id) == nullptr) {
             return false;
         }
         default_id_ = id;
@@ -229,6 +241,9 @@ public:
         if (current == kPersonGuestId) {
             return guest_enabled_ ? std::string(kPersonGuestId) : FallbackId();
         }
+        if (current == kPersonDefaultId) {
+            return kPersonDefaultId;  // 明確選擇預設對話為有效身分
+        }
         if (!current.empty() && Find(current) != nullptr) {
             return current;
         }
@@ -242,7 +257,7 @@ public:
         out += ask_each_time_ ? "ask=1\n" : "ask=0\n";
         out += guest_enabled_ ? "guest=1\n" : "guest=0\n";
         for (const auto& person : persons_) {
-            out += person.id + "\t" + std::to_string(person.color) + "\t" + person.name + "\t" + person.pin_hash +
+            out += person.id + "\t" + std::to_string(person.marker) + "\t" + person.name + "\t" + person.pin_hash +
                    "\n";
         }
         return out;
@@ -296,7 +311,7 @@ public:
                 PersonEntry entry;
                 entry.id = line.substr(0, t1);
                 try {
-                    entry.color = std::stoi(line.substr(t1 + 1, t2 - t1 - 1));
+                    entry.marker = std::stoi(line.substr(t1 + 1, t2 - t1 - 1));
                 } catch (...) {
                     return false;
                 }
@@ -308,15 +323,17 @@ public:
                 if (entry.id.empty() || entry.name.empty() || parsed.persons_.size() >= kPersonMaxCount) {
                     return false;
                 }
-                entry.color = ((entry.color % kPersonColorCount) + kPersonColorCount) % kPersonColorCount;
+                entry.marker = ClampPersonMarker(entry.marker);
                 parsed.persons_.push_back(entry);
             }
         }
         if (!saw_header) {
             return false;
         }
-        // 預設指向不存在的人員時回退第一位，避免懸空預設。
-        if (!parsed.default_id_.empty() && parsed.Find(parsed.default_id_) == nullptr) {
+        // 預設指向不存在的人員時回退第一位，避免懸空預設（"default" 為固定預設對話，保留）。
+        // 舊資料 default 為空且有人員時同樣補第一位（現行回退語意）。
+        if (parsed.default_id_ != kPersonDefaultId &&
+            (parsed.default_id_.empty() || parsed.Find(parsed.default_id_) == nullptr)) {
             parsed.default_id_ = parsed.persons_.empty() ? "" : parsed.persons_.front().id;
         }
         // next_seq 必須大於所有既有 pN，避免 ID 重用。
@@ -450,10 +467,13 @@ private:
     }
 
     std::string FallbackId() const {
-        if (!default_id_.empty() && Find(default_id_) != nullptr) {
-            return default_id_;
+        if (DefaultIsConversation()) {
+            return kPersonDefaultId;  // 固定預設對話模式
         }
-        return kPersonDefaultId;
+        if (!default_id_.empty() && Find(default_id_) != nullptr) {
+            return default_id_;  // 固定人員模式
+        }
+        return kPersonDefaultId;  // 無人員或預設懸空
     }
 
     std::vector<PersonEntry> persons_;

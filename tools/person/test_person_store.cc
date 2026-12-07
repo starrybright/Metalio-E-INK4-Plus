@@ -31,7 +31,7 @@ int main() {
     Check("add p1", p1 == "p1");
     Check("add p2 trimmed", p2 == "p2" && store.Find("p2")->name == "媽媽");
     Check("first is default", store.DefaultId() == "p1");
-    Check("colors cycle", store.Find("p1")->color == 0 && store.Find("p2")->color == 1);
+    Check("markers assigned", store.Find("p1")->marker == 0 && store.Find("p2")->marker == 1);
 
     // Rename + sanitize.
     Check("rename ok", store.RenamePerson("p2", "阿母") && store.Find("p2")->name == "阿母");
@@ -51,11 +51,14 @@ int main() {
     Check("guest disabled falls back", store.ResolveProtocolPersonId("guest") == "p2");
     store.SetGuestEnabled(true);
 
-    // Color cycling wraps.
-    for (int i = 0; i < kPersonColorCount; ++i) {
-        store.CycleColor("p1");
-    }
-    Check("color wraps", store.Find("p1")->color == 0);
+    // Marker set + clamp (89.9 shape markers, 8 kinds).
+    Check("marker set", store.SetMarker("p1", 5) && store.Find("p1")->marker == 5);
+    Check("marker clamp high", store.SetMarker("p1", 9) && store.Find("p1")->marker == 1);
+    Check("marker clamp negative", store.SetMarker("p1", -1) && store.Find("p1")->marker == kPersonMarkerCount - 1);
+    Check("marker missing rejected", !store.SetMarker("p9", 0));
+    Check("clamp helper", ClampPersonMarker(0) == 0 && ClampPersonMarker(7) == 7 && ClampPersonMarker(8) == 0 &&
+                              ClampPersonMarker(-8) == 0);
+    store.SetMarker("p1", 0);
 
     // Remove default: default falls to first remaining; ids never reused.
     Check("remove default", store.RemovePerson("p2") && store.DefaultId() == "p1");
@@ -82,6 +85,17 @@ int main() {
     Check("v1 parses", legacy.Deserialize("v1\nnext=2\ndefault=p1\nask=0\nguest=1\np1\t0\tAbel\n"));
     Check("v1 has no pin", !legacy.HasPin("p1"));
     Check("v1 reserializes as v2", legacy.Serialize().rfind("v2\n", 0) == 0);
+
+    // Marker compat (89.9): legacy grayscale indices 0..5 map to shapes 0..5;
+    // out-of-range values clamp modulo 8 instead of rejecting the payload.
+    PersonStoreCore legacy_marker;
+    Check("legacy marker parses",
+          legacy_marker.Deserialize("v2\nnext=3\ndefault=p1\nask=0\nguest=1\np1\t5\tAbel\t\np2\t9\t媽媽\t\n"));
+    Check("legacy marker 5 maps to shape 5", legacy_marker.Find("p1")->marker == 5);
+    Check("legacy marker 9 clamps to 1", legacy_marker.Find("p2")->marker == 1);
+    PersonStoreCore marker_roundtrip;
+    Check("marker roundtrip", marker_roundtrip.Deserialize(legacy_marker.Serialize()) &&
+                                  marker_roundtrip.Find("p1")->marker == 5 && marker_roundtrip.Find("p2")->marker == 1);
 
     // PIN: format, set/verify, salt separation, clear.
     Check("pin format digits", PersonStoreCore::PinFormatValid("0123"));
@@ -115,6 +129,44 @@ int main() {
     Check("corrupt hash parses", pin_corrupt.Deserialize(
                                      "v2\nnext=2\ndefault=p1\nask=0\nguest=1\np1\t0\tAbel\tnot-a-hash\n"));
     Check("corrupt hash becomes no pin", !pin_corrupt.HasPin("p1"));
+
+    // Default conversation identity (89.9): selectable alongside persons.
+    PersonStoreCore modes;
+    modes.AddPerson("Abel");
+    modes.AddPerson("媽媽");
+    Check("fixed person fallback", modes.ResolveProtocolPersonId("") == "p1");
+    Check("explicit default resolves", modes.ResolveProtocolPersonId("default") == "default");
+    Check("set fixed default conversation", modes.SetDefault("default") && modes.DefaultIsConversation());
+    Check("fixed conversation fallback", modes.ResolveProtocolPersonId("") == "default");
+    Check("fixed conversation unknown falls to default", modes.ResolveProtocolPersonId("p9") == "default");
+    Check("fixed conversation no pin gate", !modes.EntryRequiresPin());
+    Check("fixed conversation guest still guest", modes.ResolveProtocolPersonId("guest") == "guest");
+    modes.SetAskEachTime(true);
+    Check("ask mode picker with default choice", modes.NeedsEntryPicker() &&
+                                                    modes.ResolveProtocolPersonId("default") == "default");
+    modes.SetAskEachTime(false);
+    Check("back to fixed person", modes.SetDefault("p2") && modes.ResolveProtocolPersonId("") == "p2");
+    Check("set default missing rejected", !modes.SetDefault("p9"));
+    // Serialization: default_id="default" round-trips; removing all persons keeps it.
+    modes.SetDefault("default");
+    PersonStoreCore modes_restored;
+    Check("default conversation roundtrip", modes_restored.Deserialize(modes.Serialize()) &&
+                                                modes_restored.DefaultIsConversation() &&
+                                                modes_restored.ResolveProtocolPersonId("") == "default");
+    modes.RemovePerson("p1");
+    modes.RemovePerson("p2");
+    Check("remove all keeps fixed conversation", modes.DefaultIsConversation() &&
+                                                     modes.ResolveProtocolPersonId("") == "default");
+    Check("add person keeps fixed conversation", modes.AddPerson("小明") == "p3" && modes.DefaultIsConversation());
+    // Legacy payloads: empty default falls back to first person; dangling default repaired.
+    PersonStoreCore legacy_modes;
+    Check("legacy empty default parses",
+          legacy_modes.Deserialize("v2\nnext=2\ndefault=\nask=0\nguest=1\np1\t0\tAbel\t\n"));
+    Check("legacy empty default resolves first person", legacy_modes.ResolveProtocolPersonId("") == "p1");
+    PersonStoreCore dangling;
+    Check("dangling default repaired",
+          dangling.Deserialize("v2\nnext=2\ndefault=p9\nask=0\nguest=1\np1\t0\tAbel\t\n") &&
+              dangling.DefaultId() == "p1");
 
     // Entry PIN gate: fixed default with PIN requires verification; ask mode defers to picker.
     PersonStoreCore entry;
