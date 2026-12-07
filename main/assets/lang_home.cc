@@ -260,8 +260,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TRANSFER_READ_FAILED, "无法读取", "Cannot read file", "無法讀取") \
     X(TRANSFER_SD_FULL, "SD 卡空间不足，原文件保留", "SD card is full. The original file is preserved.", "SD 卡空間不足，原檔案保留") \
     X(TRANSFER_MEMORY, "设备内存不足，上传已停止，原文件保留；请稍后重试",                                                                                                                       "Not enough memory. Upload stopped; the original file is preserved. Try again shortly.", "裝置記憶體不足，上傳已停止，原檔案保留；請稍後重試") \
-    X(STORAGE_RESTART_REQUIRED, "内存卡状态异常，请重启设备后再试",                                                                                                                              "SD card error. Restart the device and try again.", "記憶體卡狀態異常，請重新啟動裝置後再試") \
-    X(TRANSFER_WRITE_FAILED, "SD 卡写入失败，原文件保留；请检查内存卡后重试",                                                                                                                    "SD card write failed. The original file is preserved. Check the card and retry.", "SD 卡寫入失敗，原檔案保留；請檢查記憶體卡後重試") \
+    X(STORAGE_RESTART_REQUIRED, "内存卡状态异常，请重启设备后再试",                                                                                                                              "SD card error. Restart the device and try again.", "記憶卡狀態異常，請重新啟動裝置後再試") \
+    X(TRANSFER_WRITE_FAILED, "SD 卡写入失败，原文件保留；请检查内存卡后重试",                                                                                                                    "SD card write failed. The original file is preserved. Check the card and retry.", "SD 卡寫入失敗，原檔案保留；請檢查記憶卡後重試") \
     X(TRANSFER_DISCONNECTED, "连接中断，未提交的文件已清理，原文件保留",                                                                                                                         "Disconnected. Uncommitted files were removed; the original file is preserved.", "連線中斷，未提交的檔案已清理，原檔案保留") \
     X(TRANSFER_UPLOAD_BUSY, "已有上传在进行，请稍后重试", "An upload is in progress. Try again shortly.", "已有上傳在進行，請稍後重試") \
     X(TRANSFER_INVALID_ID, "上传任务标识无效", "Invalid upload ID", "上傳任務識別碼無效") \
@@ -763,10 +763,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_CONV_DISABLING, "正在关闭…", "Disabling…", "正在關閉…") \
     X(SETTINGS_CONV_BUSY, "忙，请稍候", "Busy, please wait", "忙，請稍候") \
     X(SETTINGS_CONV_CONNECTING, "连接网络…", "Connecting…", "連線網路…") \
-    X(SETTINGS_STORAGE_PC_BUSY, "内存卡：电脑使用中", "SD: in use by PC", "記憶體卡：電腦使用中") \
-    X(SETTINGS_STORAGE_INSERTED, "内存卡：已插入，正在检测容量...", "SD: inserted, checking capacity...", "記憶體卡：已插入，正在偵測容量...") \
-    X(SETTINGS_STORAGE_MISSING, "内存卡：未检测到", "SD: not detected", "記憶體卡：未偵測到") \
-    X(SETTINGS_STORAGE_CAP_FMT, "内存卡：%.1fGB/%.1fGB", "SD: %.1fGB/%.1fGB", "記憶體卡：%.1fGB/%.1fGB") \
+    X(SETTINGS_STORAGE_PC_BUSY, "内存卡：电脑使用中", "SD: in use by PC", "記憶卡：電腦使用中") \
+    X(SETTINGS_STORAGE_INSERTED, "内存卡：已插入，正在检测容量...", "SD: inserted, checking capacity...", "記憶卡：已插入，正在偵測容量...") \
+    X(SETTINGS_STORAGE_MISSING, "内存卡：未检测到", "SD: not detected", "記憶卡：未偵測到") \
+    X(SETTINGS_STORAGE_CAP_FMT, "内存卡：%.1fGB/%.1fGB", "SD: %.1fGB/%.1fGB", "記憶卡：%.1fGB/%.1fGB") \
     X(SETTINGS_STORAGE_CAP_FAIL, "容量：读取失败", "Capacity: read failed", "容量：讀取失敗") \
     X(SETTINGS_STORAGE_USB_OFF, "停用模拟 U 盘", "Disable USB disk", "停用模擬隨身碟") \
     X(SETTINGS_STORAGE_USB_ON, "启用模拟 U 盘", "Enable USB disk", "啟用模擬隨身碟") \
@@ -779,8 +779,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_STORAGE_USB_HINT_LOCAL, "已启用，主机未占用；点停用恢复 USB 调试",                                                                                                                "Enabled — host idle; disable to restore USB debug", "已啟用，主機未佔用；點選停用可還原 USB 除錯") \
     X(SETTINGS_STORAGE_USB_HINT_ENABLE_FAIL, "启用失败，请检查 USB 线并重试",                                                                                                                    "Enable failed — check USB cable and retry", "啟用失敗，請檢查 USB 線並重試") \
     X(SETTINGS_STORAGE_USB_HINT_DISABLE_FAIL, "停用失败，请先在电脑上弹出 U 盘",                                                                                                                 "Disable failed — eject the disk on PC first", "停用失敗，請先在電腦上彈出隨身碟") \
-    X(SETTINGS_STORAGE_USB_HINT_NO_SD, "未检测到内存卡", "No SD card detected", "未偵測到記憶體卡") \
-    X(SETTINGS_STORAGE_USB_HINT_FORMAT, "内存卡需要格式化 (FAT32)", "SD card needs formatting (FAT32)", "記憶體卡需要格式化 (FAT32)") \
+    X(SETTINGS_STORAGE_USB_HINT_NO_SD, "未检测到内存卡", "No SD card detected", "未偵測到記憶卡") \
+    X(SETTINGS_STORAGE_USB_HINT_FORMAT, "内存卡需要格式化 (FAT32)", "SD card needs formatting (FAT32)", "記憶卡需要格式化 (FAT32)") \
     X(SETTINGS_STORAGE_USB_HINT_HOST_BUSY, "操作失败，请先在电脑上弹出 U 盘", "Failed — eject the disk on PC first", "操作失敗，請先在電腦上彈出隨身碟") \
     X(NETWORK_SWITCH_CONFIRM, "确认", "Confirm", "確認") \
     X(NETWORK_SWITCH_CONFIRM_FMT, "是否切换至 %s？\n切换后设备将重启。", "Switch to %s?\nThe device will restart.", "是否切換至 %s？\n切換後裝置將重新啟動。") \
