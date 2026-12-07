@@ -11,6 +11,7 @@
 #include <esp_log.h>
 #include "infra/tasks/task_create.h"
 #include "weather_cache.h"
+#include "weather_url.h"
 #include "assets/lang_config.h"
 #include "boards/common/board/board.h"
 #include "infra/network/endpoints/api_endpoints.h"
@@ -156,7 +157,12 @@ static bool WeatherHttpGet(std::string& body_out, std::string& err_out) {
         err_out = LangString_STANDBY_CONN_FAIL;
         return false;
     }
-    const std::string url = ApiWeatherLatestUrl();
+    // 自架小智伺服器設定時，天氣改走同主機 /weather/latest（雙標頭閘門）；
+    // 未設定時沿用原 CloudZao 天氣端點（公開原始碼為空字串，維持跳過）。
+    Settings chat_settings("chat_cloud");
+    const std::string self_hosted_url =
+        WeatherLatestUrlFromXiaozhiOtaUrl(chat_settings.GetString("xz_ota_url", ""));
+    const std::string url = self_hosted_url.empty() ? ApiWeatherLatestUrl() : self_hosted_url;
     if (url.empty()) {
         err_out = "weather api not configured";
         ESP_LOGI(TAG, "skip weather: cloud endpoints blank");
@@ -164,6 +170,10 @@ static bool WeatherHttpGet(std::string& body_out, std::string& err_out) {
     }
     http->SetTimeout(kHttpTimeoutMs);
     ApiApplyCommonHeaders(http);
+    if (!self_hosted_url.empty()) {
+        // Client-Id（硬體亂數 UUID）供自架伺服器閘門驗證，不得記錄其內容。
+        http->SetHeader("Client-Id", Board::GetInstance().GetUuid());
+    }
     if (!http->Open("GET", url)) {
         err_out = LangString_STANDBY_REQUEST_FAIL;
         return false;
