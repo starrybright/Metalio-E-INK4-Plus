@@ -285,6 +285,7 @@ static const char* TabIcon(SettingsTab id) {
         case SettingsTab::kHaptic: return FONT_AWESOME_BELL;
         case SettingsTab::kKeys: return "";
         case SettingsTab::kConversation: return FONT_AWESOME_COMMENT;
+        case SettingsTab::kPerson: return FONT_AWESOME_USER;
         case SettingsTab::kPower: return FONT_AWESOME_POWER_OFF;
         case SettingsTab::kLanguage: return FONT_AWESOME_GLOBE;
         case SettingsTab::kTest: return FONT_AWESOME_MICROCHIP_AI;
@@ -442,7 +443,7 @@ static void ShowHome() {
     SettingsCreateSectionTitle(s_ui.content_page, LangString_SETTINGS_PREFERENCES);
     auto* preferences = SettingsCreateListGroup(s_ui.content_page);
     for (auto id : {SettingsTab::kHaptic, SettingsTab::kKeys, SettingsTab::kConversation,
-                    SettingsTab::kPower, SettingsTab::kLanguage}) {
+                    SettingsTab::kPerson, SettingsTab::kPower, SettingsTab::kLanguage}) {
         CreateHomeRow(preferences, id);
     }
     SettingsCreateSectionTitle(s_ui.content_page, LangString_SETTINGS_SYSTEM);
