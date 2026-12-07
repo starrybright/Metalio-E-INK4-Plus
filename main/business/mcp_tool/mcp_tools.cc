@@ -64,15 +64,20 @@ void InitializeDeviceMcpTools(Board& board, const McpToolActions& actions,
                    LangLiteral_MCP_TOOL_CHECKLIST_ADD,
                    PropertyList({Property("title", kPropertyTypeString),
                                  Property("plan_date", kPropertyTypeString, std::string()),
-                                 Property("plan_time", kPropertyTypeString, std::string())}),
+                                 Property("plan_time", kPropertyTypeString, std::string()),
+                                 Property("end_time", kPropertyTypeString, std::string())}),
                    [](const PropertyList& properties) -> ReturnValue {
                        const std::string title = properties["title"].value<std::string>();
                        std::string error;
+                       bool created_event = false;
                        if (!ChecklistCreateItem(title, properties["plan_date"].value<std::string>(),
-                                                properties["plan_time"].value<std::string>(), error)) {
+                                                properties["plan_time"].value<std::string>(),
+                                                properties["end_time"].value<std::string>(), &created_event,
+                                                error)) {
                            return std::string("Error: ") + error;
                        }
-                       return std::string("Added to checklist: ") + title;
+                       return std::string(created_event ? "Added event to checklist: " : "Added to checklist: ") +
+                              title;
                    });
 
     server.AddTool("self.checklist.list",

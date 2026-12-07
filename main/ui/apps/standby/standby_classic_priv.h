@@ -46,6 +46,8 @@ struct TodoItem {
     char status[16] = {};
     char plan_date[16] = {};
     char plan_time[16] = {};
+    char meta[96] = {};  // 行程顯示 meta（時間範圍/全天/地點）
+    bool is_event = false;
 };
 
 struct StandbyClassicUiState {

@@ -13,6 +13,7 @@ static std::mutex s_mu;
 static checklist_cache_item_t* s_items = nullptr;  // SPIRAM
 static size_t s_count = 0;
 static bool s_ready = false;
+static bool s_stale = false;  // 本次快照為伺服器 stale 回退
 
 static bool EnsureStorageLocked() {
     if (s_items != nullptr) {
@@ -30,7 +31,7 @@ static bool EnsureStorageLocked() {
     return s_items != nullptr;
 }
 
-bool checklist_cache_replace(const checklist_cache_item_t* items, size_t count) {
+bool checklist_cache_replace_ex(const checklist_cache_item_t* items, size_t count, bool stale) {
     if (items == nullptr && count != 0) {
         return false;
     }
@@ -44,8 +45,31 @@ bool checklist_cache_replace(const checklist_cache_item_t* items, size_t count) 
         std::memcpy(s_items, items, s_count * sizeof(*s_items));
     }
     s_ready = true;
+    s_stale = stale;
     s_revision.fetch_add(1, std::memory_order_release);
     return true;
+}
+
+bool checklist_cache_replace(const checklist_cache_item_t* items, size_t count) {
+    return checklist_cache_replace_ex(items, count, false);
+}
+
+bool checklist_cache_stale(void) {
+    std::lock_guard<std::mutex> lock(s_mu);
+    return s_ready && s_stale;
+}
+
+bool checklist_cache_is_readonly(const char* id) {
+    if (!id || !id[0]) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(s_mu);
+    for (size_t i = 0; i < s_count; ++i) {
+        if (std::strcmp(s_items[i].id, id) == 0) {
+            return checklist_item_readonly(&s_items[i]);
+        }
+    }
+    return false;
 }
 
 bool checklist_cache_ready(void) {
@@ -61,6 +85,9 @@ void checklist_cache_apply_action(const char* id, bool remove) {
     for (size_t i = 0; i < s_count; ++i) {
         if (std::strcmp(s_items[i].id, id) != 0) {
             continue;
+        }
+        if (checklist_item_readonly(&s_items[i])) {
+            return;  // 行程唯讀：完成/刪除不得套用到快取
         }
         if (remove) {
             std::memmove(s_items + i, s_items + i + 1, (s_count - i - 1) * sizeof(*s_items));
@@ -105,6 +132,9 @@ bool checklist_cache_counts(const char* date, size_t* today, size_t* done, size_
         return false;
     }
     for (size_t i = 0; i < s_count; ++i) {
+        if (checklist_item_is_event(&s_items[i])) {
+            continue;  // 待辦計數不含行程
+        }
         if (has_date && std::strcmp(s_items[i].plan_date, date) == 0) {
             ++*today;
         }

@@ -1077,6 +1077,11 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TASK_TAB_TODO, "待办", "Todo", "待辦") \
     X(TASK_TITLE_DONE, "已完成", "Done", "已完成") \
     X(TASK_TITLE_TODO, "待办事项", "Schedule", "待辦事項") \
+    X(TASK_SECTION_EVENTS, "今日行程", "Today's events", "今日行程") \
+    X(TASK_EVENT_ALL_DAY, "全天", "All day", "全天") \
+    X(TASK_EVENT_READONLY, "行程仅供查看", "Events are view-only", "行程僅供檢視") \
+    X(TASK_EVENT_CALENDAR_FMT, "日历：%s", "Calendar: %s", "日曆：%s") \
+    X(TASK_STALE_HINT, "显示上次同步数据", "Showing last synced data", "顯示上次同步資料") \
     X(CONNECTED_TO, "已连接 ", "Connected ", "已連線 ") \
     X(SETTINGS_NET_WIFI_CFG_HINT, "扫描附近 WiFi，选择后输入密码", "Scan nearby Wi-Fi and enter the password", "掃描附近 WiFi，選擇後輸入密碼") \
     X(SETTINGS_NET_REBOOT_COUNT_FMT, "%s\n%d 秒后重启…", "%s\nRebooting in %d s…", "%s\n%d 秒後重新啟動…") \
@@ -1558,7 +1563,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(MCP_ERROR_TOOL_EXECUTION_FAILED_PLEASE_RETRY, "工具执行失败，请重试。Tool execution failed. Please retry.") \
     X(SD_UPLOAD_CONVERSION_HINT_TW, "\xEF\xBB\xBF" "書籍和字型在上傳前建議經過此網站 %s 的工具轉換後再上傳到 SD 對應目錄中，可大幅提升書籍開啟效率和閱讀體驗。\r\n") \
     X(SD_UPLOAD_CONVERSION_HINT_NO_LINK_TW, "\xEF\xBB\xBF" "書籍和字型在上傳前建議經過轉換工具處理後再上傳到 SD 對應目錄中，可大幅提升書籍開啟效率和閱讀體驗。\r\n") \
-    X(MCP_TOOL_CHECKLIST_ADD, "Add a todo item to the daily checklist. Use when the user asks to add, create or remember a task, todo or reminder item. plan_date format YYYY-MM-DD and plan_time format HH:MM; leave empty when not specified.\n新增待辦事項到每日清單。當使用者要求新增、建立或記下待辦事項時使用。plan_date 格式 YYYY-MM-DD、plan_time 格式 HH:MM，未指定時留空。") \
+    X(MCP_TOOL_CHECKLIST_ADD, "Add a todo item to the daily checklist. Use when the user asks to add, create or remember a task, todo or reminder item. plan_date format YYYY-MM-DD and plan_time format HH:MM; leave empty when not specified. When plan_time is given the item becomes a calendar event; end_time format HH:MM optionally sets the event end time. Events are view-only on the device and cannot be completed or deleted.\n新增待辦事項到每日清單。當使用者要求新增、建立或記下待辦事項時使用。plan_date 格式 YYYY-MM-DD、plan_time 格式 HH:MM，未指定時留空。有 plan_time 時建立行事曆行程；end_time 格式 HH:MM，可指定行程結束時間。行程在裝置上僅供檢視，不可完成或刪除。") \
     X(MCP_TOOL_CHECKLIST_LIST, "List the daily checklist items with their ids, titles, dates and status. Call this first when you need an item id to complete or delete.\n列出每日清單項目，包含 id、標題、日期與狀態。需要項目 id 來完成或刪除時，先呼叫這個工具。") \
     X(MCP_TOOL_CHECKLIST_COMPLETE, "Mark a daily checklist item as completed by its id. Get the id from self.checklist.list first if unknown.\n依 id 將每日清單項目標記為完成。id 不明時先用 self.checklist.list 查詢。") \
     X(MCP_TOOL_CHECKLIST_DELETE, "Delete a daily checklist item by its id. Get the id from self.checklist.list first if unknown.\n依 id 刪除每日清單項目。id 不明時先用 self.checklist.list 查詢。") \

@@ -45,11 +45,13 @@ bool ChecklistServiceConfigured();
  * @brief 同步建立待辦（供語音工具呼叫），成功後刷新共享緩存。
  * @param title 待辦標題，不可為空
  * @param plan_date 計劃日期 YYYY-MM-DD，可空
- * @param plan_time 計劃時間 HH:MM，可空
+ * @param plan_time 計劃時間 HH:MM，可空；有時間時伺服器建立行事曆行程
+ * @param end_time 結束時間 HH:MM，可空；透傳 planEndTime（建行程時生效）
+ * @param created_event_out 非空時寫入是否建立為行程（true=行程、false=待辦）
  * @param error_out 失敗時寫入可展示的錯誤說明
  */
 bool ChecklistCreateItem(const std::string& title, const std::string& plan_date, const std::string& plan_time,
-                         std::string& error_out);
+                         const std::string& end_time, bool* created_event_out, std::string& error_out);
 
 /**
  * @brief 同步拉取待辦並以 JSON 陣列文字回傳（供語音工具呼叫），同時刷新共享緩存。

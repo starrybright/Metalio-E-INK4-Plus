@@ -13,6 +13,7 @@
 #include "assets/lang_screen.h"
 #include "boards/common/board/board.h"
 #include "business/checklist/checklist_cache.h"
+#include "business/checklist/checklist_model.h"
 #include "business/checklist/checklist_service.h"
 #include "ui/common/runtime/page_lifecycle.h"
 #include "ui/apps/checklist/checklist_screen_priv.h"
@@ -49,7 +50,9 @@ struct ChecklistScreenUiState {
     lv_obj_t* multi_complete_btn = nullptr;  // 批量完成（已完成 Tab 隐藏）
     lv_obj_t* dialog = nullptr;
     lv_obj_t* dialog_msg = nullptr;
+    lv_obj_t* dialog_detail = nullptr;  // 行程唯讀詳情（時間/日曆/僅供檢視）
     lv_obj_t* dialog_complete_btn = nullptr;
+    lv_obj_t* dialog_delete_btn = nullptr;
 };
 
 static ChecklistScreenUiState s_ui;
@@ -114,11 +117,15 @@ static void DisableScroll(lv_obj_t* obj) {
 }
 
 static bool ItemIsDone(const ChecklistScreenItem& item) {
-    return std::strcmp(item.status, "done") == 0;
+    return ChecklistItemDone(item);
+}
+
+static bool ItemIsEvent(const ChecklistScreenItem& item) {
+    return checklist_item_is_event(&item);
 }
 
 static bool ItemInCurrentTab(const ChecklistScreenItem& item) {
-    return s_tab == 1 ? ItemIsDone(item) : !ItemIsDone(item);
+    return ChecklistItemInTab(item, s_tab);
 }
 
 static int FilteredCount() {
@@ -131,8 +138,57 @@ static int FilteredCount() {
     return n;
 }
 
+// 顯示列：項目列＋區段標題列＋stale 提示列，翻頁以顯示列計
+struct DisplayEntry {
+    int item_idx;  // >=0 項目列；<0 為標題/提示列
+    int header;    // 1=今日行程 2=待辦事項 3=stale 提示
+};
+
+static std::vector<DisplayEntry> BuildDisplayEntries() {
+    std::vector<DisplayEntry> entries;
+    if (checklist_cache_stale()) {
+        entries.push_back({-1, 3});
+    }
+    bool events_header_done = false;
+    bool todos_header_done = false;
+    for (int i = 0; i < static_cast<int>(s_items.size()); ++i) {
+        const ChecklistScreenItem& item = s_items[static_cast<size_t>(i)];
+        if (!ItemInCurrentTab(item)) {
+            continue;
+        }
+        if (s_tab == 0) {
+            if (ItemIsEvent(item) && !events_header_done) {
+                entries.push_back({-1, 1});
+                events_header_done = true;
+            }
+            if (!ItemIsEvent(item) && !todos_header_done) {
+                entries.push_back({-1, 2});
+                todos_header_done = true;
+            }
+        }
+        entries.push_back({i, 0});
+    }
+    return entries;
+}
+
+static int DisplayCount() {
+    return static_cast<int>(BuildDisplayEntries().size());
+}
+
 static void FormatPlanMeta(char* out, size_t out_sz, const ChecklistScreenItem& item) {
     if (out == nullptr || out_sz == 0) {
+        return;
+    }
+    if (ItemIsEvent(item)) {
+        if (item.meta[0] != '\0') {
+            std::snprintf(out, out_sz, "%s", item.meta);
+        } else if (item.plan_time[0] != '\0' && item.end_time[0] != '\0') {
+            std::snprintf(out, out_sz, "%.5s-%.5s", item.plan_time, item.end_time);
+        } else if (item.plan_time[0] != '\0') {
+            std::snprintf(out, out_sz, "%.5s", item.plan_time);
+        } else {
+            std::snprintf(out, out_sz, "%s", LangString_TASK_EVENT_ALL_DAY);
+        }
         return;
     }
     char time_buf[8] = {};
@@ -250,7 +306,7 @@ static void ApplyFromCache() {
 }
 
 static int ListPageCount() {
-    const int n = FilteredCount();
+    const int n = DisplayCount();
     if (n <= 0 || s_list_per_page <= 0) {
         return 1;
     }
@@ -312,6 +368,9 @@ static void ToggleItemSelected(int idx) {
     SyncSelectedSize();
     if (idx < 0 || idx >= static_cast<int>(s_selected.size())) {
         return;
+    }
+    if (idx < static_cast<int>(s_items.size()) && ItemIsEvent(s_items[static_cast<size_t>(idx)])) {
+        return;  // 多選排除行程
     }
     s_selected[static_cast<size_t>(idx)] = s_selected[static_cast<size_t>(idx)] ? 0 : 1;
 }
@@ -433,16 +492,25 @@ static void RebuildListPage() {
         LV_HOR_RES - kPad * 2 - kListFramePad * 2 - kListFrameBorderW * 2 - kRowPad * 2 - kBorderW * 2;
     const lv_coord_t text_w = s_multi ? (row_inner_w - kCheckSize - kCheckGap) : row_inner_w;
 
-    int match_i = 0;
-    for (int i = 0; i < static_cast<int>(s_items.size()); ++i) {
+    const std::vector<DisplayEntry> entries = BuildDisplayEntries();
+    for (int slot = start; slot < end && slot < static_cast<int>(entries.size()); ++slot) {
+        const DisplayEntry& entry = entries[static_cast<size_t>(slot)];
+        if (entry.item_idx < 0) {
+            // 區段標題 / stale 提示列（不可點按）
+            lv_obj_t* header = lv_label_create(s_ui.list_host);
+            const char* header_txt = entry.header == 1   ? LangString_TASK_SECTION_EVENTS
+                                     : entry.header == 2 ? LangString_TASK_TITLE_TODO
+                                                         : LangString_TASK_STALE_HINT;
+            lv_label_set_text(header, header_txt);
+            lv_obj_set_width(header, lv_pct(100));
+            lv_obj_set_style_text_font(header, entry.header == 3 ? ChecklistFont() : ChecklistTitleFont(), 0);
+            lv_obj_set_style_text_color(header, UiColorForeground(), 0);
+            lv_obj_set_user_data(header, reinterpret_cast<void*>(static_cast<intptr_t>(-2)));
+            lv_obj_clear_flag(header, LV_OBJ_FLAG_CLICKABLE);
+            continue;
+        }
+        const int i = entry.item_idx;
         const ChecklistScreenItem& item = s_items[static_cast<size_t>(i)];
-        if (!ItemInCurrentTab(item)) {
-            continue;
-        }
-        const int slot = match_i++;
-        if (slot < start || slot >= end) {
-            continue;
-        }
 
         void* idx_ud = reinterpret_cast<void*>(static_cast<intptr_t>(i));
         const bool selected = s_multi && ItemSelected(i);
@@ -478,10 +546,11 @@ static void RebuildListPage() {
         DisableScroll(text_col);
         lv_obj_clear_flag(text_col, LV_OBJ_FLAG_CLICKABLE);
 
+        const lv_coord_t item_text_w = (s_multi && ItemIsEvent(item)) ? row_inner_w : text_w;
         lv_obj_t* name = lv_label_create(text_col);
         lv_label_set_text(name, item.title);
         lv_label_set_long_mode(name, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(name, text_w);
+        lv_obj_set_width(name, item_text_w);
         lv_obj_set_style_text_font(name, ChecklistFont(), 0);
         lv_obj_set_style_text_color(name, UiColorForeground(), 0);
         lv_obj_clear_flag(name, LV_OBJ_FLAG_CLICKABLE);
@@ -492,14 +561,14 @@ static void RebuildListPage() {
             lv_obj_t* hint = lv_label_create(text_col);
             lv_label_set_text(hint, meta);
             lv_label_set_long_mode(hint, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(hint, text_w);
+            lv_obj_set_width(hint, item_text_w);
             lv_obj_set_style_text_font(hint, ChecklistFont(), 0);
             lv_obj_set_style_text_color(hint, UiColorForeground(), 0);
             lv_obj_clear_flag(hint, LV_OBJ_FLAG_CLICKABLE);
         }
 
-        if (s_multi) {
-            // 行尾勾选：白底黑框；选中只画 √，勿实心填充
+        if (s_multi && !ItemIsEvent(item)) {
+            // 行尾勾选：白底黑框；选中只画 √，勿实心填充（行程不進多選，無勾選框）
             lv_obj_t* check = lv_obj_create(row);
             lv_obj_remove_style_all(check);
             lv_obj_set_size(check, kCheckSize, kCheckSize);
@@ -541,12 +610,42 @@ static void ShowActionDialog(int idx) {
         std::snprintf(buf, sizeof(buf), "「%s」", item.title);
         lv_label_set_text(s_ui.dialog_msg, buf);
     }
-    // 已完成任务不再显示「完成待办」
-    if (s_ui.dialog_complete_btn != nullptr) {
-        if (ItemIsDone(item)) {
+    // 行程：唯讀詳情（時間/日曆/僅供檢視），不顯示完成/刪除入口
+    if (ItemIsEvent(item)) {
+        if (s_ui.dialog_detail != nullptr) {
+            char meta[96];
+            FormatPlanMeta(meta, sizeof(meta), item);
+            char detail[256];
+            if (item.calendar[0] != '\0') {
+                char cal[128];
+                std::snprintf(cal, sizeof(cal), LangString_TASK_EVENT_CALENDAR_FMT, item.calendar);
+                std::snprintf(detail, sizeof(detail), "%s\n%s\n%s", meta, cal, LangString_TASK_EVENT_READONLY);
+            } else {
+                std::snprintf(detail, sizeof(detail), "%s\n%s", meta, LangString_TASK_EVENT_READONLY);
+            }
+            lv_label_set_text(s_ui.dialog_detail, detail);
+            lv_obj_clear_flag(s_ui.dialog_detail, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_ui.dialog_complete_btn != nullptr) {
             lv_obj_add_flag(s_ui.dialog_complete_btn, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_clear_flag(s_ui.dialog_complete_btn, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_ui.dialog_delete_btn != nullptr) {
+            lv_obj_add_flag(s_ui.dialog_delete_btn, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        if (s_ui.dialog_detail != nullptr) {
+            lv_obj_add_flag(s_ui.dialog_detail, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_ui.dialog_delete_btn != nullptr) {
+            lv_obj_clear_flag(s_ui.dialog_delete_btn, LV_OBJ_FLAG_HIDDEN);
+        }
+        // 已完成任务不再显示「完成待办」
+        if (s_ui.dialog_complete_btn != nullptr) {
+            if (ItemIsDone(item)) {
+                lv_obj_add_flag(s_ui.dialog_complete_btn, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_clear_flag(s_ui.dialog_complete_btn, LV_OBJ_FLAG_HIDDEN);
+            }
         }
     }
     lv_obj_clear_flag(s_ui.dialog, LV_OBJ_FLAG_HIDDEN);
@@ -561,6 +660,9 @@ static void OnRowLongPressed(lv_event_t* e) {
     const int idx = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
     if (idx < 0 || idx >= static_cast<int>(s_items.size())) {
         return;
+    }
+    if (ItemIsEvent(s_items[static_cast<size_t>(idx)])) {
+        return;  // 行程不進多選
     }
     if (!s_multi) {
         s_suppress_row_click_idx = idx;
@@ -690,6 +792,10 @@ static void ScheduleUpdate(int idx, ChecklistOperation operation) {
     if (!s_screen_alive || idx < 0 || idx >= static_cast<int>(s_items.size())) {
         return;
     }
+    if (ItemIsEvent(s_items[static_cast<size_t>(idx)])) {
+        SetStatusText(LangString_TASK_EVENT_READONLY, true);
+        return;
+    }
     if (AnyWorkerBusy()) {
         SetStatusText(LangString_TASK_PLEASE_WAIT, true);
         return;
@@ -719,7 +825,7 @@ static void ScheduleBatch(ChecklistOperation operation) {
         std::vector<std::string> ids;
         SyncSelectedSize();
         for (size_t i = 0; i < s_items.size() && i < s_selected.size(); ++i) {
-            if (s_selected[i] == 0 || (complete && ItemIsDone(s_items[i]))) {
+            if (s_selected[i] == 0 || ItemIsEvent(s_items[i]) || (complete && ItemIsDone(s_items[i]))) {
                 continue;
             }
             ids.emplace_back(s_items[i].id);
@@ -748,19 +854,22 @@ static void OnMultiSelectAll(lv_event_t* /*e*/) {
         return;
     }
     SyncSelectedSize();
-    const int filtered = FilteredCount();
-    if (filtered <= 0) {
-        return;
-    }
+    int selectable = 0;  // 可多選項目數（不含行程）
     int selected_in_tab = 0;
     for (size_t i = 0; i < s_items.size() && i < s_selected.size(); ++i) {
-        if (ItemInCurrentTab(s_items[i]) && s_selected[i] != 0) {
-            ++selected_in_tab;
+        if (ItemInCurrentTab(s_items[i]) && !ItemIsEvent(s_items[i])) {
+            ++selectable;
+            if (s_selected[i] != 0) {
+                ++selected_in_tab;
+            }
         }
     }
-    const bool clear = (selected_in_tab >= filtered);
+    if (selectable <= 0) {
+        return;
+    }
+    const bool clear = (selected_in_tab >= selectable);
     for (size_t i = 0; i < s_items.size() && i < s_selected.size(); ++i) {
-        if (ItemInCurrentTab(s_items[i])) {
+        if (ItemInCurrentTab(s_items[i]) && !ItemIsEvent(s_items[i])) {
             s_selected[i] = clear ? 0 : 1;
         }
     }
@@ -902,9 +1011,20 @@ static void EnsureActionDialog() {
     lv_obj_set_style_text_color(s_ui.dialog_msg, UiColorForeground(), 0);
     lv_obj_clear_flag(s_ui.dialog_msg, LV_OBJ_FLAG_CLICKABLE);
 
+    s_ui.dialog_detail = lv_label_create(card);
+    lv_label_set_text(s_ui.dialog_detail, "");
+    lv_obj_set_width(s_ui.dialog_detail, LV_HOR_RES - kPad * 2 - kDialogMsgInset);
+    lv_obj_set_height(s_ui.dialog_detail, LV_SIZE_CONTENT);
+    lv_label_set_long_mode(s_ui.dialog_detail, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_ui.dialog_detail, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(s_ui.dialog_detail, ChecklistFont(), 0);
+    lv_obj_set_style_text_color(s_ui.dialog_detail, UiColorForeground(), 0);
+    lv_obj_clear_flag(s_ui.dialog_detail, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_ui.dialog_detail, LV_OBJ_FLAG_HIDDEN);
+
     // 一行一个：完成（进行中才显示）/ 删除；无返回按钮，点遮罩关闭
     s_ui.dialog_complete_btn = MakeDialogBtn(card, LangString_TASK_COMPLETE_TODO, true, OnDialogComplete);
-    MakeDialogBtn(card, LangString_TASK_DELETE_TODO, false, OnDialogDelete);
+    s_ui.dialog_delete_btn = MakeDialogBtn(card, LangString_TASK_DELETE_TODO, false, OnDialogDelete);
 }
 
 static void StyleTabBtn(lv_obj_t* btn, lv_obj_t* lbl, bool selected) {
@@ -1027,7 +1147,11 @@ static void PatchVisibleRowCheckMarks() {
         if (row == nullptr) {
             continue;
         }
-        PatchRowCheckMark(static_cast<int>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(row))));
+        const int idx = static_cast<int>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(row)));
+        if (idx < 0) {
+            continue;  // 標題/提示列
+        }
+        PatchRowCheckMark(idx);
     }
     char buf[32];
     std::snprintf(buf, sizeof(buf), LangString_TASK_SELECTED_FMT, SelectedCount());

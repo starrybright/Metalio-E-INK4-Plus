@@ -141,6 +141,10 @@ void StandbyClassic_FormatTodoPlanMeta(char* out, size_t out_sz, const TodoItem&
     if (out == nullptr || out_sz == 0) {
         return;
     }
+    if (item.is_event && item.meta[0] != '\0') {
+        std::snprintf(out, out_sz, "%s", item.meta);
+        return;
+    }
     char time_buf[8] = {};
     if (item.plan_time[0] != '\0') {
         std::snprintf(time_buf, sizeof(time_buf), "%.5s", item.plan_time);
@@ -170,6 +174,8 @@ void StandbyClassic_ApplyTodosFromCache() {
         strlcpy(item.status, buf[i].status, sizeof(item.status));
         strlcpy(item.plan_date, buf[i].plan_date, sizeof(item.plan_date));
         strlcpy(item.plan_time, buf[i].plan_time, sizeof(item.plan_time));
+        strlcpy(item.meta, buf[i].meta, sizeof(item.meta));
+        item.is_event = checklist_item_is_event(&buf[i]);
         StandbyClassic_todos.push_back(item);
     }
     StandbyClassic_RebuildTodoList();

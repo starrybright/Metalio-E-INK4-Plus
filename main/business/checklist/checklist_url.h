@@ -59,9 +59,9 @@ inline bool ChecklistIdValid(const std::string& id) {
     return true;
 }
 
-/** @brief 全部待辦列表位址（GET） */
+/** @brief 全部項目列表位址（GET，v2：任務＋今日行程） */
 inline std::string ChecklistItemsAllUrl(const std::string& base) {
-    return base.empty() ? base : base + "/items/all";
+    return base.empty() ? base : base + "/items/all?v=2";
 }
 
 /** @brief 建立待辦位址（POST） */

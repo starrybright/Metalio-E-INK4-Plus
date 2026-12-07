@@ -13,6 +13,8 @@
 #include "assets/lang_screen.h"
 #include "boards/common/board/board.h"
 #include "business/checklist/checklist_cache.h"
+#include "business/checklist/checklist_model.h"
+#include "business/checklist/checklist_parse.h"
 #include "business/checklist/checklist_url.h"
 #include "infra/network/http/api_http.h"
 #include "infra/storage/settings.h"
@@ -43,62 +45,26 @@ struct ChecklistBusyGuard {
     ChecklistBusyGuard& operator=(const ChecklistBusyGuard&) = delete;
 };
 
-static bool ParseItemsJson(const std::string& body, std::vector<ChecklistItem>& out, std::string& err) {
-    out.clear();
-    const std::unique_ptr<cJSON, decltype(&cJSON_Delete)> document(cJSON_Parse(body.c_str()), cJSON_Delete);
-    cJSON* root = document.get();
-    if (root == nullptr) {
-        err = LangString_TASK_PARSE_FAIL;
-        return false;
+static bool ParseItemsJson(const std::string& body, std::vector<ChecklistItem>& out, bool& stale,
+                           std::string& err) {
+    ChecklistParseResult parsed = ChecklistParseItemsJson(body);
+    switch (parsed.error) {
+        case ChecklistParseError::None:
+            out = std::move(parsed.items);
+            stale = parsed.stale;
+            return true;
+        case ChecklistParseError::ParseFail:
+            err = LangString_TASK_PARSE_FAIL;
+            return false;
+        case ChecklistParseError::DataFormat:
+            err = LangString_TASK_DATA_FORMAT_ERR;
+            return false;
+        case ChecklistParseError::ApiError:
+            err = parsed.server_msg.empty() ? LangString_TASK_API_ERROR : parsed.server_msg;
+            return false;
     }
-    cJSON* code = cJSON_GetObjectItemCaseSensitive(root, "code");
-    if (!cJSON_IsNumber(code) || code->valueint != 0) {
-        cJSON* msg = cJSON_GetObjectItemCaseSensitive(root, "msg");
-        if (cJSON_IsString(msg) && msg->valuestring != nullptr) {
-            err = msg->valuestring;
-        } else {
-            err = LangString_TASK_API_ERROR;
-        }
-        return false;
-    }
-    cJSON* data = cJSON_GetObjectItemCaseSensitive(root, "data");
-    if (!cJSON_IsArray(data)) {
-        err = LangString_TASK_DATA_FORMAT_ERR;
-        return false;
-    }
-
-    const cJSON* it = nullptr;
-    cJSON_ArrayForEach(it, data) {
-        if (!cJSON_IsObject(it) || out.size() >= static_cast<size_t>(kMaxItems)) {
-            continue;
-        }
-        cJSON* id = cJSON_GetObjectItemCaseSensitive(it, "id");
-        cJSON* title = cJSON_GetObjectItemCaseSensitive(it, "title");
-        if (!cJSON_IsString(id) || id->valuestring == nullptr || !cJSON_IsString(title) ||
-            title->valuestring == nullptr) {
-            continue;
-        }
-        ChecklistItem item{};
-        strlcpy(item.id, id->valuestring, sizeof(item.id));
-        strlcpy(item.title, title->valuestring, sizeof(item.title));
-
-        cJSON* plan_date = cJSON_GetObjectItemCaseSensitive(it, "planDate");
-        if (cJSON_IsString(plan_date) && plan_date->valuestring != nullptr) {
-            strlcpy(item.plan_date, plan_date->valuestring, sizeof(item.plan_date));
-        }
-        cJSON* plan_time = cJSON_GetObjectItemCaseSensitive(it, "planTime");
-        if (cJSON_IsString(plan_time) && plan_time->valuestring != nullptr) {
-            strlcpy(item.plan_time, plan_time->valuestring, sizeof(item.plan_time));
-        }
-        cJSON* status = cJSON_GetObjectItemCaseSensitive(it, "status");
-        if (cJSON_IsString(status) && status->valuestring != nullptr) {
-            strlcpy(item.status, status->valuestring, sizeof(item.status));
-        } else {
-            strlcpy(item.status, "pending", sizeof(item.status));
-        }
-        out.push_back(item);
-    }
-    return true;
+    err = LangString_TASK_API_ERROR;
+    return false;
 }
 
 static bool HttpJson(const char* method, const std::string& url, std::string& body_out, std::string& err_out,
@@ -160,12 +126,12 @@ static bool HttpJson(const char* method, const std::string& url, std::string& bo
     return true;
 }
 
-static bool FetchChecklist(std::vector<ChecklistItem>& out, std::string& error) {
+static bool FetchChecklist(std::vector<ChecklistItem>& out, bool& stale, std::string& error) {
     std::string body;
     if (!HttpJson("GET", ChecklistItemsAllUrl(ChecklistBaseUrl()), body, error)) {
         return false;
     }
-    if (!ParseItemsJson(body, out, error)) {
+    if (!ParseItemsJson(body, out, stale, error)) {
         ESP_LOGE(TAG, "operation=fetch stage=response result=invalid");
         return false;
     }
@@ -176,6 +142,11 @@ static bool UpdateChecklist(const char* id, ChecklistOperation operation, std::s
     error.clear();
     if (!id || !*id) {
         error = LangString_TASK_INVALID;
+        return false;
+    }
+    if (checklist_cache_is_readonly(id)) {
+        // 行程唯讀：裝置端先擋下（伺服器另回 400 readonly 雙保險）
+        error = LangString_TASK_EVENT_READONLY;
         return false;
     }
     const bool complete = operation == ChecklistOperation::Complete;
@@ -202,10 +173,8 @@ static bool UpdateChecklist(const char* id, ChecklistOperation operation, std::s
 }
 
 static void SortChecklistItems(std::vector<ChecklistItem>& items) {
-    std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
-        const int date = std::strcmp(a.plan_date, b.plan_date);
-        return date ? date > 0 : std::strcmp(a.plan_time, b.plan_time) > 0;
-    });
+    // 排序權威在伺服器（行程全天→定時、任務逾期組時間序）；裝置端只做穩定分區保險
+    ChecklistSortForDisplay(items);
 }
 
 static void RunChecklistRequest(const std::shared_ptr<ChecklistResult>& result, std::vector<std::string>& ids) {
@@ -214,9 +183,10 @@ static void RunChecklistRequest(const std::shared_ptr<ChecklistResult>& result, 
             PowerNeedHold hold(PowerNeed::OtaDownload);
             std::vector<ChecklistItem> items;
             std::string error;
-            if (FetchChecklist(items, error)) {
+            bool stale = false;
+            if (FetchChecklist(items, stale, error)) {
                 SortChecklistItems(items);
-                if (checklist_cache_replace(items.data(), items.size())) {
+                if (checklist_cache_replace_ex(items.data(), items.size(), stale)) {
                     result->succeeded = 1;
                 } else {
                     error = LangString_COMMON_MEMORY_RETRY;
@@ -292,6 +262,9 @@ ChecklistRequest ChecklistSubmit(ChecklistOperation operation, std::vector<std::
         if (id.empty() || id.size() >= CHECKLIST_CACHE_ID_LEN) {
             return {};
         }
+        if (checklist_cache_is_readonly(id.c_str())) {
+            return {};  // 行程唯讀：完成/刪除不受理
+        }
     }
     if (s_busy.exchange(true, std::memory_order_acq_rel)) {
         return {};
@@ -338,11 +311,12 @@ bool ChecklistServiceConfigured() {
 
 /** @brief 拉取完整清單、排序並寫入共享緩存；呼叫端須已持有忙碌互斥。 */
 static bool RefreshCacheFromServer(std::vector<ChecklistItem>& items, std::string& error) {
-    if (!FetchChecklist(items, error)) {
+    bool stale = false;
+    if (!FetchChecklist(items, stale, error)) {
         return false;
     }
     SortChecklistItems(items);
-    if (!checklist_cache_replace(items.data(), items.size())) {
+    if (!checklist_cache_replace_ex(items.data(), items.size(), stale)) {
         error = LangString_COMMON_MEMORY_RETRY;
         return false;
     }
@@ -350,8 +324,11 @@ static bool RefreshCacheFromServer(std::vector<ChecklistItem>& items, std::strin
 }
 
 bool ChecklistCreateItem(const std::string& title, const std::string& plan_date, const std::string& plan_time,
-                         std::string& error_out) {
+                         const std::string& end_time, bool* created_event_out, std::string& error_out) {
     error_out.clear();
+    if (created_event_out != nullptr) {
+        *created_event_out = false;
+    }
     if (title.empty()) {
         error_out = LangString_TASK_INVALID;
         return false;
@@ -362,19 +339,11 @@ bool ChecklistCreateItem(const std::string& title, const std::string& plan_date,
         return false;
     }
     try {
-        const std::unique_ptr<cJSON, decltype(&cJSON_Delete)> payload(cJSON_CreateObject(), cJSON_Delete);
-        if (payload == nullptr || cJSON_AddStringToObject(payload.get(), "title", title.c_str()) == nullptr ||
-            (!plan_date.empty() && cJSON_AddStringToObject(payload.get(), "planDate", plan_date.c_str()) == nullptr) ||
-            (!plan_time.empty() && cJSON_AddStringToObject(payload.get(), "planTime", plan_time.c_str()) == nullptr)) {
+        const std::string request_body = ChecklistBuildCreatePayload(title, plan_date, plan_time, end_time);
+        if (request_body.empty()) {
             error_out = LangString_COMMON_MEMORY_RETRY;
             return false;
         }
-        const std::unique_ptr<char, decltype(&cJSON_free)> printed(cJSON_PrintUnformatted(payload.get()), cJSON_free);
-        if (printed == nullptr) {
-            error_out = LangString_COMMON_MEMORY_RETRY;
-            return false;
-        }
-        const std::string request_body(printed.get());
         std::string body;
         if (!HttpJson("POST", ChecklistItemsCreateUrl(ChecklistBaseUrl()), body, error_out, &request_body)) {
             return false;
@@ -387,6 +356,12 @@ bool ChecklistCreateItem(const std::string& title, const std::string& plan_date,
                                                                                     : LangString_TASK_API_ERROR;
             ESP_LOGE(TAG, "operation=create stage=response result=invalid");
             return false;
+        }
+        if (created_event_out != nullptr) {
+            const cJSON* data = cJSON_GetObjectItemCaseSensitive(document.get(), "data");
+            const cJSON* kind = cJSON_GetObjectItemCaseSensitive(data, "kind");
+            *created_event_out = cJSON_IsString(kind) && kind->valuestring != nullptr &&
+                                 std::strcmp(kind->valuestring, "event") == 0;
         }
         // 建立成功後刷新緩存，讓清單頁與待機頁立即看到新項目；刷新失敗不推翻建立結果。
         std::vector<ChecklistItem> items;
@@ -427,6 +402,12 @@ bool ChecklistFetchItemsText(std::string& json_out, std::string& error_out) {
                 cJSON_AddStringToObject(entry.get(), "planDate", item.plan_date) == nullptr ||
                 cJSON_AddStringToObject(entry.get(), "planTime", item.plan_time) == nullptr ||
                 cJSON_AddStringToObject(entry.get(), "status", item.status) == nullptr ||
+                cJSON_AddStringToObject(entry.get(), "kind",
+                                        checklist_item_is_event(&item) ? "event" : "task") == nullptr ||
+                cJSON_AddBoolToObject(entry.get(), "readonly", checklist_item_readonly(&item)) == nullptr ||
+                cJSON_AddStringToObject(entry.get(), "meta", item.meta) == nullptr ||
+                cJSON_AddStringToObject(entry.get(), "endTime", item.end_time) == nullptr ||
+                cJSON_AddStringToObject(entry.get(), "calendar", item.calendar) == nullptr ||
                 !cJSON_AddItemToArray(array.get(), entry.get())) {
                 error_out = LangString_COMMON_MEMORY_RETRY;
                 return false;

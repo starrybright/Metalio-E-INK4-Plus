@@ -51,7 +51,7 @@ int main() {
 
     // Endpoint builders
     const std::string base = "https://xz.example.com/checklist";
-    CheckEq(ChecklistItemsAllUrl(base), base + "/items/all", "items all URL");
+    CheckEq(ChecklistItemsAllUrl(base), base + "/items/all?v=2", "items all URL v2");
     CheckEq(ChecklistItemsCreateUrl(base), base + "/items", "items create URL");
     CheckEq(ChecklistItemUrl(base, "abc-123"), base + "/items/abc-123", "item URL");
     CheckEq(ChecklistItemCompleteUrl(base, "abc-123"), base + "/items/abc-123/complete", "item complete URL");
