@@ -279,6 +279,7 @@ extern const char* LangString_PERSON_PICKER_TITLE;
 extern const char* LangString_PERSON_PICKER_CURRENT;
 extern const char* LangString_PERSON_PICKER_TIMEOUT_HINT;
 extern const char* LangString_PERSON_STRIP_SWITCH;
+extern const char* LangString_PERSON_STRIP_NO_PEOPLE;
 extern const char* LangString_PERSON_DEFAULT_NAME;
 extern const char* LangString_PERSON_NONE_HINT;
 extern const char* LangString_PERSON_ACTION_SET_DEFAULT;

@@ -779,6 +779,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(PERSON_PICKER_CURRENT, "当前", "Current", "目前") \
     X(PERSON_PICKER_TIMEOUT_HINT, "未选择时将以默认人员进入对话。", "Without a choice, the default person is used.", "未選擇時將以預設人員進入對話。") \
     X(PERSON_STRIP_SWITCH, "切换", "Switch", "切換") \
+    X(PERSON_STRIP_NO_PEOPLE, "尚未新增人员", "No people yet", "尚未新增人員") \
     X(PERSON_DEFAULT_NAME, "默认对话", "Default conversation", "預設對話") \
     X(PERSON_NONE_HINT, "尚未新增人员，请至设置＞对话＞人员与记忆新增。", "No people yet. Add them in Settings > Chat > People & memory.", "尚未新增人員，請至設定＞對話＞人員與記憶新增。") \
     X(PERSON_ACTION_SET_DEFAULT, "设为默认对话", "Set as default", "設為預設對話") \

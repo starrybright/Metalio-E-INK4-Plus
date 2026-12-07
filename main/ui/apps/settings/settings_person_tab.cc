@@ -13,6 +13,7 @@
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/widgets/person_marker.h"
 #include "ui/common/widgets/pin_pad.h"
+#include "ui/common/widgets/ime/zh_CN/screen_pinyin_input.h"
 #include "ui/common/widgets/screen_keyboard.h"
 #include "ui/common/widgets/screen_options.h"
 #include "ui/common/widgets/screen_text.h"
@@ -529,28 +530,10 @@ static void OpenDeleteConfirm() {
 
 // ---------- 名稱編輯（新增／改名） ----------
 
-static void RefreshNameInput() {
-    if (s_name_input == nullptr) {
-        return;
-    }
-    const char* tail = s_name_buf;
-    const auto* font = UiFont();
-    const int width = lv_obj_get_content_width(s_name_box) - UiSx(12);
-    lv_point_t size;
-    while (true) {
-        lv_text_get_size(&size, tail, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        if (width <= 0 || size.x <= width || *tail == '\0') {
-            break;
-        }
-        do {
-            ++tail;
-        } while ((static_cast<unsigned char>(*tail) & 0xC0) == 0x80);
-    }
-    lv_label_set_text(s_name_input, tail);
-    lv_obj_set_width(s_name_input, size.x > 0 ? size.x : 1);
-}
-
 static void ConfirmName() {
+    if (s_name_input != nullptr) {
+        std::snprintf(s_name_buf, sizeof(s_name_buf), "%s", lv_textarea_get_text(s_name_input));
+    }
     auto core = PersonStore::GetInstance().Snapshot();
     if (PersonStoreCore::SanitizeName(s_name_buf).empty()) {
         lv_label_set_text(s_name_hint, LangString_PERSON_NAME_EMPTY);
@@ -607,7 +590,7 @@ static void OpenNameEditor(bool is_new) {
         LV_EVENT_DELETE, nullptr);
     auto* panel = lv_obj_create(mask);
     StripContainer(panel);
-    lv_obj_set_size(panel, lv_pct(100), ScreenKeyboardPreferredHeight() + UiSy(210) + kSettingsContentPad * 2);
+    lv_obj_set_size(panel, lv_pct(100), ScreenPinyinInputPreferredHeight() + UiSy(210) + kSettingsContentPad * 2);
     lv_obj_align(panel, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
@@ -633,45 +616,37 @@ static void OpenNameEditor(bool is_new) {
     lv_obj_set_flex_flow(s_name_box, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_name_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_add_flag(s_name_box, LV_OBJ_FLAG_CLICKABLE);
-    s_name_input = lv_label_create(s_name_box);
-    lv_label_set_long_mode(s_name_input, LV_LABEL_LONG_CLIP);
+    s_name_input = lv_textarea_create(s_name_box);
+    lv_obj_remove_style_all(s_name_input);
+    lv_obj_set_width(s_name_input, 0);
+    lv_obj_set_height(s_name_input, UiSy(64) - UiSy(12));
+    lv_obj_set_flex_grow(s_name_input, 1);
     lv_obj_set_style_text_font(s_name_input, UiFont(), 0);
     lv_obj_set_style_text_color(s_name_input, UiColorForeground(), 0);
+    lv_textarea_set_one_line(s_name_input, true);
+    lv_textarea_set_max_length(s_name_input, sizeof(s_name_buf) - 1);
+    lv_obj_set_scroll_dir(s_name_input, LV_DIR_HOR);
+    lv_textarea_set_text(s_name_input, s_name_buf);
+    lv_obj_set_style_border_color(s_name_input, UiColorForeground(), LV_PART_CURSOR);
+    lv_obj_set_style_border_width(s_name_input, 2, LV_PART_CURSOR);
+    lv_obj_set_style_border_side(s_name_input, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
+    lv_obj_set_style_anim_duration(s_name_input, 0, LV_PART_CURSOR);
+    lv_obj_set_style_opa(s_name_input, LV_OPA_COVER, LV_PART_CURSOR);
     lv_obj_clear_flag(s_name_input, LV_OBJ_FLAG_CLICKABLE);
-    auto* keyboard = ScreenKeyboardCreate(panel, [](ScreenKeyboardEvent event, const char* text, void*) {
-        size_t length = std::strlen(s_name_buf);
-        switch (event) {
-            case ScreenKeyboardEvent::kInsert:
-                if (length + std::strlen(text) < sizeof(s_name_buf)) {
-                    std::strcat(s_name_buf, text);
-                }
-                break;
-            case ScreenKeyboardEvent::kBackspace:
-                if (length > 0) {
-                    do {
-                        --length;
-                    } while (length > 0 && (static_cast<unsigned char>(s_name_buf[length]) & 0xC0) == 0x80);
-                    s_name_buf[length] = '\0';
-                }
-                break;
-            case ScreenKeyboardEvent::kClear:
-                s_name_buf[0] = '\0';
-                break;
-            case ScreenKeyboardEvent::kConfirm:
-                ConfirmName();
-                return;
-        }
-        RefreshNameInput();
-    });
+    // 鍵盤卡片浮在面板下半部（候選列＋注音/拼音/英文鍵盤），面板以彈性空白讓位。
+    auto* spacer = lv_obj_create(panel);
+    StripContainer(spacer);
+    lv_obj_set_width(spacer, lv_pct(100));
+    lv_obj_set_height(spacer, 0);
+    lv_obj_set_flex_grow(spacer, 1);
+    lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
+    auto* keyboard = ScreenPinyinInputCreate(mask, s_name_input, []() { ConfirmName(); });
     if (keyboard == nullptr) {
         CloseModal();
         return;
     }
-    lv_obj_set_height(keyboard, 0);
-    lv_obj_set_flex_grow(keyboard, 1);
-    ScreenKeyboardReset(keyboard);
+    lv_obj_add_state(s_name_input, LV_STATE_FOCUSED);
     lv_obj_update_layout(panel);
-    RefreshNameInput();
 }
 
 // ---------- 預設人員選擇 ----------

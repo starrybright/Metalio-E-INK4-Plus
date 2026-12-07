@@ -428,14 +428,15 @@ static void OpenUrlKeyboard() {
                 return;
         }
         RefreshUrlInput();
-    });
+    }, nullptr, true);
     if (s_url_keyboard == nullptr) {
         CloseUrlKeyboard();
         return;
     }
+    // embedded 回傳 kb->root（參與面板 flex）；Reset 會改 root 高度，須先 Reset 再設彈性尺寸。
+    ScreenKeyboardReset(s_url_keyboard);
     lv_obj_set_height(s_url_keyboard, 0);
     lv_obj_set_flex_grow(s_url_keyboard, 1);
-    ScreenKeyboardReset(s_url_keyboard);
     lv_obj_update_layout(panel);
     RefreshUrlInput();
 }

@@ -503,7 +503,11 @@ lv_obj_t* AssistantScreen::Create() {
 
     Assistant_EnsureA2ui(scr);
     a2ui_set_host(content);
-    if (restore_session) {
+    if (ChatCloudIsXiaozhiSelfhost()) {
+        // 小智自架：對話內容依人保存於快照，待人員解析（OnScreenLoaded/選人）
+        // 後還原並同步渲染；Create 階段先顯示空狀態，避免未解析人員就顯示他人內容。
+        Assistant_ShowIdleHint();
+    } else if (restore_session) {
         ESP_LOGD(TAG, "restore session flow=%u pages=%u idx=%d",
                  static_cast<unsigned>(Assistant_State().layout.flow.size()),
                  static_cast<unsigned>(Assistant_State().layout.pages.size()), Assistant_State().layout.page_index);

@@ -10,6 +10,8 @@
 #include <esp_timer.h>
 #include "sysmgmt/tasks/task_executor.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
+#include "ui/apps/assistant/assistant_follow_tail.h"
+#include "ui/apps/assistant/assistant_person.h"
 #include "ui/apps/assistant/assistant_flow.h"
 #include "ui/apps/assistant/assistant_paginate.h"
 #include "ui/common/drawing/a2ui/a2ui.h"
@@ -59,6 +61,8 @@ bool Assistant_TrimFlowToMaxPages() {
 }
 
 void Assistant_ClearSession() {
+    // 內容被明確清除時同步丟棄目前人員快照（保存快照流程內部呼叫時由對方抑制）。
+    AssistantPerson_OnSessionCleared();
     Assistant_ResetYunxinPagination();
     if (Assistant_State().stream.coalesce_timer != nullptr) {
         esp_timer_stop(Assistant_State().stream.coalesce_timer);
@@ -143,8 +147,13 @@ void Assistant_AppendFlowAndShow(FlowList&& chunk, bool jump_to_new) {
         return;
     }
     int reflow_from_page = 0;
+    bool page_advanced = false;
     {
         std::lock_guard<std::mutex> g(Assistant_State().stream.session_mu);
+        // 尾端跟隨：重排前記錄使用者是否停在最後一頁，串流跨頁增長時據此自動翻頁。
+        const bool following_tail =
+            AssistantFollowingTail(Assistant_State().layout.page_index, Assistant_State().layout.pages.size());
+        const int page_before = Assistant_State().layout.page_index;
         size_t chunk_at = Assistant_State().layout.flow.size();
         if (!Assistant_State().layout.flow.empty()) {
             FlowItem gap;
@@ -180,21 +189,20 @@ void Assistant_AppendFlowAndShow(FlowList&& chunk, bool jump_to_new) {
         if (Assistant_TrimFlowToMaxPages()) {
             reflow_from_page = 0;
         }
-        if (jump_to_new && Assistant_State().layout.pin_flow_idx >= 0 &&
+        int pin_page = -1;
+        if (Assistant_State().layout.pin_flow_idx >= 0 &&
             static_cast<size_t>(Assistant_State().layout.pin_flow_idx) <
-                Assistant_State().layout.flow_first_page.size() &&
-            Assistant_State().layout.flow_first_page[static_cast<size_t>(Assistant_State().layout.pin_flow_idx)] >= 0) {
-            Assistant_State().layout.page_index =
+                Assistant_State().layout.flow_first_page.size()) {
+            pin_page =
                 Assistant_State().layout.flow_first_page[static_cast<size_t>(Assistant_State().layout.pin_flow_idx)];
-        } else if (jump_to_new) {
-            const int last_page = static_cast<int>(Assistant_State().layout.pages.size()) - 1;
-            if (last_page >= 0) {
-                Assistant_State().layout.page_index = last_page;
-            }
         }
+        Assistant_State().layout.page_index = AssistantFollowTailPageIndex(
+            following_tail, jump_to_new, pin_page, page_before, Assistant_State().layout.pages.size());
         Assistant_ClampPageIndex();
+        page_advanced = Assistant_State().layout.page_index != page_before;
     }
-    PresentAppendUi(jump_to_new, reflow_from_page, true);
+    // 跟隨翻頁屬離散事件，比照 jump_to_new 立即繪製（不受串流節流延遲）。
+    PresentAppendUi(jump_to_new || page_advanced, reflow_from_page, true);
 }
 
 bool Assistant_ReplaceYunxinSpeech(FlowList&& chunk) {
@@ -215,13 +223,17 @@ bool Assistant_ReplaceYunxinSpeech(FlowList&& chunk) {
         if (st.layout.flow.empty() || st.layout.flow.back().kind != FlowKind::RichText) {
             return false;
         }
+        const bool following_tail = AssistantFollowingTail(st.layout.page_index, st.layout.pages.size());
+        const int page_before = st.layout.page_index;
         st.layout.flow.back() = std::move(chunk.front());
         int reflow_from_page = Assistant_RebuildYunxinTextTail();
         if (Assistant_TrimFlowToMaxPages()) {
             reflow_from_page = 0;
         }
+        st.layout.page_index =
+            AssistantFollowTailPageIndex(following_tail, false, -1, page_before, st.layout.pages.size());
         Assistant_ClampPageIndex();
-        repaint = st.layout.page_index >= reflow_from_page;
+        repaint = st.layout.page_index >= reflow_from_page || st.layout.page_index != page_before;
     }
     auto* display = Board::GetInstance().GetDisplay();
     if (display != nullptr) {

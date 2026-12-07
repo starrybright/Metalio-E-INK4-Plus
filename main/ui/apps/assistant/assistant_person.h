@@ -21,3 +21,9 @@ void AssistantPerson_OnScreenLoaded(bool hold_through);
 
 /** @brief 對話畫面卸載時關閉選人覆蓋層並清除指標 */
 void AssistantPerson_OnScreenUnloaded();
+
+/**
+ * @brief 對話內容被明確清除（Assistant_ClearSession）時的通知：
+ * 丟棄目前人員的快照（保存快照流程內部呼叫時以旗標抑制）。
+ */
+void AssistantPerson_OnSessionCleared();

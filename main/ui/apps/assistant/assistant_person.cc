@@ -6,6 +6,8 @@
 #include <lvgl.h>
 #include "ui/apps/assistant/assistant_person.h"
 #include "assets/lang_config.h"
+#include "ui/apps/assistant/assistant_screen_priv.h"
+#include "ui/apps/assistant/assistant_snapshot_core.h"
 #include "business/conversation/chat_cloud.h"
 #include "business/conversation/conversation_controller.h"
 #include "business/conversation/memory_service.h"
@@ -25,6 +27,8 @@
 static lv_obj_t* s_strip = nullptr;
 static lv_obj_t* s_strip_dot = nullptr;
 static lv_obj_t* s_strip_name = nullptr;
+static lv_obj_t* s_strip_switch = nullptr;
+static lv_obj_t* s_strip_hint = nullptr;
 static lv_obj_t* s_picker_mask = nullptr;
 static lv_timer_t* s_picker_timer = nullptr;
 static UiModal s_picker_modal;
@@ -42,6 +46,18 @@ static int s_topics_ticks = 0;
 static bool s_entry_pending = false;   // 進對話選人中，工作階段尚未啟動
 static bool s_entry_hold = false;      // 進對話時的 hold-through 聆聽參數
 static bool s_session_started = false;
+
+// 各人對話內容快照（RAM/PSRAM，不落盤）：切換/離開時保存、進入/切回時還原。
+// pages 由 flow 重建，故快照只存 flow 與頁面位置；訪客內容不保存。
+struct PersonContentSnapshot {
+    FlowList flow;
+    int page_index = 0;
+    int pin_flow_idx = -1;
+    bool has_a2ui_content = false;
+};
+static PersonSnapshotStore<PersonContentSnapshot> s_snapshots;
+static std::string s_snapshot_owner;   // 目前 layout 內容所屬人員（空=未定/無內容歸屬）
+static int s_snapshot_clear_suppress = 0;  // 保存流程內部呼叫 ClearSession 時抑制丟棄
 
 static void ClosePicker();
 static void ClosePin();
@@ -79,6 +95,99 @@ static void RefreshStrip() {
             lv_obj_add_flag(s_strip_dot, LV_OBJ_FLAG_HIDDEN);
         }
     }
+    // 無人員時隱藏切換入口（選人層只剩訪客，屬誤觸陷阱），改顯示新增提示且不可點。
+    const bool switch_visible = PersonStripSwitchVisible(core.Persons().size());
+    if (s_strip_switch != nullptr) {
+        if (switch_visible) {
+            lv_obj_clear_flag(s_strip_switch, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_strip_switch, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (s_strip_hint != nullptr) {
+        if (switch_visible) {
+            lv_obj_add_flag(s_strip_hint, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_clear_flag(s_strip_hint, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (switch_visible) {
+        lv_obj_add_flag(s_strip, LV_OBJ_FLAG_CLICKABLE);
+    } else {
+        lv_obj_clear_flag(s_strip, LV_OBJ_FLAG_CLICKABLE);
+    }
+}
+
+/** @brief 保存目前 layout 內容為其所屬人員的快照（訪客/無歸屬不保存），並清空畫面狀態 */
+static void SaveCurrentSnapshot() {
+    if (!PersonSnapshotSaveable(s_snapshot_owner)) {
+        if (s_snapshot_owner == kPersonGuestId) {
+            // 訪客內容不保留：切離/離開時直接清空。
+            Assistant_ClearSession();
+        }
+        return;
+    }
+    PersonContentSnapshot snapshot;
+    {
+        std::lock_guard<std::mutex> g(Assistant_State().stream.session_mu);
+        snapshot.flow = std::move(Assistant_State().layout.flow);
+        Assistant_State().layout.flow.clear();
+        snapshot.page_index = Assistant_State().layout.page_index;
+        snapshot.pin_flow_idx = Assistant_State().layout.pin_flow_idx;
+        snapshot.has_a2ui_content = Assistant_State().layout.has_a2ui_content;
+    }
+    const size_t items = snapshot.flow.size();
+    s_snapshots.Save(s_snapshot_owner, std::move(snapshot), items);
+    // 清空其餘畫面狀態（pages/stream/控件）；flow 已移出，抑制快照丟棄通知。
+    ++s_snapshot_clear_suppress;
+    Assistant_ClearSession();
+}
+
+/** @brief 還原指定人員的快照到 layout 並同步重繪；無快照時 default 播種 SD 歷史，其餘空白 */
+static void RestoreSnapshotFor(const std::string& person_id) {
+    s_snapshot_owner = person_id;
+    auto snapshot = s_snapshots.Take(person_id);
+    if (snapshot.has_value()) {
+        {
+            std::lock_guard<std::mutex> g(Assistant_State().stream.session_mu);
+            Assistant_State().layout.flow = std::move(snapshot->flow);
+            Assistant_State().layout.page_index = snapshot->page_index;
+            Assistant_State().layout.pin_flow_idx = snapshot->pin_flow_idx;
+            Assistant_State().layout.has_a2ui_content = snapshot->has_a2ui_content;
+        }
+        Assistant_RebuildPages();
+        Assistant_TrimFlowToMaxPages();
+        Assistant_ClampPageIndex();
+        if (!Assistant_State().layout.pages.empty() && Assistant_State().layout.has_a2ui_content) {
+            Assistant_HideIdleHint();
+            Assistant_RenderCurrentPage();
+        } else {
+            Assistant_ShowIdleHint();
+        }
+        return;
+    }
+    if (person_id == kPersonDefaultId) {
+        // 無快照的 default 首次進入：播種本開機週期的 SD 會話歷史並同步渲染
+        // （回放路徑的 PresentAppendUi 在畫面未 active 時不繪製，須在此補渲染）。
+        Assistant_ReplayHistoryFromStore();
+        if (Assistant_State().layout.has_a2ui_content || !Assistant_State().layout.flow.empty()) {
+            Assistant_HideIdleHint();
+            Assistant_RenderCurrentPage();
+        } else {
+            Assistant_ShowIdleHint();
+        }
+        return;
+    }
+    Assistant_ShowIdleHint();
+}
+
+void AssistantPerson_OnSessionCleared() {
+    if (s_snapshot_clear_suppress > 0) {
+        --s_snapshot_clear_suppress;
+        return;
+    }
+    // 內容被明確清除（如 deleteSurface）：丟棄目前人員快照，避免重進時復活。
+    s_snapshots.Discard(s_snapshot_owner);
 }
 
 static void StartDeferredSession() {
@@ -98,11 +207,13 @@ static void PickPersonVerified(const std::string& person_id) {
     ClosePicker();
     RefreshStrip();
     if (s_entry_pending) {
+        RestoreSnapshotFor(resolved);
         StartDeferredSession();
         return;
     }
     if (s_session_started && resolved != before) {
-        Assistant_ClearSession();
+        SaveCurrentSnapshot();
+        RestoreSnapshotFor(resolved);
         ConversationController::GetInstance().SwitchPerson(person_id);
         const auto core = PersonStore::GetInstance().Snapshot();
         char message[96];
@@ -542,16 +653,25 @@ void AssistantPerson_BuildStrip(lv_obj_t* scr, lv_coord_t header_h) {
     lv_label_set_long_mode(s_strip_name, LV_LABEL_LONG_DOT);
     lv_obj_clear_flag(s_strip_name, LV_OBJ_FLAG_CLICKABLE);
     auto* switch_label = lv_label_create(s_strip);
+    s_strip_switch = switch_label;
     lv_label_set_text_fmt(switch_label, "%s ›", LangString_PERSON_STRIP_SWITCH);
     lv_obj_set_style_text_font(switch_label, UiFont(UiFontRole::Caption), 0);
     lv_obj_set_style_text_color(switch_label, UiColorForeground(), 0);
     lv_obj_clear_flag(switch_label, LV_OBJ_FLAG_CLICKABLE);
+    auto* hint_label = lv_label_create(s_strip);
+    s_strip_hint = hint_label;
+    lv_label_set_text(hint_label, LangString_PERSON_STRIP_NO_PEOPLE);
+    lv_obj_set_style_text_font(hint_label, UiFont(UiFontRole::Caption), 0);
+    lv_obj_set_style_text_color(hint_label, UiColorForeground(), 0);
+    lv_obj_clear_flag(hint_label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(hint_label, LV_OBJ_FLAG_HIDDEN);
     RefreshStrip();
 }
 
 void AssistantPerson_OnScreenLoaded(bool hold_through) {
     s_session_started = false;
     s_verified_id.clear();
+    s_snapshot_owner.clear();
     PersonStore::GetInstance().BeginEntry();
     if (!ChatCloudIsXiaozhiSelfhost()) {
         // 非小智自架服務商無分人記憶：不選人、不驗 PIN，直接啟動工作階段。
@@ -561,6 +681,11 @@ void AssistantPerson_OnScreenLoaded(bool hold_through) {
         return;
     }
     RefreshStrip();
+    if (!Assistant_State().layout.flow.empty()) {
+        // 非小智自架時期殘留的 layout 內容（服務商切換後首次進入）：先清空，
+        // 避免與快照/回放內容混雜。此時 owner 為空，清除通知不丟棄任何快照。
+        Assistant_ClearSession();
+    }
     const auto core = PersonStore::GetInstance().Snapshot();
     if (core.NeedsEntryPicker()) {
         s_entry_pending = true;
@@ -577,16 +702,24 @@ void AssistantPerson_OnScreenLoaded(bool hold_through) {
     }
     s_entry_pending = false;
     s_session_started = true;
+    RestoreSnapshotFor(PersonStore::GetInstance().CurrentPersonId());
     ConversationController::GetInstance().StartSession(hold_through);
 }
 
 void AssistantPerson_OnScreenUnloaded() {
     ClosePin();
     ClosePicker();
+    if (ChatCloudIsXiaozhiSelfhost()) {
+        // 離開對話畫面：保存目前人員內容快照（訪客則丟棄），重進時還原。
+        SaveCurrentSnapshot();
+        s_snapshot_owner.clear();
+    }
     s_entry_pending = false;
     s_session_started = false;
     s_verified_id.clear();
     s_strip = nullptr;
     s_strip_dot = nullptr;
     s_strip_name = nullptr;
+    s_strip_switch = nullptr;
+    s_strip_hint = nullptr;
 }
