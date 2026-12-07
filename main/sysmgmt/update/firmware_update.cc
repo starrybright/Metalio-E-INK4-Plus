@@ -10,6 +10,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "firmware_update.h"
+#include "sysmgmt/update/firmware_version.h"
 #include "assets/lang_config.h"
 #include "assets/lang_screen.h"
 #include "boards/common/board/board.h"
@@ -42,64 +43,6 @@ struct FirmwareCheckOccupancy {
         checking.store(false, std::memory_order_release);
     }
 };
-
-static bool ReadVersionSegment(const std::string& version, size_t& position, unsigned& value) {
-    const size_t begin = position;
-    value = 0;
-    while (position < version.size() && version[position] >= '0' && version[position] <= '9') {
-        const unsigned digit = unsigned(version[position++] - '0');
-        if (value > (unsigned(INT_MAX) - digit) / 10) {
-            return false;
-        }
-        value = value * 10 + digit;
-    }
-    if (position == begin || (position < version.size() && version[position] != '.')) {
-        return false;
-    }
-    if (position < version.size()) {
-        ++position;
-        if (position == version.size()) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool IsValidFirmwareVersion(const std::string& version) {
-    size_t position = 0;
-    unsigned value = 0;
-    if (version.empty()) {
-        return false;
-    }
-    while (position < version.size()) {
-        if (!ReadVersionSegment(version, position, value)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool FirmwareVersionIsNewer(const std::string& current, const std::string& next, bool& newer) {
-    newer = false;
-    if (!IsValidFirmwareVersion(current) || !IsValidFirmwareVersion(next)) {
-        return false;
-    }
-    size_t current_position = 0;
-    size_t next_position = 0;
-    while (current_position < current.size() && next_position < next.size()) {
-        unsigned current_value = 0;
-        unsigned next_value = 0;
-        ReadVersionSegment(current, current_position, current_value);
-        ReadVersionSegment(next, next_position, next_value);
-        if (current_value != next_value) {
-            newer = next_value > current_value;
-            return true;
-        }
-    }
-    // 保持已有规则：公共段相等时，段数更多的版本较新。
-    newer = next_position < next.size();
-    return true;
-}
 
 FirmwareUpdate& FirmwareUpdate::GetInstance() {
     static FirmwareUpdate instance;
@@ -287,7 +230,11 @@ bool FirmwareUpdate::SetManualConfirmRequired(bool required) {
 }
 
 bool FirmwareUpdate::RequestManual(const std::string& url) {
-    return RequestFromUrl(url, esp_app_get_description()->version, LangString_OTA_MANUAL, true);
+    std::string next;
+    if (!ExtractVersionFromFirmwareUrl(url, next)) {
+        next = LangString_OTA_MANUAL;
+    }
+    return RequestFromUrl(url, esp_app_get_description()->version, next, true);
 }
 
 bool FirmwareUpdate::RequestFromUrl(const std::string& url, const std::string& current, const std::string& next,
