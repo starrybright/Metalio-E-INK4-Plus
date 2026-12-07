@@ -73,9 +73,68 @@ int main() {
     // Corrupt inputs rejected without clobbering.
     PersonStoreCore keep;
     keep.AddPerson("Abel");
-    Check("bad header rejected", !keep.Deserialize("v2\nnext=2\n"));
+    Check("bad header rejected", !keep.Deserialize("v9\nnext=2\n"));
     Check("bad line rejected", !keep.Deserialize("v1\nbroken-line\n"));
     Check("state kept after reject", keep.Persons().size() == 1 && keep.DefaultId() == "p1");
+
+    // v1 payloads (phase 2, no PIN field) still parse after the v2 upgrade.
+    PersonStoreCore legacy;
+    Check("v1 parses", legacy.Deserialize("v1\nnext=2\ndefault=p1\nask=0\nguest=1\np1\t0\tAbel\n"));
+    Check("v1 has no pin", !legacy.HasPin("p1"));
+    Check("v1 reserializes as v2", legacy.Serialize().rfind("v2\n", 0) == 0);
+
+    // PIN: format, set/verify, salt separation, clear.
+    Check("pin format digits", PersonStoreCore::PinFormatValid("0123"));
+    Check("pin format short rejected", !PersonStoreCore::PinFormatValid("123"));
+    Check("pin format long rejected", !PersonStoreCore::PinFormatValid("12345"));
+    Check("pin format alpha rejected", !PersonStoreCore::PinFormatValid("12a4"));
+    Check("pin format empty rejected", !PersonStoreCore::PinFormatValid(""));
+    PersonStoreCore pins;
+    pins.AddPerson("Abel");
+    pins.AddPerson("媽媽");
+    Check("no pin initially", !pins.HasPin("p1") && !pins.VerifyPin("p1", "1234"));
+    Check("set pin bad format rejected", !pins.SetPin("p1", "12"));
+    Check("set pin ok", pins.SetPin("p1", "1234") && pins.HasPin("p1"));
+    Check("verify correct pin", pins.VerifyPin("p1", "1234"));
+    Check("verify wrong pin", !pins.VerifyPin("p1", "1235"));
+    Check("verify malformed pin", !pins.VerifyPin("p1", "123"));
+    Check("pin not stored plaintext", pins.Find("p1")->pin_hash != "1234" && pins.Find("p1")->pin_hash.size() == 64);
+    Check("same pin different person different hash",
+          pins.SetPin("p2", "1234") && pins.Find("p1")->pin_hash != pins.Find("p2")->pin_hash);
+    Check("sha256 known vector", PersonStoreCore::PinHashFor("p1", "1234") ==
+                                      "120af3f5779f911b4e3c564e335fbcacd2d3efc8372ba42f36e11585afbe7c62");
+    Check("change pin", pins.SetPin("p1", "9876") && pins.VerifyPin("p1", "9876") && !pins.VerifyPin("p1", "1234"));
+    Check("clear pin", pins.ClearPin("p1") && !pins.HasPin("p1") && !pins.VerifyPin("p1", "9876"));
+    Check("set pin missing person rejected", !pins.SetPin("p9", "1234"));
+
+    // PIN survives serialization round-trip; corrupt hash degrades to no-PIN.
+    PersonStoreCore pin_restored;
+    Check("pin roundtrip parses", pin_restored.Deserialize(pins.Serialize()));
+    Check("pin roundtrip verifies", pin_restored.VerifyPin("p2", "1234"));
+    PersonStoreCore pin_corrupt;
+    Check("corrupt hash parses", pin_corrupt.Deserialize(
+                                     "v2\nnext=2\ndefault=p1\nask=0\nguest=1\np1\t0\tAbel\tnot-a-hash\n"));
+    Check("corrupt hash becomes no pin", !pin_corrupt.HasPin("p1"));
+
+    // Entry PIN gate: fixed default with PIN requires verification; ask mode defers to picker.
+    PersonStoreCore entry;
+    entry.AddPerson("Abel");
+    Check("entry no pin no gate", !entry.EntryRequiresPin());
+    entry.SetPin("p1", "1234");
+    Check("entry pin gate on", entry.EntryRequiresPin());
+    entry.SetAskEachTime(true);
+    Check("ask mode defers gate to picker", !entry.EntryRequiresPin());
+    entry.SetAskEachTime(false);
+    entry.ClearPin("p1");
+    Check("entry gate off after clear", !entry.EntryRequiresPin());
+
+    // Attempt tracker: third failure exhausts, reset restores.
+    PinAttemptTracker tracker;
+    Check("attempt 1 not exhausted", !tracker.RegisterFailure() && tracker.Remaining() == 2);
+    Check("attempt 2 not exhausted", !tracker.RegisterFailure() && tracker.Remaining() == 1);
+    Check("attempt 3 exhausted", tracker.RegisterFailure() && tracker.Remaining() == 0);
+    tracker.Reset();
+    Check("attempt reset", tracker.Remaining() == 3 && !tracker.RegisterFailure());
 
     // Dangling default repaired; next_seq raised above existing ids.
     PersonStoreCore repaired;

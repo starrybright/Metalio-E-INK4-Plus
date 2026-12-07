@@ -390,6 +390,7 @@ idf_component_register(
         "business/conversation/chat_activation.cc"
         "business/conversation/conversation_controller.cc"
         "business/conversation/person_store.cc"
+        "business/conversation/memory_service.cc"
         "business/conversation/conversation_settings.cc"
         "business/conversation/conversation_photo.cc"
         "business/conversation/conversation_protocol.cc"
