@@ -328,7 +328,8 @@ static bool ValidValue(const ConfigField& field, const cJSON* value) {
         }
         const char* text = value->valuestring;
         if (HasKey(field, "language")) {
-            return !std::strcmp(text, "zh-CN") || !std::strcmp(text, "en-US");
+            return !std::strcmp(text, "zh-CN") || !std::strcmp(text, "zh-TW") ||
+                   !std::strcmp(text, "en-US");
         }
         if (HasKey(field, "tap_zones")) {
             return std::strlen(text) == 9 && std::strspn(text, "0123456789") == 9 && std::strchr(text, '2');
@@ -858,7 +859,17 @@ static bool ImportJson(cJSON* root, bool reading, bool defaults) {
         cJSON* group = FieldGroup(root, field, false);
         const cJSON* value = ConfigItem(group, field.key);
         ConfigJson fallback(nullptr, cJSON_Delete);
-        const bool use_default = defaults || !ValidValue(field, value);
+        // JSON 缺鍵（結構完好但鍵不存在）時保留 NVS 現值，不得以預設覆寫；
+        // NVS 也缺失或無效時 NvsValue 才回退預設。檔案損壞（defaults）維持原行為。
+        const bool missing_key = !defaults && value == nullptr && !s_invalid_structure;
+        bool use_default = defaults || !ValidValue(field, value);
+        if (missing_key) {
+            fallback.reset(NvsValue(field, batch));
+            if (fallback) {
+                value = fallback.get();
+                use_default = false;
+            }
+        }
         if (use_default) {
             if (!defaults && (value || s_invalid_structure)) {
                 ++invalid;
@@ -876,24 +887,31 @@ static bool ImportJson(cJSON* root, bool reading, bool defaults) {
         }
         if (HasKey(field, "font_size") && value) {
             const cJSON* font = ConfigItem(group, "font");
+            // font 缺鍵時無從判斷字型組合，保留 font_size 的 NVS/JSON 現值不調整。
+            const bool font_missing = !defaults && font == nullptr && !s_invalid_structure;
             const char* extension = cJSON_IsString(font) ? std::strrchr(font->valuestring, '.') : nullptr;
-            const bool vector_font = extension && (!strcasecmp(extension, ".ttf") || !strcasecmp(extension, ".otf"));
-            if ((vector_font && (use_default || value->valueint == 0)) || (!vector_font && value->valueint != 0)) {
-                fallback.reset(cJSON_CreateNumber(vector_font ? BOARD_READER_FONT_SIZE : 0));
-                value = fallback.get();
-                if (!use_default) {
-                    ++invalid;
-                    if (!first_invalid) {
-                        first_invalid = &field;
-                        first_reason = "font_size_combination";
+            if (!font_missing) {
+                const bool vector_font = extension && (!strcasecmp(extension, ".ttf") || !strcasecmp(extension, ".otf"));
+                if ((vector_font && (use_default || value->valueint == 0)) || (!vector_font && value->valueint != 0)) {
+                    fallback.reset(cJSON_CreateNumber(vector_font ? BOARD_READER_FONT_SIZE : 0));
+                    value = fallback.get();
+                    if (!use_default) {
+                        ++invalid;
+                        if (!first_invalid) {
+                            first_invalid = &field;
+                            first_reason = "font_size_combination";
+                        }
                     }
                 }
             }
         }
         if (HasKey(field, "foot_layout") && value && value->valueint == kBookReaderFooterCustom) {
             const cJSON* positions = ConfigItem(group, "foot_positions");
-            if (!cJSON_IsNumber(positions) || positions->valuedouble != positions->valueint ||
-                positions->valueint < 0 || !BookReaderPrefsValidFooterPositions(positions->valueint)) {
+            // foot_positions 缺鍵時由其自身欄位保留 NVS 現值，不連帶重置 foot_layout。
+            const bool positions_missing = !defaults && positions == nullptr && !s_invalid_structure;
+            if (!positions_missing &&
+                (!cJSON_IsNumber(positions) || positions->valuedouble != positions->valueint ||
+                 positions->valueint < 0 || !BookReaderPrefsValidFooterPositions(positions->valueint))) {
                 fallback.reset(DefaultValue(field));
                 value = fallback.get();
                 ++invalid;
@@ -995,7 +1013,14 @@ static bool SyncFile(bool reading) {
         ConfigNvsBatch batch;
         for (size_t i = 0; i < kFieldCount; ++i) {
             const auto& field = kFields[i];
-            if (IsReading(field) != reading || !(created || restoring || seed[static_cast<size_t>(field.scope)] || (!fresh && dirty[i]))) {
+            // 既有鏡像缺鍵時以 NVS 現值補齊，避免不完整鏡像長期缺鍵並在匯入時覆寫設定。
+            bool missing_key = false;
+            if (fresh && !created && !restoring && IsReading(field) == reading) {
+                s_invalid_structure = false;
+                cJSON* group = FieldGroup(root.get(), field, false);
+                missing_key = ConfigItem(group, field.key) == nullptr && !s_invalid_structure;
+            }
+            if (IsReading(field) != reading || !(created || restoring || missing_key || seed[static_cast<size_t>(field.scope)] || (!fresh && dirty[i]))) {
                 continue;
             }
             s_failure_stage = "export_nvs";

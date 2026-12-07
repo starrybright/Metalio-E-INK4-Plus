@@ -1,0 +1,2 @@
+#pragma once
+#define LANG_DEFAULT_CODE BOARD_DEFAULT_LANGUAGE
