@@ -9,11 +9,14 @@
 #include <new>
 #include <string_view>
 #include <vector>
+#include <sys/stat.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include "assets/lang_config.h"
 #include "assets/lang_screen.h"
 #include "boards/common/storage/sd_access.h"
+#include "business/ime/dictionary_download.h"
+#include "ui/common/runtime/page_lifecycle.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "infra/storage/sd_paths.h"
 #include "infra/ime/zh_CN/pinyin_composition.h"
@@ -28,6 +31,7 @@
 #include "ui/common/widgets/screen_keyboard.h"
 #include "ui/common/widgets/ime/zh_CN/screen_pinyin_input.h"
 #include "ui/common/widgets/screen_text.h"
+#include "ui/common/widgets/storage_error_text.h"
 
 static constexpr const char* TAG = "PinyinInput";
 static constexpr size_t kVisibleCandidates = 16;  // 一页最多控件数，实际数量按完整词条宽度决定
@@ -42,7 +46,7 @@ struct PinyinLookupSession {
     PinyinDictionary::Result status = PinyinDictionary::Result::Ready;  // 最近查询结果
     std::shared_ptr<char> payload;  // 有界 PSRAM 候选块，不加载整个字典
     size_t bytes = 0;  // 候选块有效字节数
-    unsigned mount = SdAccessMountGeneration();  // 防止查询跨 SD 挂载代次
+    std::atomic<unsigned> mount{SdAccessMountGeneration()};  // 当前查询对应的 SD 挂载代次
 };
 
 struct PinyinLookupCancel {
@@ -115,6 +119,11 @@ static void RunPinyinLookup(const std::shared_ptr<PinyinLookupSession>& session)
                         status = PinyinDictionary::Lookup(file.get(), key, buffer, bytes,
                                                           PinyinLookupCancelled, &cancel);
                         system_error = errno;
+                        struct stat info{};
+                        if (status == PinyinDictionary::Result::IoError && !std::ferror(file.get()) &&
+                            fstat(fileno(file.get()), &info) == 0 && info.st_size < 32) {
+                            status = PinyinDictionary::Result::Invalid;
+                        }
                     }
                 }
             }
@@ -152,10 +161,22 @@ static void RunPinyinLookup(const std::shared_ptr<PinyinLookupSession>& session)
     ESP_LOGE(TAG, "operation=lookup_dictionary stage=allocate result=no_memory");
 }
 
+struct ScreenPinyinInput;
+static ScreenPinyinInput* s_download_owner = nullptr; // 仅 UI 线程访问当前下载弹窗
+static UiPageLifecycle s_download_lifecycle;
+
 struct ScreenPinyinInput {
     lv_obj_t* root = nullptr;  // 包含候选顶部部件和原四行键盘
     lv_obj_t* textarea = nullptr;  // 原页面的输入框
     lv_obj_t* keyboard = nullptr;  // 系统键盘
+    lv_obj_t* dictionary_notice = nullptr; // 文件缺失或损坏时的下载入口
+    lv_obj_t* dictionary_message = nullptr; // 词表状态提示
+    lv_obj_t* download_button = nullptr; // zh-TW 模式隱藏（改提示放 SD 詞庫包）
+    lv_obj_t* download_dialog = nullptr; // 现有公共居中弹窗
+    lv_obj_t* download_progress = nullptr; // 弹窗进度标签
+    std::shared_ptr<DictionaryDownloadRequest> download; // 页面退出后由工作任务继续收尾
+    uint32_t download_tick = 0; // 墨水屏进度最多每秒更新一次
+    int download_percent = -1; // 最近绘制的下载进度
     lv_obj_t* candidates = nullptr;  // 按需出现的键盘顶部部件
     lv_obj_t* words = nullptr;  // 不截断词条的候选行
     lv_obj_t* previous = nullptr;  // 上一组完整词条
@@ -175,24 +196,20 @@ struct ScreenPinyinInput {
     bool uppercase = false;  // 英文大写状态
     bool backspace_composition = false;  // 长按退格不误删组合之前的文字
     bool ready = false;  // 候选对应当前组合串
-    bool dictionary_warning = false;  // 同一输入会话只提示一次词库不可用
+    bool dictionary_warning = false;  // 同一输入会话仅记录或提示一次词表异常
     unsigned received = 0;  // 最近消费的查询代次
     uint32_t changed_after_submit = 0;  // 拒绝尚未落墨的新候选被旧画面选中
     void (*confirm)() = nullptr;  // 执行搜索并允许关闭输入
 
+    void StartDownload();
+    void PollDownload();
+    void CloseDownloadDialog();
     void Query();
     void Refresh();
     void Resize(lv_coord_t candidate_height);
     void UpdateLanguageKey();
     void SwitchLanguage();
     void SwitchToPinyin();
-    void Select(size_t index);
-    bool Insert(const char* text);
-    bool ReplaceComposition(const char* text);
-    void Keyboard(ScreenKeyboardEvent event, const char* text);
-    bool ViewReady() const;
-    void CheckCursor();
-    void FormatCandidate(std::string_view word, char (&text)[257]) const;
     bool CompositionPending() const {
         return zhuyin_mode ? !zhuyin.Empty() : composition.Letters()[0] != '\0';
     }
@@ -209,6 +226,13 @@ struct ScreenPinyinInput {
     std::string_view NextCandidate(size_t& cursor) const {
         return zhuyin_mode ? zhuyin.NextCandidate(cursor) : composition.NextCandidate(cursor, chinese);
     }
+    void Select(size_t index);
+    bool Insert(const char* text);
+    bool ReplaceComposition(const char* text);
+    void Keyboard(ScreenKeyboardEvent event, const char* text);
+    bool ViewReady() const;
+    void CheckCursor();
+    void FormatCandidate(std::string_view word, char (&text)[257]) const;
 };
 
 static void PinyinTextareaEvent(lv_event_t* event) {
@@ -244,11 +268,100 @@ static lv_obj_t* PinyinButton(lv_obj_t* parent, const char* text, lv_event_cb_t 
 }
 
 void ScreenPinyinInput::Resize(lv_coord_t candidate_height) {
-    const lv_coord_t height = ScreenPinyinInputPreferredHeight() + candidate_height;
+    const lv_coord_t notice_height = dictionary_notice && !lv_obj_has_flag(dictionary_notice, LV_OBJ_FLAG_HIDDEN)
+        ? 2 * UiFont()->line_height + UiSy(12) : 0;
+    const lv_coord_t height = ScreenPinyinInputPreferredHeight() + candidate_height + notice_height;
     if (lv_obj_get_height(root) != height) {
         lv_obj_set_height(root, height);
-        lv_obj_align(root, LV_ALIGN_BOTTOM_MID, 0, 0);
     }
+}
+
+void ScreenPinyinInput::CloseDownloadDialog() {
+    CancelDictionaryDownload(download);
+    if (download_dialog) {
+        lv_obj_delete(download_dialog);
+    }
+}
+
+void ScreenPinyinInput::StartDownload() {
+    if (LangIsTraditional()) {
+        return;  // zh-TW 詞庫由 SD 詞庫包提供，不走下載流程
+    }
+    if (download && !download->completed.load(std::memory_order_acquire)) {
+        if (!download_dialog) {
+            ScreenShowToast(LangString_TRANSFER_CANCELLING);
+        }
+        return;
+    }
+    const char* error = nullptr;
+    download = StartDictionaryDownload("pinyin-dictionary.bin", SD_PATH_PINYIN_DICT, [](FILE* file) {
+        size_t bytes = 0;
+        char empty = 0;
+        return PinyinDictionary::Lookup(file, "", &empty, bytes) == PinyinDictionary::Result::Ready;
+    }, error);
+    if (!download) {
+        ScreenShowToast(error);
+        return;
+    }
+    ScreenDialogAction actions[] = {{LangString_COMMON_CANCEL, {}}};
+    download_dialog = ScreenShowChoiceDialog(lv_obj_get_screen(root), "", actions, 1, &download_progress);
+    if (!download_dialog) {
+        CancelDictionaryDownload(download);
+        ScreenShowToast(LangString_COMMON_MEMORY_RETRY);
+        return;
+    }
+    s_download_owner = this;
+    download_tick = lv_tick_get();
+    download_percent = 0;
+    lv_label_set_text_fmt(download_progress, LangString_DICTIONARY_PROGRESS_FMT, 0);
+    lv_obj_add_event_cb(download_dialog, [](lv_event_t* event) {
+        auto* input = static_cast<ScreenPinyinInput*>(lv_event_get_user_data(event));
+        if (lv_event_get_target(event) != input->download_dialog) {
+            return;
+        }
+        input->download_dialog = nullptr;
+        input->download_progress = nullptr;
+        CancelDictionaryDownload(input->download);
+        if (s_download_owner == input) {
+            s_download_owner = nullptr;
+        }
+    }, LV_EVENT_DELETE, this);
+    s_download_lifecycle.Bind(download_dialog, {nullptr, [](UiPagePowerEvent event) {
+        if (s_download_owner && (event == UiPagePowerEvent::StopTransfers || event == UiPagePowerEvent::PauseApplications)) {
+            s_download_owner->CloseDownloadDialog();
+        }
+    }}, true);
+    lv_timer_resume(poll);
+}
+
+void ScreenPinyinInput::PollDownload() {
+    if (!download) {
+        return;
+    }
+    if (!download->completed.load(std::memory_order_acquire)) {
+        if (!download->gate.IsCancelled() &&
+            (SdAccessIsQuiescing() || download->mount != SdAccessMountGeneration() || SdAccessStatus())) {
+            CloseDownloadDialog();
+        }
+        const int percent = download->percent.load();
+        if (download_progress && percent != download_percent && lv_tick_elaps(download_tick) >= 1000) {
+            download_tick = lv_tick_get();
+            download_percent = percent;
+            lv_label_set_text_fmt(download_progress, LangString_DICTIONARY_PROGRESS_FMT, percent);
+        }
+        return;
+    }
+    auto result = std::move(download);
+    CloseDownloadDialog();
+    if (result->saved) {
+        dictionary_warning = false;
+        lv_obj_add_flag(dictionary_notice, LV_OBJ_FLAG_HIDDEN);
+        Resize(lv_obj_has_flag(candidates, LV_OBJ_FLAG_HIDDEN) ? 0 : lv_obj_get_height(candidates));
+        ScreenShowToast(LangString_CLOUD_DOWNLOADED);
+    } else if (!SdAccessIsQuiescing() && lv_obj_is_visible(root)) {
+        ScreenShowToast(result->gate.IsCancelled() ? LangString_CLOUD_CANCELLED : result->error);
+    }
+    lv_timer_pause(poll);
 }
 
 void ScreenPinyinInput::FormatCandidate(std::string_view word, char (&text)[257]) const {
@@ -363,6 +476,7 @@ void ScreenPinyinInput::Query() {
     }
     {
         std::lock_guard<std::mutex> lock(lookup->mutex);
+        lookup->mount.store(SdAccessMountGeneration());
         std::strcpy(lookup->key, CompositionKey());
         for (char* c = lookup->key; *c; ++c) {
             if (*c >= 'A' && *c <= 'Z') {
@@ -455,8 +569,7 @@ bool ScreenPinyinInput::ReplaceComposition(const char* text) {
         lv_textarea_set_cursor_pos(textarea, cursor);
         return false;
     }
-    composition.Clear();
-    zhuyin.Clear();
+    ClearComposition();
     ready = false;
     Refresh();
     return true;
@@ -503,7 +616,7 @@ void ScreenPinyinInput::SwitchLanguage() {
     }
     ClearComposition();
     if (LangIsTraditional()) {
-        // zh-TW 循环：注音 → 拼音 → abc → ABC → 注音
+        // zh-TW 循環：注音 → 拼音 → abc → ABC → 注音
         if (zhuyin_mode) {
             zhuyin_mode = false;
             chinese = true;
@@ -544,15 +657,12 @@ void ScreenPinyinInput::SwitchToPinyin() {
 }
 
 void ScreenPinyinInput::Keyboard(ScreenKeyboardEvent event, const char* text) {
-    if (event == ScreenKeyboardEvent::kLayout) {
-        return;
-    }
     CheckCursor();
     const bool pending = CompositionPending();
     if (event == ScreenKeyboardEvent::kBackspace) {
         backspace_composition = pending;
         if (zhuyin_mode) {
-            // 一声标记不占显示字元，退格越过它时不删输入框字元。
+            // 一聲標記不占顯示字元，退格越過它時不刪輸入框字元。
             if (!pending || zhuyin.Backspace()) {
                 lv_textarea_delete_char(textarea);
             }
@@ -611,7 +721,7 @@ void ScreenPinyinInput::Keyboard(ScreenKeyboardEvent event, const char* text) {
                 }
                 Query();
             } else if (std::strcmp(text, " ") == 0) {
-                // 空格：一声结束目前音节；无未结束音节时选第一候选。
+                // 空格：一聲結束目前音節；無未結束音節時選第一候選。
                 if (zhuyin.FinalizeFirstTone()) {
                     Query();
                 } else if (pending) {
@@ -645,7 +755,7 @@ void ScreenPinyinInput::Keyboard(ScreenKeyboardEvent event, const char* text) {
         } else if (pending && chinese && std::strcmp(text, " ") == 0) {
             Select(0);
         } else {
-            composition.Clear();
+            ClearComposition();
             Refresh();
             Insert(text);
         }
@@ -654,7 +764,7 @@ void ScreenPinyinInput::Keyboard(ScreenKeyboardEvent event, const char* text) {
 
 lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*confirm)()) try {
     const size_t state_bytes = sizeof(ScreenPinyinInput) + sizeof(PinyinLookupSession) + sizeof(size_t);
-    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < kFirmwareInternalFloorBytes + state_bytes) {
+    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < state_bytes) {
         ESP_LOGW(TAG, "operation=create stage=budget result=unavailable");
         return nullptr;
     }
@@ -663,21 +773,14 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
     state->textarea = textarea;
     state->confirm = confirm;
     state->zhuyin_mode = LangIsTraditional();  // zh-TW 搜尋預設注音
-    auto* root = lv_obj_create(parent);
+    auto* root = ScreenKeyboardCardCreate(parent);
+    if (!root) {
+        return nullptr;
+    }
     std::unique_ptr<lv_obj_t, decltype(&lv_obj_delete)> guard(root, &lv_obj_delete);
     state->root = root;
-    PinyinContainer(root);
-    lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_column(root, 0, 0);
-    lv_obj_set_style_pad_row(root, 0, 0);
-    lv_obj_set_style_pad_left(root, UiSx(12), 0);
-    lv_obj_set_style_pad_right(root, UiSx(12), 0);
-    lv_obj_set_style_pad_top(root, UiSy(8), 0);
-    lv_obj_set_style_pad_bottom(root, UiSy(12), 0);
     lv_obj_set_style_text_font(root, UiFont(), 0);
     lv_obj_set_style_text_color(root, UiColorForeground(), 0);
-    lv_obj_set_style_bg_color(root, UiColorBackground(), 0);
-    lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
     auto* input = state.release();
     lv_obj_set_user_data(root, input);
     lv_obj_add_event_cb(root, [](lv_event_t* event) {
@@ -685,6 +788,7 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
         if (lv_event_get_target_obj(event) != input->root) {
             return;
         }
+        input->CloseDownloadDialog();
         input->lookup->cancelled.store(true);
         ++input->lookup->generation;
         if (input->textarea) {
@@ -696,6 +800,29 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
         delete input;
     }, LV_EVENT_DELETE, input);
     lv_obj_add_event_cb(textarea, PinyinTextareaEvent, LV_EVENT_ALL, input);
+    input->dictionary_notice = lv_obj_create(root);
+    PinyinContainer(input->dictionary_notice);
+    lv_obj_set_height(input->dictionary_notice, 2 * UiFont()->line_height + UiSy(12));
+    lv_obj_set_flex_flow(input->dictionary_notice, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(input->dictionary_notice, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    input->dictionary_message = lv_label_create(input->dictionary_notice);
+    lv_obj_set_width(input->dictionary_message, 0);
+    lv_obj_set_flex_grow(input->dictionary_message, 1);
+    lv_label_set_long_mode(input->dictionary_message, LV_LABEL_LONG_WRAP);
+    auto* download_button = PinyinButton(input->dictionary_notice, LangString_CLOUD_DOWNLOAD, [](lv_event_t* event) {
+        static_cast<ScreenPinyinInput*>(lv_event_get_user_data(event))->StartDownload();
+    }, input);
+    lv_obj_set_width(download_button, UiSx(76));
+    lv_obj_set_height(download_button, UiSy(42));
+    lv_obj_set_style_border_width(download_button, 1, 0);
+    lv_obj_set_style_border_color(download_button, UiColorForeground(), 0);
+    lv_obj_set_style_radius(download_button, UiSx(6), 0);
+    input->download_button = download_button;
+    if (LangIsTraditional()) {
+        // zh-TW 不提供詞庫下載，改以提示文字引導放 SD 詞庫包。
+        lv_obj_add_flag(download_button, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_add_flag(input->dictionary_notice, LV_OBJ_FLAG_HIDDEN);
     input->candidates = lv_obj_create(root);
     PinyinContainer(input->candidates);
     lv_obj_set_style_border_side(input->candidates, LV_BORDER_SIDE_TOP, 0);
@@ -716,7 +843,7 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
         } else {
             if (input->pages.size() == input->pages.capacity() &&
                 heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
-                    kFirmwareInternalFloorBytes + input->pages.capacity() * sizeof(size_t) * 2) {
+                    input->pages.capacity() * sizeof(size_t) * 2) {
                 ESP_LOGW(TAG, "operation=candidate_page stage=budget result=unavailable");
                 ScreenShowToast(LangString_COMMON_MEMORY_RETRY);
                 return;
@@ -751,7 +878,7 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
     lv_obj_set_width(input->next, UiSx(28));
     input->keyboard = ScreenKeyboardCreate(root, [](ScreenKeyboardEvent event, const char* text, void* context) {
         static_cast<ScreenPinyinInput*>(context)->Keyboard(event, text);
-    }, input);
+    }, input, true);
     if (!input->keyboard) {
         ESP_LOGE(TAG, "operation=create stage=keyboard result=failed");
         return nullptr;
@@ -759,6 +886,7 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
     input->UpdateLanguageKey();
     input->poll = lv_timer_create([](lv_timer_t* timer) {
         auto* input = static_cast<ScreenPinyinInput*>(lv_timer_get_user_data(timer));
+        input->PollDownload();
         std::shared_ptr<char> data;
         size_t bytes;
         PinyinDictionary::Result status;
@@ -777,21 +905,35 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
                            (input->zhuyin_mode
                                 ? input->zhuyin.SetCandidates({data ? data.get() : "", bytes})
                                 : input->composition.SetCandidates({data ? data.get() : "", bytes}));
+        if (!valid && status == PinyinDictionary::Result::Ready) {
+            status = PinyinDictionary::Result::Invalid;
+        }
+        const bool downloadable = status == PinyinDictionary::Result::Missing || status == PinyinDictionary::Result::Invalid;
+        lv_obj_set_flag(input->dictionary_notice, LV_OBJ_FLAG_HIDDEN, !downloadable);
+        if (downloadable) {
+            lv_label_set_text(input->dictionary_message, status == PinyinDictionary::Result::Missing
+                ? LangString_PINYIN_DICT_MISSING : LangString_PINYIN_DICT_INVALID);
+        }
         if (!valid) {
-            if (status == PinyinDictionary::Result::Ready && !input->dictionary_warning) {
+            if (status == PinyinDictionary::Result::Invalid && !input->dictionary_warning) {
+                input->dictionary_warning = true;
                 ESP_LOGE(TAG, "operation=lookup_dictionary stage=validate result=invalid");
             }
             input->composition.SetCandidates({});
             input->zhuyin.SetCandidates({});
-            if (!input->dictionary_warning && !SdAccessIsQuiescing()) {
+            if (!downloadable && status != PinyinDictionary::Result::Cancelled &&
+                !input->dictionary_warning && !SdAccessIsQuiescing()) {
                 input->dictionary_warning = true;
-                ScreenShowToast(LangString_PINYIN_DICT_UNAVAILABLE);
+                const auto storage = SdAccessStatus();
+                ScreenShowToast(storage ? StorageErrorText(storage) : LangString_PINYIN_DICT_UNAVAILABLE);
             }
         }
         input->candidate_data = std::move(data);
         input->ready = true;
         input->Refresh();
-        lv_timer_pause(timer);
+        if (!input->download) {
+            lv_timer_pause(timer);
+        }
     }, 50, input);
     if (!input->poll) {
         ESP_LOGE(TAG, "operation=create stage=timer result=failed");
@@ -807,15 +949,15 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, void (*c
 
 lv_coord_t ScreenPinyinInputPreferredHeight() {
     // zh-TW 預設注音且模式切換不改變面板高度，避免書架遮罩區與鍵盤錯位。
-    const lv_coord_t keyboard =
-        LangIsTraditional() ? ScreenKeyboardTallPreferredHeight() : ScreenKeyboardPreferredHeight();
-    return keyboard + UiSy(8) + UiSy(12);
+    if (LangIsTraditional()) {
+        return ScreenKeyboardTallPreferredHeight() + UiSy(8) + UiSy(12);
+    }
+    return ScreenKeyboardCardPreferredHeight();
 }
 
 void ScreenPinyinInputClear(lv_obj_t* keyboard) {
     auto* input = static_cast<ScreenPinyinInput*>(lv_obj_get_user_data(keyboard));
-    input->composition.Clear();
-    input->zhuyin.Clear();
+    input->ClearComposition();
     input->backspace_composition = false;
     lv_textarea_set_text(input->textarea, "");
     input->Query();

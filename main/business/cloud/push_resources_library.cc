@@ -1,6 +1,4 @@
 #include <cerrno>
-#include <cstdio>
-#include <cstring>
 #include <memory>
 #include <new>
 #include <esp_log.h>
@@ -16,7 +14,6 @@
 #include "business/cloud/push_resources_parse.h"
 #include "business/cloud/push_resources_priv.h"
 #include "business/cloud/wallpaper_cloud_library.h"
-#include "business/reader/book_library.h"
 #include "infra/network/endpoints/api_endpoints.h"
 #include "infra/network/http/api_http.h"
 #include "infra/network/http/http_download_file.h"
@@ -76,11 +73,11 @@ bool DownloadFont(const CloudPushResource& item, std::string& err_out, CloudDown
 }
 
 bool DownloadPushResource(const CloudPushResource& item, std::string& err_out, CloudDownloadProgressFn on_progress,
-                          void* progress_user, DownloadGate* gate, const char* cover_path, const char* save_path,
+                          void* progress_user, DownloadGate* gate, const char* save_path,
                           bool overwrite) {
     err_out.clear();
     if (item.type == PushResourceType::kBook) {
-        return DownloadCloudBook(ToBookTask(item), err_out, on_progress, progress_user, gate, cover_path, save_path,
+        return DownloadCloudBook(ToBookTask(item), err_out, on_progress, progress_user, gate, save_path,
                                  overwrite);
     }
     if (item.type == PushResourceType::kBadge) {
@@ -94,14 +91,20 @@ bool DownloadPushResource(const CloudPushResource& item, std::string& err_out, C
     return false;
 }
 
-bool DeletePushResourceRemote(const CloudPushResource& item, std::string& err_out, DownloadGate* gate) try {
-    // Drive 模式下「刪除」只刪裝置本機檔案，Drive 原檔不受影響
-    // （函式名沿用舊推播流程，語意已改為本機刪除）。
+bool AckPushResourceDownloaded(const CloudPushResource& item, std::string& err_out, DownloadGate* gate) {
+    // Drive 模式：下載回執為 no-op，Drive 原檔保留，項目留在清單並顯示已下載標記。
+    (void)item;
     err_out.clear();
     if (gate && gate->IsCancelled()) {
         err_out = LangString_CLOUD_CANCELLED;
         return false;
     }
+    return true;
+}
+
+bool DeletePushResourceLocal(const CloudPushResource& item, std::string& err_out) try {
+    // Drive 模式下「刪除」只刪裝置本機檔案，Drive 原檔不受影響。
+    err_out.clear();
     const std::string path = item.LocalPath();
     if (path.empty()) {
         err_out = LangString_CLOUD_PATH_INVALID;
@@ -120,7 +123,6 @@ bool DeletePushResourceRemote(const CloudPushResource& item, std::string& err_ou
     ESP_LOGI(kPushResourcesTag, "operation=delete_local result=success type=%u", unsigned(item.type));
     return true;
 } catch (const std::bad_alloc&) {
-    err_out.clear();
-    ESP_LOGE(kPushResourcesTag, "local delete failed stage=allocate");
+    err_out = LangString_COMMON_MEMORY_RETRY;
     return false;
 }

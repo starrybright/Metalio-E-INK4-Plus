@@ -229,7 +229,7 @@ static void ShowUrlConfirmation() {
         return;
     }
     std::snprintf(s_pending_url, sizeof(s_pending_url), "%s", trimmed.c_str());
-    ScreenKeyboardPause(s_url_keyboard);
+    // 上游鍵盤已無待處理的按壓回饋，確認對話框開啟時不需暫停鍵盤。
     auto* mask = lv_obj_create(lv_screen_active());
     s_url_confirm_panel = mask;
     s_url_modal.Bind(mask, [](void*) { CloseUrlConfirmation(); });
@@ -385,8 +385,6 @@ static void OpenUrlKeyboard() {
             case ScreenKeyboardEvent::kConfirm:
                 ShowUrlConfirmation();
                 return;
-            case ScreenKeyboardEvent::kLayout:
-                break;
         }
         RefreshUrlInput();
     });
