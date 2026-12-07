@@ -224,8 +224,14 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
         std::snprintf(msg, sizeof(msg), LangString_OTA_SD_CONFIRM_VER_FMT, current_ver, new_ver);
     } else if (sd) {
         std::snprintf(msg, sizeof(msg), LangString_OTA_SD_CONFIRM_FMT, current_ver);
+    } else if (manual && auto_seconds > 0 && new_ver != nullptr && new_ver[0] != '\0' &&
+               std::strcmp(new_ver, LangString_OTA_MANUAL) != 0) {
+        std::snprintf(msg, sizeof(msg), LangString_OTA_MANUAL_AUTO_VER_FMT, current_ver, new_ver, auto_seconds);
     } else if (manual && auto_seconds > 0) {
         std::snprintf(msg, sizeof(msg), LangString_OTA_MANUAL_AUTO_FMT, auto_seconds);
+    } else if (manual && new_ver != nullptr && new_ver[0] != '\0' &&
+               std::strcmp(new_ver, LangString_OTA_MANUAL) != 0) {
+        std::snprintf(msg, sizeof(msg), LangString_OTA_MANUAL_CONFIRM_VER_FMT, current_ver, new_ver);
     } else if (manual) {
         std::snprintf(msg, sizeof(msg), LangString_OTA_MANUAL_CONFIRM_FMT, current_ver);
     } else {
