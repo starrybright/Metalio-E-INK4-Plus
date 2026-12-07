@@ -802,7 +802,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
       "Keeps the CPU at maximum frequency for faster responses and higher power consumption.", "CPU 持續以最高頻率執行，反應更快，耗電更高。") \
     X(SETTINGS_POWER_NET_GRACE_TITLE, "空闲保网", "Keep network when idle", "空閒保網")                                                                                                   \
     X(SETTINGS_POWER_NET_GRACE_HINT, "无联网需求后继续保持联网的时间",                                                                                                               \
-      "Time to stay online after network access is no longer needed", "無聯網需求後繼續保持聯網的時間")                                                                                                                                  \
+      "Time to stay online after network access is no longer needed", "無連線需求後繼續保持連線的時間")                                                                                                                                  \
     X(SETTINGS_POWER_STANDBY_TITLE, "浅睡待机", "Light sleep", "淺睡待機")                                                                                                  \
     X(SETTINGS_POWER_STANDBY_HINT, "无操作 %s 后进入浅睡待机", "Enters light sleep after %s of inactivity", "無操作 %s 後進入淺睡待機")                                                                      \
     X(SETTINGS_POWER_OFF_TITLE, "待机自动关机", "Power off in standby", "待機自動關機")                                                                                                 \
@@ -1022,7 +1022,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SPEAKING, "回答中...", "Speaking...", "回答中...")                                                                                                                                                \
     X(PLEASE_WAIT, "请稍候...", "Please wait...", "請稍候...")                                                                                                                                          \
     X(LOADING_PROTOCOL, "登录服务...", "Logging in...", "登入服務...")                                                                                                                                    \
-    X(VOICE_STARTING_NET, "正在联网启动，完成后自动开始", "Connecting; will start automatically", "正在聯網啟動，完成後自動開始")                                                                                          \
+    X(VOICE_STARTING_NET, "正在联网启动，完成后自动开始", "Connecting; will start automatically", "正在連線啟動，完成後自動開始")                                                                                          \
     X(SERVER_NOT_CONNECTED, "无法连接服务，请稍后再试", "Unable to connect to service", "無法連線服務，請稍後再試")                                                                                                    \
     X(WIFI_CONFIG_MODE, "配网模式", "Wi-Fi Setup", "配網模式")                                                                                                                                         \
     X(NEED_WIFI_CFG, "请先完成配网", "Set up Wi-Fi first", "請先完成配網")                                                                                                                                 \
@@ -1068,7 +1068,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TASK_COMPLETE_START_FAIL, "完成任务启动失败", "Failed to start complete", "完成任務啟動失敗")                                                                                                            \
     X(TASK_COMPLETE_TODO, "完成待办", "Complete", "完成待辦")                                                                                                                                          \
     X(TASK_COMPLETING, "完成中...", "Completing...", "完成中...")                                                                                                                                       \
-    X(TASK_CONNECTING_NET, "正在联网…", "Connecting…", "正在聯網…")                                                                                                                                     \
+    X(TASK_CONNECTING_NET, "正在联网…", "Connecting…", "正在連線…")                                                                                                                                     \
     X(TASK_CONN_FAIL, "创建连接失败", "Connection failed", "建立連線失敗")                                                                                                                                 \
     X(TASK_DATA_FORMAT_ERR, "数据格式错误", "Bad data format", "資料格式錯誤")                                                                                                                             \
     X(TASK_DELETED, "已删除", "Deleted", "已刪除")                                                                                                                                                   \
@@ -1260,7 +1260,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_CANCELLING, "正在取消…", "Cancelling…", "正在取消…")                                                                                                                                        \
     X(CLOUD_CONN_FAIL, "创建连接失败", "Connection failed", "建立連線失敗")                                                                                                                                \
     X(CLOUD_CONNECT_NET, "连接网络…", "Connecting…", "連線網路…")                                                                                                                                       \
-    X(CLOUD_CONNECTING_NET, "正在联网…", "Connecting…", "正在聯網…")                                                                                                                                    \
+    X(CLOUD_CONNECTING_NET, "正在联网…", "Connecting…", "正在連線…")                                                                                                                                    \
     X(CLOUD_COVER_FAIL, "封面加载失败", "Cover load failed", "封面載入失敗")                                                                                                                               \
     X(CLOUD_DATA_FORMAT_ERR, "数据格式错误", "Bad data format", "資料格式錯誤")                                                                                                                            \
     X(CLOUD_DELETE_FAIL, "删除失败", "Delete failed", "刪除失敗")                                                                                                                                      \
@@ -1487,7 +1487,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_KEYS_HELP_DO_NOTHING, "不执行操作。", "Do nothing.", "不執行操作。") \
     X(SETTINGS_KEYS_FULL_REFRESH, "全刷", "Full refresh", "全螢幕更新") \
     X(SETTINGS_KEYS_HELP_REFRESH_THE_SCREEN_TO_CLEAR_GHOSTING, "全屏刷新一次，清除残影。", "Refresh the screen to clear ghosting.", "全螢幕重新整理一次，清除殘影。") \
-    X(SETTINGS_KEYS_HELP_GO_BACK_ONE_LEVEL_OR_CLOSE_THE_DIALOG, "返回上一层或关闭当前弹窗。", "Go back one level or close the dialog.", "返回上一層或關閉目前對話框。") \
+    X(SETTINGS_KEYS_HELP_GO_BACK_ONE_LEVEL_OR_CLOSE_THE_DIALOG, "返回上一层或关闭当前弹窗。", "Go back one level or close the dialog.", "返回上一層或關閉目前對話方塊。") \
     X(SETTINGS_KEYS_GO_TO_HOME, "回到首页", "Go to Home", "回到首頁") \
     X(SETTINGS_KEYS_HELP_RETURN_TO_HOME, "回到系统首页。", "Return to Home.", "回到系統首頁。") \
     X(SETTINGS_KEYS_VOLUME_UP, "音量＋", "Volume up", "音量＋") \
