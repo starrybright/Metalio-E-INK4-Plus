@@ -4,11 +4,11 @@
 
 #define LANG_DEFAULT_CODE BOARD_DEFAULT_LANGUAGE
 
-extern const char* LangCode;  // 当前 UI 语言码（zh-CN / en-US），可热切换
+extern const char* LangCode;  // 当前 UI 语言码（zh-CN / zh-TW / en-US），可热切换
 
 /**
  * @brief 切换 UI 语言并更新语言字符串指针
- * @param code "zh-CN" 或 "en-US"；其它值回退 en-US
+ * @param code "zh-CN"、"zh-TW"（含 zh-Hant 别名）或 "en-US"；其它值回退 en-US
  * @param persist true 时合并请求，异步写入 NVS ui/language
  * @note 写入失败保留当前语言及待保存请求，后续保存请求可重试。
  * @return 语言实际发生变化时为 true
@@ -17,6 +17,12 @@ bool LangSetLanguage(const char* code, bool persist = true);
 
 /** @brief 当前语言码，同 LangCode */
 const char* LangCurrent();
+
+/** @brief 当前 UI 语言是否為中文（zh-CN 或 zh-TW），內容/字型/農曆等二元判斷用 */
+bool LangIsChinese();
+
+/** @brief 当前 UI 语言是否為繁體中文（zh-TW） */
+bool LangIsTraditional();
 
 /** @brief 从 NVS 加载语言；无记录则用 LANG_DEFAULT_CODE */
 void LangInitFromNvs();
@@ -213,6 +219,7 @@ extern const char* LangString_SETTINGS_THEME_BORDER;
 extern const char* LangString_SETTINGS_THEME_SLASH;
 extern const char* LangString_SETTINGS_LANG_TITLE;
 extern const char* LangString_SETTINGS_LANG_ZH_CN;
+extern const char* LangString_SETTINGS_LANG_ZH_TW;
 extern const char* LangString_SETTINGS_LANG_EN_US;
 extern const char* LangString_SETTINGS_HAPTIC_TITLE;
 extern const char* LangString_SETTINGS_HAPTIC_INTENSITY_TITLE;
@@ -241,7 +248,6 @@ extern const char* LangString_SETTINGS_POWER_NET_GRACE_HINT;
 extern const char* LangString_SETTINGS_POWER_STANDBY_TITLE;
 extern const char* LangString_SETTINGS_POWER_STANDBY_HINT;
 extern const char* LangString_SETTINGS_POWER_OFF_TITLE;
-extern const char* LangString_SETTINGS_POWER_30_MIN;
 extern const char* LangString_SETTINGS_POWER_1_HOUR;
 extern const char* LangString_SETTINGS_POWER_3_HOURS;
 extern const char* LangString_SETTINGS_POWER_24_HOURS;
@@ -257,6 +263,13 @@ extern const char* LangString_SETTINGS_CONV_ENABLING;
 extern const char* LangString_SETTINGS_CONV_DISABLING;
 extern const char* LangString_SETTINGS_CONV_BUSY;
 extern const char* LangString_SETTINGS_CONV_CONNECTING;
+extern const char* LangString_SETTINGS_CONV_SAVING_REBOOT;
+extern const char* LangString_SETTINGS_CONV_XZ_URL_TITLE;
+extern const char* LangString_SETTINGS_CONV_XZ_URL_SECTION_HINT;
+extern const char* LangString_SETTINGS_CONV_XZ_URL_HINT;
+extern const char* LangString_SETTINGS_CONV_XZ_URL_INVALID;
+extern const char* LangString_SETTINGS_CONV_XZ_URL_CONFIRM_FMT;
+extern const char* LangString_SETTINGS_CONV_XZ_URL_CONFIRM;
 extern const char* LangString_SETTINGS_STORAGE_PC_BUSY;
 extern const char* LangString_SETTINGS_STORAGE_INSERTED;
 extern const char* LangString_SETTINGS_STORAGE_MISSING;
@@ -434,6 +447,10 @@ extern const char* LangString_OTA_NEW_VER_FMT;
 extern const char* LangString_OTA_HINT;
 extern const char* LangString_OTA_CONFIRM_FMT;
 extern const char* LangString_OTA_SD_CONFIRM_FMT;
+extern const char* LangString_OTA_SD_CONFIRM_VER_FMT;
+extern const char* LangString_OTA_MANUAL_CONFIRM_FMT;
+extern const char* LangString_OTA_MANUAL_AUTO_FMT;
+extern const char* LangString_OTA_CONFIRM_SETTING;
 extern const char* LangString_OTA_UPGRADE_NOW;
 extern const char* LangString_OTA_IGNORE_VERSION;
 extern const char* LangString_OTA_REMIND_LATER;
@@ -479,6 +496,7 @@ extern const char* LangString_TASK_REFRESHING;
 extern const char* LangString_TASK_REFRESH_START_FAIL;
 extern const char* LangString_TASK_REMOVED_N_FMT;
 extern const char* LangString_TASK_REQUEST_FAIL;
+extern const char* LangString_TASK_SERVICE_NOT_CONFIGURED;
 extern const char* LangString_TASK_SELECTED_FMT;
 extern const char* LangString_TASK_SELECT_FIRST;
 extern const char* LangString_TASK_TAB_DONE;
@@ -616,6 +634,7 @@ extern const char* LangString_CLOUD_CANCELLED;
 extern const char* LangString_CLOUD_CONN_FAIL;
 extern const char* LangString_CLOUD_CONNECTING_NET;
 extern const char* LangString_CLOUD_DATA_FORMAT_ERR;
+extern const char* LangString_CLOUD_DOWNLOADED;
 extern const char* LangString_CLOUD_DOWNLOAD_FAIL;
 extern const char* LangString_CLOUD_EMPTY_ALL;
 extern const char* LangString_CLOUD_EMPTY_BOOK;
@@ -624,12 +643,17 @@ extern const char* LangString_CLOUD_EMPTY_WALLPAPER;
 extern const char* LangString_CLOUD_JSON_CREATE_FAIL;
 extern const char* LangString_CLOUD_JSON_PARSE_FAIL;
 extern const char* LangString_CLOUD_JSON_SERIALIZE_FAIL;
+extern const char* LangString_CLOUD_LOCAL_REMOVED_N_FMT;
 extern const char* LangString_CLOUD_MISSING_TASK_ID;
 extern const char* LangString_CLOUD_NEED_WIFI_CFG;
 extern const char* LangString_CLOUD_NET_NOT_READY;
 extern const char* LangString_CLOUD_NO_DOWNLOAD_URL;
 extern const char* LangString_CLOUD_NO_NETWORK;
 extern const char* LangString_CLOUD_NO_SD;
+extern const char* LangString_CLOUD_NOT_DOWNLOADED;
+extern const char* LangString_CLOUD_DELETE_FAIL;
+extern const char* LangString_CLOUD_SELECT_FIRST;
+extern const char* LangString_CLOUD_SELECTED_FMT;
 extern const char* LangString_CLOUD_PATH_INVALID;
 extern const char* LangString_CLOUD_PENDING;
 extern const char* LangString_CLOUD_PLEASE_WAIT;
@@ -640,6 +664,7 @@ extern const char* LangString_CLOUD_REFRESH;
 extern const char* LangString_CLOUD_REFRESHING;
 extern const char* LangString_CLOUD_REQUEST_FAIL;
 extern const char* LangString_CLOUD_SAVE_FAIL;
+extern const char* LangString_CLOUD_SERVICE_NOT_CONFIGURED;
 extern const char* LangString_CLOUD_STORAGE_UNAVAIL;
 extern const char* LangString_CLOUD_SYNC_FAIL;
 extern const char* LangString_CLOUD_TAB_ALL;
@@ -712,6 +737,10 @@ extern const char* LangString_PINYIN_DICT_UNAVAILABLE;
 extern const char* LangString_PINYIN_INPUT_FULL;
 extern const char* LangString_PINYIN_TOO_LONG;
 extern const char* LangString_PINYIN_MODE_KEY;
+extern const char* LangString_IME_MODE_ZHUYIN;
+extern const char* LangString_IME_MODE_PINYIN;
+extern const char* LangString_IME_CLEAR_KEY;
+extern const char* LangString_ZHUYIN_TOO_LONG;
 
 extern const char* LangString_SETTINGS_DEVICE_INFORMATION;
 extern const char* LangString_SETTINGS_CONVERSATION_SPEECH_SETTINGS;
@@ -871,5 +900,4 @@ extern const char* LangString_COMMON_WIFI;
 extern const char* LangString_COMMON_CELLULAR_4G;
 extern const char* LangString_COMMON_VCOM;
 extern const char* LangString_WORKBUDDY_TITLE;
-
 extern const char* LangString_SETTINGS_FONT_LOAD_FORMAT;

@@ -13,8 +13,9 @@
 #include "assets/lang_screen.h"
 #include "boards/common/board/board.h"
 #include "business/checklist/checklist_cache.h"
-#include "infra/network/endpoints/api_endpoints.h"
+#include "business/checklist/checklist_url.h"
 #include "infra/network/http/api_http.h"
+#include "infra/storage/settings.h"
 #include "sysmgmt/power/policy/power_policy.h"
 #include "sysmgmt/tasks/task_executor.h"
 
@@ -22,6 +23,25 @@ static constexpr const char* TAG = "Checklist";
 static constexpr int kHttpTimeoutMs = 15000;
 static constexpr int kMaxItems = CHECKLIST_CACHE_MAX_ITEMS;
 static std::atomic<bool> s_busy{false}; // 包括启动同步和异步操作
+
+/** @brief 由已儲存的小智自架位址推導清單 API 基底；未設定自架伺服器時回傳空字串。 */
+static std::string ChecklistBaseUrl() {
+    Settings settings("chat_cloud");
+    return ChecklistBaseUrlFromXiaozhiOtaUrl(settings.GetString("xz_ota_url", ""));
+}
+
+/** @brief 同步操作的忙碌互斥：取得失敗回傳 false，解構時自動釋放。 */
+struct ChecklistBusyGuard {
+    bool acquired = false;
+    ChecklistBusyGuard() : acquired(!s_busy.exchange(true, std::memory_order_acq_rel)) {}
+    ~ChecklistBusyGuard() {
+        if (acquired) {
+            s_busy.store(false, std::memory_order_release);
+        }
+    }
+    ChecklistBusyGuard(const ChecklistBusyGuard&) = delete;
+    ChecklistBusyGuard& operator=(const ChecklistBusyGuard&) = delete;
+};
 
 static bool ParseItemsJson(const std::string& body, std::vector<ChecklistItem>& out, std::string& err) {
     out.clear();
@@ -81,8 +101,14 @@ static bool ParseItemsJson(const std::string& body, std::vector<ChecklistItem>& 
     return true;
 }
 
-static bool HttpJson(const char* method, const std::string& url, std::string& body_out, std::string& err_out) {
+static bool HttpJson(const char* method, const std::string& url, std::string& body_out, std::string& err_out,
+                     const std::string* json_body = nullptr) {
     body_out.clear();
+    if (url.empty()) {
+        ESP_LOGI(TAG, "operation=http method=%s stage=endpoint result=not_configured", method);
+        err_out = LangString_TASK_SERVICE_NOT_CONFIGURED;
+        return false;
+    }
     // 短时联网：等 WiFi → 请求；返回后 Release，WiFi 板可再 pause
     PowerNeedHold hold_net(PowerNeed::OtaDownload);
 
@@ -104,9 +130,18 @@ static bool HttpJson(const char* method, const std::string& url, std::string& bo
         return false;
     }
     http->SetTimeout(kHttpTimeoutMs);
-    ApiApplyCommonHeaders(http);
-    // 空 POST/PUT 必须 SetContent("")，否则 HttpClient 走 chunked 且不发结束块，服务端一直等 body
-    if (method != nullptr && (std::strcmp(method, "POST") == 0 || std::strcmp(method, "PUT") == 0)) {
+    if (json_body != nullptr) {
+        ApiApplyJsonHeaders(http);
+    } else {
+        ApiApplyCommonHeaders(http);
+    }
+    // 與小智連線相同的裝置識別標頭：Device-Id（MAC）由 ApiApplyCommonHeaders 帶上，
+    // Client-Id（硬體亂數 UUID）供自架伺服器閘門驗證，不得記錄其內容。
+    http->SetHeader("Client-Id", Board::GetInstance().GetUuid());
+    if (json_body != nullptr) {
+        http->SetContent(std::string(*json_body));
+    } else if (method != nullptr && (std::strcmp(method, "POST") == 0 || std::strcmp(method, "PUT") == 0)) {
+        // 空 POST/PUT 必须 SetContent("")，否则 HttpClient 走 chunked 且不发结束块，服务端一直等 body
         http->SetContent(std::string());
     }
     if (!http->Open(method, url)) {
@@ -127,7 +162,7 @@ static bool HttpJson(const char* method, const std::string& url, std::string& bo
 
 static bool FetchChecklist(std::vector<ChecklistItem>& out, std::string& error) {
     std::string body;
-    if (!HttpJson("GET", ApiChecklistItemsAllUrl(), body, error)) {
+    if (!HttpJson("GET", ChecklistItemsAllUrl(ChecklistBaseUrl()), body, error)) {
         return false;
     }
     if (!ParseItemsJson(body, out, error)) {
@@ -145,9 +180,10 @@ static bool UpdateChecklist(const char* id, ChecklistOperation operation, std::s
     }
     const bool complete = operation == ChecklistOperation::Complete;
     const char* fallback = complete ? LangString_TASK_COMPLETE_FAIL : LangString_TASK_DELETE_FAIL;
+    const std::string base = ChecklistBaseUrl();
     std::string body;
-    if (!HttpJson(complete ? "POST" : "DELETE", complete ? ApiChecklistItemCompleteUrl(id) : ApiChecklistItemUrl(id),
-                  body, error)) {
+    if (!HttpJson(complete ? "POST" : "DELETE",
+                  complete ? ChecklistItemCompleteUrl(base, id) : ChecklistItemUrl(base, id), body, error)) {
         return false;
     }
     if (body.empty()) {
@@ -294,4 +330,151 @@ bool ChecklistSyncCache() {
         ESP_LOGE(TAG, "operation=sync_cache stage=allocate result=no_memory");
         return false;
     }
+}
+
+bool ChecklistServiceConfigured() {
+    return !ChecklistBaseUrl().empty();
+}
+
+/** @brief 拉取完整清單、排序並寫入共享緩存；呼叫端須已持有忙碌互斥。 */
+static bool RefreshCacheFromServer(std::vector<ChecklistItem>& items, std::string& error) {
+    if (!FetchChecklist(items, error)) {
+        return false;
+    }
+    SortChecklistItems(items);
+    if (!checklist_cache_replace(items.data(), items.size())) {
+        error = LangString_COMMON_MEMORY_RETRY;
+        return false;
+    }
+    return true;
+}
+
+bool ChecklistCreateItem(const std::string& title, const std::string& plan_date, const std::string& plan_time,
+                         std::string& error_out) {
+    error_out.clear();
+    if (title.empty()) {
+        error_out = LangString_TASK_INVALID;
+        return false;
+    }
+    ChecklistBusyGuard guard;
+    if (!guard.acquired) {
+        error_out = LangString_TASK_PLEASE_WAIT;
+        return false;
+    }
+    try {
+        const std::unique_ptr<cJSON, decltype(&cJSON_Delete)> payload(cJSON_CreateObject(), cJSON_Delete);
+        if (payload == nullptr || cJSON_AddStringToObject(payload.get(), "title", title.c_str()) == nullptr ||
+            (!plan_date.empty() && cJSON_AddStringToObject(payload.get(), "planDate", plan_date.c_str()) == nullptr) ||
+            (!plan_time.empty() && cJSON_AddStringToObject(payload.get(), "planTime", plan_time.c_str()) == nullptr)) {
+            error_out = LangString_COMMON_MEMORY_RETRY;
+            return false;
+        }
+        const std::unique_ptr<char, decltype(&cJSON_free)> printed(cJSON_PrintUnformatted(payload.get()), cJSON_free);
+        if (printed == nullptr) {
+            error_out = LangString_COMMON_MEMORY_RETRY;
+            return false;
+        }
+        const std::string request_body(printed.get());
+        std::string body;
+        if (!HttpJson("POST", ChecklistItemsCreateUrl(ChecklistBaseUrl()), body, error_out, &request_body)) {
+            return false;
+        }
+        const std::unique_ptr<cJSON, decltype(&cJSON_Delete)> document(cJSON_Parse(body.c_str()), cJSON_Delete);
+        const cJSON* code = cJSON_GetObjectItemCaseSensitive(document.get(), "code");
+        if (!cJSON_IsNumber(code) || code->valueint != 0) {
+            const cJSON* message = cJSON_GetObjectItemCaseSensitive(document.get(), "msg");
+            error_out = cJSON_IsString(message) && message->valuestring != nullptr ? message->valuestring
+                                                                                    : LangString_TASK_API_ERROR;
+            ESP_LOGE(TAG, "operation=create stage=response result=invalid");
+            return false;
+        }
+        // 建立成功後刷新緩存，讓清單頁與待機頁立即看到新項目；刷新失敗不推翻建立結果。
+        std::vector<ChecklistItem> items;
+        std::string refresh_error;
+        if (!RefreshCacheFromServer(items, refresh_error)) {
+            ESP_LOGW(TAG, "operation=create stage=refresh_cache result=failed");
+        }
+        return true;
+    } catch (const std::bad_alloc&) {
+        error_out = LangString_COMMON_MEMORY_RETRY;
+        ESP_LOGE(TAG, "operation=create stage=allocate result=no_memory");
+        return false;
+    }
+}
+
+bool ChecklistFetchItemsText(std::string& json_out, std::string& error_out) {
+    json_out.clear();
+    error_out.clear();
+    ChecklistBusyGuard guard;
+    if (!guard.acquired) {
+        error_out = LangString_TASK_PLEASE_WAIT;
+        return false;
+    }
+    try {
+        std::vector<ChecklistItem> items;
+        if (!RefreshCacheFromServer(items, error_out)) {
+            return false;
+        }
+        const std::unique_ptr<cJSON, decltype(&cJSON_Delete)> array(cJSON_CreateArray(), cJSON_Delete);
+        if (array == nullptr) {
+            error_out = LangString_COMMON_MEMORY_RETRY;
+            return false;
+        }
+        for (const auto& item : items) {
+            std::unique_ptr<cJSON, decltype(&cJSON_Delete)> entry(cJSON_CreateObject(), cJSON_Delete);
+            if (entry == nullptr || cJSON_AddStringToObject(entry.get(), "id", item.id) == nullptr ||
+                cJSON_AddStringToObject(entry.get(), "title", item.title) == nullptr ||
+                cJSON_AddStringToObject(entry.get(), "planDate", item.plan_date) == nullptr ||
+                cJSON_AddStringToObject(entry.get(), "planTime", item.plan_time) == nullptr ||
+                cJSON_AddStringToObject(entry.get(), "status", item.status) == nullptr ||
+                !cJSON_AddItemToArray(array.get(), entry.get())) {
+                error_out = LangString_COMMON_MEMORY_RETRY;
+                return false;
+            }
+            entry.release();
+        }
+        const std::unique_ptr<char, decltype(&cJSON_free)> printed(cJSON_PrintUnformatted(array.get()), cJSON_free);
+        if (printed == nullptr) {
+            error_out = LangString_COMMON_MEMORY_RETRY;
+            return false;
+        }
+        json_out = printed.get();
+        return true;
+    } catch (const std::bad_alloc&) {
+        error_out = LangString_COMMON_MEMORY_RETRY;
+        ESP_LOGE(TAG, "operation=list stage=allocate result=no_memory");
+        return false;
+    }
+}
+
+static bool ChecklistUpdateItemSync(const std::string& id, ChecklistOperation operation, std::string& error_out) {
+    error_out.clear();
+    if (!ChecklistIdValid(id)) {
+        error_out = LangString_TASK_INVALID;
+        return false;
+    }
+    ChecklistBusyGuard guard;
+    if (!guard.acquired) {
+        error_out = LangString_TASK_PLEASE_WAIT;
+        return false;
+    }
+    try {
+        if (!UpdateChecklist(id.c_str(), operation, error_out)) {
+            return false;
+        }
+        checklist_cache_apply_action(id.c_str(), operation == ChecklistOperation::Delete);
+        return true;
+    } catch (const std::bad_alloc&) {
+        error_out = LangString_COMMON_MEMORY_RETRY;
+        ESP_LOGE(TAG, "operation=update_sync stage=allocate result=no_memory");
+        return false;
+    }
+}
+
+bool ChecklistCompleteItem(const std::string& id, std::string& error_out) {
+    return ChecklistUpdateItemSync(id, ChecklistOperation::Complete, error_out);
+}
+
+bool ChecklistDeleteItem(const std::string& id, std::string& error_out) {
+    return ChecklistUpdateItemSync(id, ChecklistOperation::Delete, error_out);
 }

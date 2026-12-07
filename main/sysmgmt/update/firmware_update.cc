@@ -23,6 +23,7 @@
 #include "infra/ota/firmware_image.h"
 #include "infra/network/device_config_client.h"
 #include "infra/ota/firmware_ignore.h"
+#include "infra/storage/settings.h"
 #include "infra/storage/sd_paths.h"
 #include "sysmgmt/system_control.h"
 #include "sysmgmt/system_state.h"
@@ -126,7 +127,7 @@ FirmwareCheckResult FirmwareUpdate::QueryVersion(const std::function<bool()>& st
         result.status = FirmwareCheckStatus::Deferred;
         return result;
     }
-    if (!ApiHasDefaultOtaUrl()) {
+    if (FirmwareCheckUrl().empty()) {
         result.status = FirmwareCheckStatus::Current;
         return result;
     }
@@ -153,11 +154,20 @@ FirmwareCheckResult FirmwareUpdate::QueryVersion(const std::function<bool()>& st
         return result;
     }
     bool newer = false;
-    if (!FirmwareVersionIsNewer(result.current, result.version, newer) || result.url.empty()) {
+    if (!FirmwareVersionIsNewer(result.current, result.version, newer)) {
         ESP_LOGE(TAG, "operation=query_firmware result=invalid_metadata");
         return result;
     }
-    result.status = newer ? FirmwareCheckStatus::Available : FirmwareCheckStatus::Current;
+    // 伺服器在已是最新時回目前版本＋空 url，屬正常回應而非資料錯誤。
+    if (!newer) {
+        result.status = FirmwareCheckStatus::Current;
+        return result;
+    }
+    if (result.url.empty()) {
+        ESP_LOGE(TAG, "operation=query_firmware result=invalid_metadata");
+        return result;
+    }
+    result.status = FirmwareCheckStatus::Available;
     return result;
 } catch (const std::bad_alloc&) {
     ESP_LOGE(TAG, "operation=query_firmware result=no_memory");
@@ -165,14 +175,29 @@ FirmwareCheckResult FirmwareUpdate::QueryVersion(const std::function<bool()>& st
 }
 
 bool FirmwareUpdate::RequestVersionCheck(std::function<bool()> still_needed,
-                                         std::function<void(FirmwareCheckResult)> completed) try {
+                                         std::function<void(FirmwareCheckResult)> completed) {
+    return ScheduleVersionCheck(std::move(still_needed), std::move(completed), false);
+}
+
+bool FirmwareUpdate::RequestManualVersionCheck(std::function<bool()> still_needed,
+                                               std::function<void(FirmwareCheckResult)> completed) {
+    return ScheduleVersionCheck(std::move(still_needed), std::move(completed), true);
+}
+
+bool FirmwareUpdate::ScheduleVersionCheck(std::function<bool()> still_needed,
+                                          std::function<void(FirmwareCheckResult)> completed, bool sd_first) try {
     bool idle = false;
     if (!completed || !checking_.compare_exchange_strong(idle, true)) {
         return false;
     }
     if (!TaskExecutor::Schedule(
-            [this, still_needed = std::move(still_needed), completed = std::move(completed)]() {
+            [this, still_needed = std::move(still_needed), completed = std::move(completed), sd_first]() {
                 FirmwareCheckOccupancy occupancy{checking_};
+                // 手動檢查先看 SD 卡：有新版韌體先跳 SD 升級確認；升級啟動（將重開）就不再查網路，
+                // 取消、無檔案或非新版則接著做網路檢查。
+                if (sd_first && TrySdCard(true)) {
+                    return;
+                }
                 auto result = QueryVersion(still_needed);
                 completed(std::move(result));
             },
@@ -246,17 +271,35 @@ void FirmwareUpdate::FinishUpgrade() {
     }
 }
 
-bool FirmwareUpdate::RequestManual(const std::string& url) {
-    return RequestFromUrl(url, esp_app_get_description()->version, LangString_OTA_MANUAL);
+bool FirmwareUpdate::ManualConfirmRequired() const {
+    Settings settings("ota", false);
+    return settings.GetBool("manual_confirm", true);
 }
 
-bool FirmwareUpdate::RequestFromUrl(const std::string& url, const std::string& current, const std::string& next) try {
+bool FirmwareUpdate::SetManualConfirmRequired(bool required) {
+    Settings settings("ota", true);
+    if (!settings.SetBool("manual_confirm", required) || !settings.Commit()) {
+        ESP_LOGE(TAG, "operation=set_manual_confirm result=storage_error");
+        return false;
+    }
+    ESP_LOGI(TAG, "manual_confirm=%d", required ? 1 : 0);
+    return true;
+}
+
+bool FirmwareUpdate::RequestManual(const std::string& url) {
+    return RequestFromUrl(url, esp_app_get_description()->version, LangString_OTA_MANUAL, true);
+}
+
+bool FirmwareUpdate::RequestFromUrl(const std::string& url, const std::string& current, const std::string& next,
+                                    bool manual_prompt) try {
     bool idle = false;
     if (url.empty() || prepare_update_ == nullptr || SystemState::GetInstance().Phase() == SystemPhase::Restarting ||
         !busy_.compare_exchange_strong(idle, true)) {
         return false;
     }
-    if (!TaskExecutor::Schedule([this, url, current, next] { UpgradeFromUrl(url, current, next); })) {
+    if (!TaskExecutor::Schedule([this, url, current, next, manual_prompt] {
+            UpgradeFromUrl(url, current, next, manual_prompt);
+        })) {
         busy_.store(false, std::memory_order_release);
         return false;
     }
@@ -267,7 +310,7 @@ bool FirmwareUpdate::RequestFromUrl(const std::string& url, const std::string& c
     return false;
 }
 
-bool FirmwareUpdate::TrySdCard() try {
+bool FirmwareUpdate::TrySdCard(bool only_newer) try {
     if (!SdCardManager::GetInstance().IsMounted()) {
         return false;
     }
@@ -279,6 +322,20 @@ bool FirmwareUpdate::TrySdCard() try {
 
     ESP_LOGI(TAG, "SD firmware found: %s (%ld bytes)", SD_PATH_OTA_FIRMWARE, static_cast<long>(st.st_size));
 
+    const esp_app_desc_t* app_desc = esp_app_get_description();
+    const std::string current_version = (app_desc != nullptr && app_desc->version[0] != '\0') ? app_desc->version : "—";
+
+    // 只讀標頭取得 SD 韌體版本：手動檢查僅在比目前新時提示；開機檢查有檔案即提示（保留降版救援）。
+    std::string sd_version;
+    const bool sd_version_valid = FirmwareImage::ReadFileVersion(SD_PATH_OTA_FIRMWARE, sd_version);
+    if (only_newer) {
+        bool newer = false;
+        if (!sd_version_valid || !FirmwareVersionIsNewer(current_version, sd_version, newer) || !newer) {
+            ESP_LOGI(TAG, "operation=sd_probe result=not_newer valid=%d", sd_version_valid);
+            return false;
+        }
+    }
+
     bool idle = false;
     if (prepare_update_ == nullptr || !busy_.compare_exchange_strong(idle, true)) {
         return false;
@@ -289,11 +346,10 @@ bool FirmwareUpdate::TrySdCard() try {
             owner.FinishUpgrade();
         }
     } completion{*this};
-    const esp_app_desc_t* app_desc = esp_app_get_description();
-    const std::string current_version = (app_desc != nullptr && app_desc->version[0] != '\0') ? app_desc->version : "—";
 
-    // Sd 模式：立刻升级 / 取消；文案仅「SD卡发现新固件 + 当前版本」
-    const auto choice = OtaConfirmDialog::ShowBlocking(current_version.c_str(), "", OtaConfirmDialog::Mode::Sd);
+    // Sd 模式：立刻升级 / 取消；文案顯示目前版本與 SD 韌體版本（讀不到版本時只顯示目前版本）
+    const auto choice =
+        OtaConfirmDialog::ShowBlocking(current_version.c_str(), sd_version.c_str(), OtaConfirmDialog::Mode::Sd);
     if (choice != OtaConfirmDialog::Choice::Upgrade) {
         ESP_LOGI(TAG, "SD firmware upgrade cancelled; keep %s for next boot", SD_PATH_OTA_FIRMWARE);
         return false;
@@ -305,8 +361,8 @@ bool FirmwareUpdate::TrySdCard() try {
     }
 
     InputSamplingPause touch_pause;
-    // 进度页不传最新版本（空串隐藏「最新版本」行）
-    if (!OtaUpgradeScreen::Show(current_version.c_str(), "")) {
+    // 进度页顯示 SD 韌體版本（空串隐藏「最新版本」行）
+    if (!OtaUpgradeScreen::Show(current_version.c_str(), sd_version.c_str())) {
         ESP_LOGW(TAG, "SD OTA upgrade UI show incomplete; continuing with keys locked");
     }
     OtaUpgradeScreen::SetProgress(0);
@@ -352,7 +408,7 @@ bool FirmwareUpdate::TrySdCard() try {
 }
 
 bool FirmwareUpdate::UpgradeFromUrl(const std::string& url, const std::string& current_version,
-                                    const std::string& new_version) try {
+                                    const std::string& new_version, bool manual_prompt) try {
     struct Completion {
         FirmwareUpdate& owner;
         ~Completion() {
@@ -364,6 +420,18 @@ bool FirmwareUpdate::UpgradeFromUrl(const std::string& url, const std::string& c
 
     // Close audio channel if it's open
     PowerNeedHold download(PowerNeed::OtaDownload);
+    if (manual_prompt) {
+        // 網路推送通知：確認模式等使用者按鍵；自動模式 15 秒未取消即升級。
+        // 取消（含逾時、UI 失敗）直接結束，會話尚未收尾故不需恢復。
+        static constexpr uint32_t kManualAutoUpgradeMs = 15000;
+        const uint32_t auto_ms = ManualConfirmRequired() ? 0 : kManualAutoUpgradeMs;
+        const auto choice = OtaConfirmDialog::ShowBlocking(cur.c_str(), next.c_str(), OtaConfirmDialog::Mode::Manual,
+                                                           auto_ms);
+        if (choice != OtaConfirmDialog::Choice::Upgrade) {
+            ESP_LOGI(TAG, "operation=manual_upgrade result=declined choice=%d", static_cast<int>(choice));
+            return false;
+        }
+    }
     if (!PrepareExecution()) {
         return false;
     }

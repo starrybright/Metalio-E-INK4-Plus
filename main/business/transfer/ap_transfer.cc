@@ -193,6 +193,8 @@ extern const uint8_t kPageStart[] asm("_binary_ap_fileman_html_gz_start");
 extern const uint8_t kPageEnd[] asm("_binary_ap_fileman_html_gz_end");
 extern const uint8_t kPageEnStart[] asm("_binary_ap_fileman_en_html_gz_start");
 extern const uint8_t kPageEnEnd[] asm("_binary_ap_fileman_en_html_gz_end");
+extern const uint8_t kPageTwStart[] asm("_binary_ap_fileman_tw_html_gz_start");
+extern const uint8_t kPageTwEnd[] asm("_binary_ap_fileman_tw_html_gz_end");
 extern const uint8_t kScriptStart[] asm("_binary_ap_fileman_js_gz_start");
 extern const uint8_t kScriptEnd[] asm("_binary_ap_fileman_js_gz_end");
 
@@ -383,10 +385,11 @@ static esp_err_t HandlePage(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    const bool zh = std::strcmp(LangCurrent(), "zh-CN") == 0;
-    const uint8_t* start = zh ? kPageStart : kPageEnStart;
-    const uint8_t* end = zh ? kPageEnd : kPageEnEnd;
-    httpd_resp_set_hdr(req, "Content-Language", zh ? "zh-CN" : "en-US");
+    const bool tw = LangIsTraditional();
+    const bool zh = LangIsChinese();
+    const uint8_t* start = tw ? kPageTwStart : (zh ? kPageStart : kPageEnStart);
+    const uint8_t* end = tw ? kPageTwEnd : (zh ? kPageEnd : kPageEnEnd);
+    httpd_resp_set_hdr(req, "Content-Language", LangCurrent());
     return httpd_resp_send(req, reinterpret_cast<const char*>(start), end - start);
 }
 

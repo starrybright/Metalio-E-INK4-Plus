@@ -45,13 +45,36 @@ echo "==> 2/3 merge Noto Emoji 30@2"
   --emoji-ttf "$EMOJI_TTF" \
   -o "$EMOJI_PACK" --verify
 
-echo "==> 3/3 merge Latin Modern Math 18/28/36@2"
+echo "==> 3/6 merge Latin Modern Math 18/28/36@2"
 "$PY" merge_math_into_fontpack.py \
   --base "$EMOJI_PACK" \
   --math-ttf "$MATH_TTF" \
   --chars-file "${ROOT}/charset_math.txt" \
   --sizes 18,28,36 \
   --bpp 2 \
+  -o "$FINAL" --verify
+
+echo "==> 4/6 merge Traditional Chinese (zh-TW) UI glyphs 25@2 / 30@2 / 30@4"
+"$PY" merge_tw_glyphs_into_fontpack.py \
+  --base "$FINAL" \
+  --chars-file "${ROOT}/charset_tw.txt" \
+  --ttf-dir "$TTF" \
+  -o "$FINAL" --verify
+
+echo "==> 5/6 merge zh-TW dictionary glyphs 25@2 (bookshelf search candidates)"
+"$PY" merge_tw_glyphs_into_fontpack.py \
+  --base "$FINAL" \
+  --chars-file "${ROOT}/charset_tw_dict.txt" \
+  --ttf-dir "$TTF" \
+  --variants "25:2" \
+  -o "$FINAL" --verify
+
+echo "==> 6/6 merge zh-TW dictionary glyphs 30@2 (frequency-ranked subset within partition budget)"
+"$PY" merge_tw_glyphs_into_fontpack.py \
+  --base "$FINAL" \
+  --chars-file "${ROOT}/charset_tw_dict_large.txt" \
+  --ttf-dir "$TTF" \
+  --variants "30:2" \
   -o "$FINAL" --verify
 
 rm -f "$BASE_PACK" "$EMOJI_PACK"

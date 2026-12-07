@@ -34,6 +34,10 @@ public:
     /** @brief 在网络工作线程查询版本；结果回调在该线程调用，页面需自行转交 UI 线程 */
     bool RequestVersionCheck(std::function<bool()> still_needed, std::function<void(FirmwareCheckResult)> completed);
 
+    /** @brief 手動檢查更新：先探測 SD 卡韌體，有新版先跳 SD 升級確認，取消或無新版再做網路檢查 */
+    bool RequestManualVersionCheck(std::function<bool()> still_needed,
+                                   std::function<void(FirmwareCheckResult)> completed);
+
     /** @brief 查询本次启动的版本检查是否已处理 */
     bool VersionChecked() const;
 
@@ -42,19 +46,35 @@ public:
         return busy_.load(std::memory_order_acquire);
     }
 
-    /** @brief 在内部 RAM 启动线程检查 SD 固件并执行升级 */
-    bool TrySdCard();
+    /**
+     * @brief 检查 SD 固件并执行升级
+     * @param only_newer true 時僅在 SD 版本比目前新時提示（手動檢查用）；false 時有檔案即提示（開機用，保留降版救援）
+     */
+    bool TrySdCard(bool only_newer = false);
 
-    /** @brief 请求从指定地址升级；接纳结果不代表升级完成 */
-    bool RequestFromUrl(const std::string& url, const std::string& current_version, const std::string& new_version);
+    /**
+     * @brief 请求从指定地址升级；接纳结果不代表升级完成
+     * @param manual_prompt 網路推送路徑：執行前顯示升級通知（依設定確認或自動升級，可取消）
+     */
+    bool RequestFromUrl(const std::string& url, const std::string& current_version, const std::string& new_version,
+                        bool manual_prompt = false);
 
     /** @brief 请求手动地址升级，版本文案由升级模块提供 */
     bool RequestManual(const std::string& url);
 
+    /** @brief 網路推送升級是否需裝置端確認（true=按確認才刷；false=通知後自動升級，可取消） */
+    bool ManualConfirmRequired() const;
+
+    /** @brief 保存網路推送升級確認設定，成功寫入回傳 true */
+    bool SetManualConfirmRequired(bool required);
+
 private:
     FirmwareUpdate() = default;
     FirmwareCheckResult QueryVersion(const std::function<bool()>& still_needed);
-    bool UpgradeFromUrl(const std::string& url, const std::string& current_version, const std::string& new_version);
+    bool ScheduleVersionCheck(std::function<bool()> still_needed, std::function<void(FirmwareCheckResult)> completed,
+                              bool sd_first);
+    bool UpgradeFromUrl(const std::string& url, const std::string& current_version, const std::string& new_version,
+                        bool manual_prompt = false);
     void FinishUpgrade();
     bool PrepareExecution();
     bool (*prepare_update_)() = nullptr;        // 归还会话资源并返回是否需要失败恢复

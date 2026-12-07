@@ -1,3 +1,4 @@
+#include <cerrno>
 #include <memory>
 #include <new>
 #include <esp_log.h>
@@ -7,6 +8,7 @@
 #include "assets/lang_screen.h"
 #include "infra/storage/sd_file_commit.h"
 #include "boards/common/board/board.h"
+#include "boards/common/storage/sd_access.h"
 #include "boards/common/storage/SdCardManager.hpp"
 #include "infra/storage/sd_paths.h"
 #include "business/cloud/push_resources_parse.h"
@@ -89,97 +91,38 @@ bool DownloadPushResource(const CloudPushResource& item, std::string& err_out, C
     return false;
 }
 
-bool AckPushResourceDownloaded(const CloudPushResource& item, std::string& err_out, DownloadGate* gate) try {
+bool AckPushResourceDownloaded(const CloudPushResource& item, std::string& err_out, DownloadGate* gate) {
+    // Drive 模式：下載回執為 no-op，Drive 原檔保留，項目留在清單並顯示已下載標記。
+    (void)item;
     err_out.clear();
     if (gate && gate->IsCancelled()) {
         err_out = LangString_CLOUD_CANCELLED;
         return false;
     }
-    if (item.task_id.empty()) {
-        err_out = LangString_CLOUD_MISSING_TASK_ID;
-        return false;
-    }
+    return true;
+}
 
-    PowerNeedHold hold_net(PowerNeed::OtaDownload);
-    if (!Board::GetInstance().EnsureNetworkReady()) {
-        err_out = LangString_CLOUD_NET_NOT_READY;
+bool DeletePushResourceLocal(const CloudPushResource& item, std::string& err_out) try {
+    // Drive 模式下「刪除」只刪裝置本機檔案，Drive 原檔不受影響。
+    err_out.clear();
+    const std::string path = item.LocalPath();
+    if (path.empty()) {
+        err_out = LangString_CLOUD_PATH_INVALID;
         return false;
     }
-
-    auto network = Board::GetInstance().GetNetwork();
-    if (network == nullptr) {
-        err_out = LangString_CLOUD_NO_NETWORK;
+    SdAccessTransaction transaction;
+    if (!transaction) {
+        err_out = LangString_CLOUD_STORAGE_UNAVAIL;
         return false;
     }
-    auto http = network->CreateHttp(0);
-    if (http == nullptr) {
-        err_out = LangString_CLOUD_CONN_FAIL;
+    if (unlink(path.c_str()) != 0 && errno != ENOENT) {
+        ESP_LOGW(kPushResourcesTag, "operation=delete_local result=failed errno=%d", errno);
+        err_out = LangString_CLOUD_DELETE_FAIL;
         return false;
     }
-
-    DownloadGate::Binding binding(gate, http.get(), true);
-    if (!binding) {
-        err_out = LangString_CLOUD_CANCELLED;
-        return false;
-    }
-
-    cJSON* root = cJSON_CreateObject();
-    if (root == nullptr) {
-        ESP_LOGE(kPushResourcesTag, "operation=acknowledge_resource stage=create_json result=failed");
-        err_out = LangString_CLOUD_JSON_CREATE_FAIL;
-        return false;
-    }
-    const bool valid = cJSON_AddStringToObject(root, "taskId", item.task_id.c_str()) != nullptr;
-    std::unique_ptr<char, decltype(&cJSON_free)> printed(valid ? cJSON_PrintUnformatted(root) : nullptr, cJSON_free);
-    cJSON_Delete(root);
-    if (!printed) {
-        ESP_LOGE(kPushResourcesTag, "operation=acknowledge_resource stage=serialize_json result=failed");
-        err_out = LangString_CLOUD_JSON_SERIALIZE_FAIL;
-        return false;
-    }
-    std::string body(printed.get());
-
-    const std::string url = ApiPushResourcesUrl();
-    if (url.empty()) {
-        ESP_LOGI(kPushResourcesTag, "operation=acknowledge_resource result=skipped reason=endpoints_blank");
-        return true;
-    }
-    http->SetTimeout(kPushResourcesHttpTimeoutMs);
-    ApiApplyJsonHeaders(http);
-    http->SetContent(std::move(body));
-    if (!http->Open("DELETE", url)) {
-        err_out = LangString_CLOUD_REQUEST_FAIL;
-        return false;
-    }
-
-    const int status = http->GetStatusCode();
-    const std::string resp = http->ReadAll();
-    http->Close();
-    if (status < 200 || status >= 300) {
-        err_out = LangString_CLOUD_REQUEST_FAIL;
-        return false;
-    }
-
-    if (!resp.empty()) {
-        std::unique_ptr<cJSON, decltype(&cJSON_Delete)> resp_root(cJSON_Parse(resp.c_str()), cJSON_Delete);
-        if (resp_root) {
-            const cJSON* code = cJSON_GetObjectItemCaseSensitive(resp_root.get(), "code");
-            if (cJSON_IsNumber(code) && code->valueint != 0) {
-                const cJSON* msg = cJSON_GetObjectItemCaseSensitive(resp_root.get(), "msg");
-                if (cJSON_IsString(msg) && msg->valuestring != nullptr && msg->valuestring[0] != '\0') {
-                    err_out = msg->valuestring;
-                } else {
-                    err_out = LangString_CLOUD_API_ERROR;
-                }
-                return false;
-            }
-        }
-    }
-
-    ESP_LOGI(kPushResourcesTag, "operation=acknowledge_resource result=success type=%u", unsigned(item.type));
+    ESP_LOGI(kPushResourcesTag, "operation=delete_local result=success type=%u", unsigned(item.type));
     return true;
 } catch (const std::bad_alloc&) {
-    err_out.clear();
-    ESP_LOGE(kPushResourcesTag, "operation=acknowledge_resource stage=allocate result=no_memory");
+    err_out = LangString_COMMON_MEMORY_RETRY;
     return false;
 }

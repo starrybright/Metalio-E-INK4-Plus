@@ -1959,5 +1959,5 @@ bool AppStoreNormalizeServer(std::string& server) {
 }
 
 const char* AppStoreName(const AppStoreItem& item) {
-    return strcmp(LangCurrent(), "zh-CN") == 0 ? item.name.c_str() : item.name_en.c_str();
+    return LangIsChinese() ? item.name.c_str() : item.name_en.c_str();
 }

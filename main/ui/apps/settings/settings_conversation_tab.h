@@ -2,7 +2,7 @@
 
 #include "lvgl.h"
 
-/** @brief 构建设置→对话页（TTS 开关） */
+/** @brief 构建设置→对话页（TTS 开关、云服务切换、小智服务器地址） */
 void SettingsConversationTab_Build(lv_obj_t* page);
 
 /** @brief 解除页面更新与结果接收，业务操作独立完成。 */

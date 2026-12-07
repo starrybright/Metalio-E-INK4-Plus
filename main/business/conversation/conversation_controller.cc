@@ -510,8 +510,10 @@ bool ConversationController::RejectUnactivatedListening() {
         auto& app = ConversationController::GetInstance();
         if (ConversationPresentation::IsActive() && !PowerLifecycleIsStandby() &&
             (app.activation_.NeedsBinding() || ActivationPolling::GetInstance().HasCode())) {
-            ConversationPresentation::Notify(ChatCloudIsXiaozhi() ? LangString_XIAOZHI_ACTIVATE_FIRST
-                                                 : LangString_DEVICE_ACTIVATE_FIRST);
+            const char* hint = !ChatCloudIsXiaozhi() ? LangString_DEVICE_ACTIVATE_FIRST
+                               : ChatCloudXiaozhiUsesCustomOtaUrl() ? LangString_XIAOZHI_ACTIVATE_SELF_HOSTED
+                                                                    : LangString_XIAOZHI_ACTIVATE_FIRST;
+            ConversationPresentation::Notify(hint);
         }
     };
     if (!ConversationPresentation::Dispatch(notify, true)) {

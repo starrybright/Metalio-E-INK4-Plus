@@ -221,7 +221,7 @@ static void OnFirmwareRowClicked(lv_event_t* e) {
 
     const uint32_t gen = s_check_gen.fetch_add(1, std::memory_order_acq_rel) + 1;
     SetStatusTip(LangString_CHECKING_NEW_VERSION);
-    if (!FirmwareUpdate::GetInstance().RequestVersionCheck(
+    if (!FirmwareUpdate::GetInstance().RequestManualVersionCheck(
             [gen] {
                 return s_tab_alive.load(std::memory_order_acquire) &&
                        gen == s_check_gen.load(std::memory_order_acquire);
@@ -229,6 +229,23 @@ static void OnFirmwareRowClicked(lv_event_t* e) {
             [gen](FirmwareCheckResult result) { PostCheckResult(gen, std::move(result)); })) {
         SetStatusTip(LangString_OTA_CHECK_FAILED);
         s_check_busy.store(false, std::memory_order_release);
+    }
+}
+
+static void OnOtaConfirmToggled(lv_event_t* e) {
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED || !s_tab_alive.load(std::memory_order_acquire)) {
+        return;
+    }
+    auto* toggle = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    const bool required = lv_obj_has_state(toggle, LV_STATE_CHECKED);
+    if (!FirmwareUpdate::GetInstance().SetManualConfirmRequired(required)) {
+        // 寫入失敗時還原開關顯示，避免畫面與實際設定不一致。
+        if (required) {
+            lv_obj_clear_state(toggle, LV_STATE_CHECKED);
+        } else {
+            lv_obj_add_state(toggle, LV_STATE_CHECKED);
+        }
+        SetStatusTip(LangString_OTA_CHECK_FAILED);
     }
 }
 
@@ -255,7 +272,13 @@ void SettingsAboutTab_Build(lv_obj_t* page) {
     lv_obj_add_event_cb(list, [](lv_event_t*) { SettingsAboutTab_Reset(); }, LV_EVENT_DELETE, nullptr);
 
     for (int i = 0; i < count; ++i) {
-        CreateInfoRow(list, items[i], i + 1 < count);
+        CreateInfoRow(list, items[i], true);
+    }
+
+    // 網路推送升級確認開關：開＝按確認才刷；關＝通知後自動升級（可取消）。
+    auto* toggle = SettingsCreateToggle(list, LangString_OTA_CONFIRM_SETTING, OnOtaConfirmToggled);
+    if (FirmwareUpdate::GetInstance().ManualConfirmRequired()) {
+        lv_obj_add_state(toggle, LV_STATE_CHECKED);
     }
 }
 

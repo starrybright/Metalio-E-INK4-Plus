@@ -137,9 +137,11 @@ static const ConfigField kFields[] = {
     CFG_INT("clock", "offset", 1000000, -50400, 1000000),
     CFG_TEXT("clock", "timezone", "", 96),
     CFG_INT("chat_cloud", "provider", BOARD_CHAT_PROVIDER_DEFAULT, 0, 2),
+    CFG_TEXT("chat_cloud", "xz_ota_url", "", 0),
     CFG_BOOL("chat_cloud", "xz_tts", true),
     CFG_BOOL("chat_cloud", "yx_tts", true),
     CFG_TEXT("ota", "skip_ver", "", 0),
+    CFG_BOOL("ota", "manual_confirm", true),
     CFG_TEXT("app_store", "server", "", 0),
     CFG_SCREEN("full_refresh_n", BOARD_DISPLAY_PARTIALS_PER_FULL, 1, INT32_MAX - 2),
 #if CONFIG_IDF_TARGET_ESP32S31

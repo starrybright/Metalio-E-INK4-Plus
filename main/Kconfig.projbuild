@@ -26,6 +26,15 @@ choice PRODUCT_VARIANT
         bool "International / 国际版"
 endchoice
 
+config DEFAULT_LANGUAGE_ZH_TW
+    bool "Default language: Traditional Chinese / 預設語言：繁體中文"
+    depends on PRODUCT_GLOBAL
+    default n
+    help
+        Use Traditional Chinese (zh-TW) as the default UI language for the
+        International variant when no language preference is saved.
+        國際版在未保存語言偏好時預設使用繁體中文（zh-TW）。
+
 # 兼容已有代码使用的国际版板型符号，不再作为独立硬件选项。
 config BOARD_TYPE_METALIO_E_INK4_PLUS_GLOBAL
     bool

@@ -12,6 +12,7 @@
 #include <esp_timer.h>
 #include "firmware_image.h"
 #include "boards/common/board/board.h"
+#include "infra/network/http/api_http.h"
 #include "boards/common/bus/flash_access.h"
 
 static constexpr const char* TAG = "FirmwareImage";
@@ -45,17 +46,44 @@ static esp_err_t FinishFirmwareWrite(esp_ota_handle_t& handle) {
     });
 }
 
-static bool ValidFirmwareHeader(const char* data, size_t size) {
+static bool ParseFirmwareHeader(const char* data, size_t size, esp_app_desc_t& description_out) {
     constexpr size_t required =
         sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t);
     if (size < required) {
         return false;
     }
     esp_image_header_t header{};
-    esp_app_desc_t description{};
     memcpy(&header, data, sizeof(header));
-    memcpy(&description, data + sizeof(header) + sizeof(esp_image_segment_header_t), sizeof(description));
-    return header.magic == ESP_IMAGE_HEADER_MAGIC && description.magic_word == ESP_APP_DESC_MAGIC_WORD;
+    memcpy(&description_out, data + sizeof(header) + sizeof(esp_image_segment_header_t), sizeof(description_out));
+    return header.magic == ESP_IMAGE_HEADER_MAGIC && description_out.magic_word == ESP_APP_DESC_MAGIC_WORD;
+}
+
+static bool ValidFirmwareHeader(const char* data, size_t size) {
+    esp_app_desc_t description{};
+    return ParseFirmwareHeader(data, size, description);
+}
+
+bool FirmwareImage::ReadFileVersion(const std::string& path, std::string& version_out) {
+    version_out.clear();
+    constexpr size_t required =
+        sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t);
+    FILE* file = fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        return false;
+    }
+    char buffer[required];
+    const size_t count = fread(buffer, 1, required, file);
+    fclose(file);
+    esp_app_desc_t description{};
+    if (!ParseFirmwareHeader(buffer, count, description)) {
+        return false;
+    }
+    description.version[sizeof(description.version) - 1] = '\0';
+    if (description.version[0] == '\0') {
+        return false;
+    }
+    version_out = description.version;
+    return true;
 }
 
 void FirmwareImage::MarkCurrentVersionValid() {
@@ -119,6 +147,9 @@ bool FirmwareImage::Upgrade(const std::string& firmware_url) {
         return false;
     }
     http->SetTimeout(30000);
+    // 下載請求帶上與小智連線相同的雙標頭，讓自架伺服器前的 WAF 閘門可驗證裝置身分。
+    ApiApplyCommonHeaders(http);
+    http->SetHeader("Client-Id", Board::GetInstance().GetUuid());
     if (!http->Open("GET", firmware_url)) {
         ESP_LOGE(TAG, "Failed to open HTTP connection");
         return false;

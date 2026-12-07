@@ -32,7 +32,14 @@ The filename is fixed. `SD_PATH_FONT_EXT` in `sd_paths.h` defines the full devic
 
 UI fallback applies to LVGL fonts created by `fontpack_lv_font_get()`, including the default UI font. The Flash main fontpack and the requested UI specification must remain available.
 
-Reader fonts named `misans_20_2.ef`, `misans_25_2.ef`, `misans_30_2.ef`, `misans_35_2.ef`, `misans_40_2.ef`, `misans_45_2.ef` and `misans_50_2.ef` also support SD fallback at the same pixel size and 2 bpp, for chapter headings and body text. Existing `.ef` glyphs, line height and baseline retain priority. Reader fallback does not require the same size in Flash. Integration recognizes these filenames; other `.ef` names, directly loaded TTF/OTF fonts, separate icon fonts, pixel fonts and startup drawing that calls the Flash glyph API directly are outside this mechanism.
+Reader fonts named `*_{size}_2.ef` with size 20, 25, 30, 35, 40, 45 or
+50 (for example `misans_40_2.ef` or `shseriftc-medium_40_2.ef`) also
+support SD fallback at the same pixel size and 2 bpp, for chapter
+headings and body text. Existing `.ef` glyphs, line height and baseline
+retain priority. Reader fallback does not require the same size in
+Flash. Other `.ef` names, directly loaded TTF/OTF fonts, separate icon
+fonts, pixel fonts and startup drawing that calls the Flash glyph API
+directly are outside this mechanism.
 
 The Simplified and Traditional Chinese fontpack is maintained as a separate SD resource and is not embedded in firmware. See [Extended Fonts](../tools/fontpack/fonts/Extended-Fonts/README.md) for the fontpack, installation, checksums and original licensing notices.
 

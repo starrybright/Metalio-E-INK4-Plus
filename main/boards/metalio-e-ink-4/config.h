@@ -150,7 +150,10 @@
 #define BOARD_STANDBY_OFF_SECONDS 1800                // 默认待机累计自动关机时长，秒；须在档位内
 #define BOARD_AGING_RESTART_SECONDS 300               // 老化测试定时重启间隔，秒
 
-#if CONFIG_PRODUCT_GLOBAL
+#if CONFIG_PRODUCT_GLOBAL && CONFIG_DEFAULT_LANGUAGE_ZH_TW
+#define BOARD_DEFAULT_LANGUAGE "zh-TW"  // 未保存语言偏好时的默认语言
+#define BOARD_CHAT_PROVIDER_DEFAULT 2   // 默认对话云服务：0百问、1小智、2网易
+#elif CONFIG_PRODUCT_GLOBAL
 #define BOARD_DEFAULT_LANGUAGE "en-US"  // 未保存语言偏好时的默认语言
 #define BOARD_CHAT_PROVIDER_DEFAULT 2   // 默认对话云服务：0百问、1小智、2网易
 #else

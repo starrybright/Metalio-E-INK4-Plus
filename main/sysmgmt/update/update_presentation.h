@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 
 // OTA 升级确认弹窗：系统级 Overlay，用于处理升级确认与忽略逻辑。
@@ -8,7 +9,8 @@ public:
     enum class Mode {
         Boot,
         About,
-        Sd,  // SD 卡本地固件：两键确认，文案仅当前版本
+        Sd,      // SD 卡本地固件：两键确认，文案仅当前版本
+        Manual,  // 網路推送升級：兩鍵確認（立即升級／取消），文案僅目前版本
     };
 
     enum class Choice {
@@ -20,8 +22,13 @@ public:
 
     using ChoiceCallback = std::function<void(Choice)>;
 
-    /** @brief 阻塞等待用户选择，适用于开机升级确认流程。 */
-    static Choice ShowBlocking(const char* current_version, const char* new_version, Mode mode);
+    /**
+     * @brief 阻塞等待用户选择，适用于开机升级确认流程。
+     * @param auto_upgrade_ms 大於 0 時，等待該毫秒數後未取消即自動回傳 Upgrade
+     *        （推送通知自動升級模式）；0 表示等待使用者選擇，逾時回傳 RemindLater。
+     */
+    static Choice ShowBlocking(const char* current_version, const char* new_version, Mode mode,
+                               uint32_t auto_upgrade_ms = 0);
 
     /** @brief 非阻塞展示并在用户选择后回调，适合关于页场景。 */
     static bool ShowAsync(const char* current_version, const char* new_version, Mode mode, ChoiceCallback cb);

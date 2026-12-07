@@ -111,3 +111,29 @@ size_t CloudDownloadQueue::DownloadedCount() const {
         return entry.saved;
     }));
 }
+
+void CloudDownloadQueue::MarkDownloaded(size_t index) {
+    if (index >= entries_.size() || static_cast<int>(index) == current_) {
+        return;
+    }
+    const auto found = std::find(pending_.begin(), pending_.end(), index);
+    if (found != pending_.end()) {
+        pending_.erase(found);
+    }
+    entries_[index].saved = true;
+    entries_[index].state = CloudDownloadState::Downloaded;
+    entries_[index].error.clear();
+}
+
+void CloudDownloadQueue::MarkRemoved(size_t index) {
+    if (index >= entries_.size() || static_cast<int>(index) == current_) {
+        return;
+    }
+    const auto found = std::find(pending_.begin(), pending_.end(), index);
+    if (found != pending_.end()) {
+        pending_.erase(found);
+    }
+    entries_[index].saved = false;
+    entries_[index].state = CloudDownloadState::Cancelled;
+    entries_[index].error.clear();
+}

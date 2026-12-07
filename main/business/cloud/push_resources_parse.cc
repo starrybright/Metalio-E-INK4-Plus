@@ -16,7 +16,9 @@
 #include "business/cloud/push_resources_library.h"
 #include "business/cloud/push_resources_priv.h"
 #include "business/cloud/wallpaper_cloud_library.h"
+#include "business/cloud/drive_url.h"
 #include "infra/network/endpoints/api_endpoints.h"
+#include "infra/storage/settings.h"
 #include "infra/network/http/api_http.h"
 #include "sysmgmt/power/policy/power_policy.h"
 
@@ -27,7 +29,7 @@ static const char* ResourceFormatForLog(const std::string& value) {
     const size_t dot = path.find_last_of('.');
     const std::string ext = dot == std::string::npos ? std::string() : path.substr(dot + 1);
     const char* known[] = {"A2I1", "A2L8", "PNG", "JPEG", "JPG", "EBOOK_V1", "EBOOK",
-                           "EPUB", "TXT",  "PDF", "TTF",  "OTF", "WOFF",     "WOFF2"};
+                           "EPUB", "TXT",  "PDF", "TTF",  "OTF", "WOFF",     "WOFF2", "EF"};
     for (const char* label : known) {
         if (strcasecmp(value.c_str(), label) == 0 || strcasecmp(ext.c_str(), label) == 0) {
             return label;
@@ -314,13 +316,19 @@ bool FetchPushResources(std::vector<CloudPushResource>& out, std::string& err_ou
         return false;
     }
 
-    const std::string url = ApiPushResourcesNextUrl();
+    // Drive 代理與小智自架伺服器同主機：位址由 xz_ota_url 推導（/drive 路徑）。
+    // 未設定自架伺服器時直接回報未設定，不送出請求。
+    Settings settings("chat_cloud");
+    const std::string url = DriveListUrl(DriveBaseUrlFromXiaozhiOtaUrl(settings.GetString("xz_ota_url", "")));
     if (url.empty()) {
-        ESP_LOGI(kPushResourcesTag, "skip push resources: cloud endpoints blank");
-        return true;
+        err_out = LangString_CLOUD_SERVICE_NOT_CONFIGURED;
+        return false;
     }
     http_raw->SetTimeout(kPushResourcesHttpTimeoutMs);
     ApiApplyCommonHeaders(http_raw);
+    // 與小智連線相同的裝置識別標頭：Device-Id（MAC）由 ApiApplyCommonHeaders 帶上，
+    // Client-Id（硬體亂數 UUID）供自架伺服器閘門驗證，不得記錄其內容。
+    http_raw->SetHeader("Client-Id", Board::GetInstance().GetUuid());
     http_raw->SetContent(std::string());
     ESP_LOGI(kPushResourcesTag, "push resources: Open begin timeout=%dms", kPushResourcesHttpTimeoutMs);
     if (!http_raw->Open("POST", url)) {

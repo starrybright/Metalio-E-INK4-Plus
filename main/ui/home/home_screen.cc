@@ -87,7 +87,7 @@ const char* Home_AppLabel(const AppEntry& entry) {
     if (entry.builtin_id != UiAppId::None) {
         return UiGetAppInfo(entry.builtin_id).name;
     }
-    return std::strcmp(LangCurrent(), "zh-CN") == 0 ? entry.installed_name.c_str() : entry.installed_name_en.c_str();
+    return LangIsChinese() ? entry.installed_name.c_str() : entry.installed_name_en.c_str();
 }
 
 static const void* Home_AppIcon(const AppEntry& entry, const char* fallback) {

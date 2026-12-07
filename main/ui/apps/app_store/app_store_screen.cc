@@ -856,6 +856,7 @@ static std::string LanguageText(const std::string& codes) {
             result += ", ";
         }
         result += code == "zh-CN"   ? LangString_STORE_LANGUAGE_ZH
+                  : code == "zh-TW" ? LangString_STORE_LANGUAGE_ZH_TW
                   : code == "en-US" ? LangString_STORE_LANGUAGE_EN
                                     : code.c_str();
         if (end == std::string::npos) {
@@ -981,7 +982,7 @@ static void Details(AppStoreScreenPage* page) {
     Metadata(info, LangString_STORE_VERSION, page->selected.version);
     Metadata(info, LangString_STORE_SIZE, SizeText(page->selected.size));
     const auto& category =
-        std::strcmp(LangCurrent(), "zh-CN") == 0 ? page->selected.category : page->selected.category_en;
+        LangIsChinese() ? page->selected.category : page->selected.category_en;
     Metadata(info, LangString_STORE_CATEGORY, category.empty() ? LangString_STORE_NOT_PROVIDED : category);
     Metadata(info, LangString_STORE_LANGUAGE, LanguageText(page->selected.languages));
     Metadata(info, LangString_STORE_PROVIDER,
@@ -993,10 +994,10 @@ static void Details(AppStoreScreenPage* page) {
         Metadata(info, LangString_STORE_LOCATION, path);
     }
     const auto& description =
-        std::strcmp(LangCurrent(), "zh-CN") == 0 ? page->selected.description : page->selected.description_en;
+        LangIsChinese() ? page->selected.description : page->selected.description_en;
     Description(page, info, LangString_STORE_DESCRIPTION, description, 0);
     const auto& notes =
-        std::strcmp(LangCurrent(), "zh-CN") == 0 ? page->selected.release_notes : page->selected.release_notes_en;
+        LangIsChinese() ? page->selected.release_notes : page->selected.release_notes_en;
     Description(page, info, LangString_STORE_RELEASE_NOTES, notes, 1);
     auto* actions = page->detail_frame.Footer();
     lv_obj_add_flag(actions, LV_OBJ_FLAG_CLICKABLE);
@@ -1132,7 +1133,7 @@ static void Render(AppStoreScreenPage* page) {
         auto* name = Label(text, AppStoreName(item), LV_PCT(100), UiFontRole::Large);
         lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
         lv_obj_set_height(name, UiFont(UiFontRole::Large)->line_height);
-        const auto& summary = std::strcmp(LangCurrent(), "zh-CN") == 0 ? item.summary : item.summary_en;
+        const auto& summary = LangIsChinese() ? item.summary : item.summary_en;
         if (!summary.empty()) {
             auto* brief = Label(text, summary.c_str(), LV_PCT(100), UiFontRole::Caption);
             lv_label_set_long_mode(brief, LV_LABEL_LONG_DOT);

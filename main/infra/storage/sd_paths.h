@@ -125,6 +125,8 @@ static inline size_t SdUtf8PrefixLength(const char* text, size_t max_bytes) {
 #define SD_PATH_FONTS_IME SD_APP_ROOT "/fonts_ime"                 // 输入法语言资源
 #define SD_PATH_IME_ZH_CN SD_PATH_FONTS_IME "/zh-CN"              // 中文输入法资源
 #define SD_PATH_PINYIN_DICT SD_PATH_IME_ZH_CN "/pinyin-dictionary.bin"  // 中文拼音词库
+#define SD_PATH_IME_ZH_TW SD_PATH_FONTS_IME "/zh-TW"              // 繁體中文輸入法資源
+#define SD_PATH_PINYIN_DICT_TW SD_PATH_IME_ZH_TW "/pinyin-dictionary.bin"  // 繁體中文拼音詞庫
 #define SD_PATH_FONT_EXT SD_PATH_FONTS "/extended-fonts.fontpack"  // UI 与阅读缺字拓展字库
 #define SD_PATH_FONT_SRC SD_APP_ROOT "/fonts_ttf"                  // 系统与阅读 TTF/OTF 源字体
 #define SD_PATH_A2UI_CACHE SD_PATH_BWCHAT_TEMP "/images"           // A2UI 图片缓存
@@ -143,13 +145,15 @@ static inline size_t SdUtf8PrefixLength(const char* text, size_t max_bytes) {
 #define SD_PATH_WALLPAPER_TEMP SD_PATH_WALLPAPER_APP_TEMP "/work"  // 图片解码系数后备文件
 #define SD_PATH_WALLPAPER_META SD_PATH_WALLPAPER_APP_TEMP "/meta"  // 壁纸名称元数据
 
-#define SD_PATH_BOOK_FONT SD_PATH_FONTS "/misans_40_2.ef"                   // 默认阅读字体
+#define SD_PATH_BOOK_FONT SD_PATH_FONTS "/shseriftc-medium_40_2.ef"          // 默认阅读字体（思源宋體 TC Medium）
+#define SD_PATH_BOOK_FONT_LEGACY SD_PATH_FONTS "/misans_40_2.ef"             // 舊版預設閱讀字型（相容既有 SD 卡）
 #define SD_PATH_BOOK_FONT_ALT SD_PATH_FONTS "/font_misans_regular_25_2.ef"  // 备用阅读字体
 
 #define SD_PATH_BG_SHUTDOWN SD_PATH_WALLPAPER "/bg_shutdown.a2i1"  // 关机壁纸文件名
 
 #define SD_PATH_UPLOAD_README_ZH SD_APP_ROOT "/文件上传前必读说明.txt"  // 上传说明（中）
 #define SD_PATH_UPLOAD_README_EN SD_APP_ROOT "/Read_Before_Upload.txt"  // 上传说明（英）
+#define SD_PATH_UPLOAD_README_TW SD_APP_ROOT "/檔案上傳前必讀說明.txt"  // 上傳說明（繁）
 
 /**
  * @brief 移除 VFS 挂载点前缀，使界面路径与 USB MSC 卡根目录一致

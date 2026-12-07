@@ -148,7 +148,7 @@
 #define BOARD_READER_FONT_SIZE 40                          // 默认阅读字号
 #define BOARD_READER_FONT_MIN 20 // 阅读矢量字号下限，像素
 #define BOARD_READER_FONT_MAX 80                           // 阅读矢量字号上限
-#define BOARD_READER_FONT_FILE "misans_40_2.ef"            // 默认阅读位图字体
+#define BOARD_READER_FONT_FILE "shseriftc-medium_40_2.ef"  // 默认阅读位图字体（思源宋體 TC Medium）
 #define BOARD_READER_MARGIN_DEFAULT {24, 24, 24, 16}  // 默认左、右、上、下边距，像素
 #define BOARD_READER_MARGIN_MIN 0                     // 阅读边距下限，像素
 #define BOARD_READER_MARGIN_MAX 128                   // 阅读边距上限，像素
@@ -196,7 +196,10 @@
 #define BOARD_AP_SSID_PREFIX "Metalio"    // 文件传输热点名称前缀
 #define BOARD_WIFI_MAX_TX_POWER 48  // Wi-Fi 发射功率上限，0 不覆盖各模式原有配置，单位 0.25dBm
 
-#if CONFIG_PRODUCT_GLOBAL
+#if CONFIG_PRODUCT_GLOBAL && CONFIG_DEFAULT_LANGUAGE_ZH_TW
+#define BOARD_DEFAULT_LANGUAGE "zh-TW"  // 未保存语言偏好时的默认语言
+#define BOARD_CHAT_PROVIDER_DEFAULT 2   // 默认对话云服务：0百问、1小智、2网易
+#elif CONFIG_PRODUCT_GLOBAL
 #define BOARD_DEFAULT_LANGUAGE "en-US"  // 未保存语言偏好时的默认语言
 #define BOARD_CHAT_PROVIDER_DEFAULT 2   // 默认对话云服务：0百问、1小智、2网易
 #else

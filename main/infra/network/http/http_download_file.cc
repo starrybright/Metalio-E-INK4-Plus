@@ -122,6 +122,9 @@ bool DownloadHttpToFile(const char* url, const char* tmp_path, const char* expec
 
     http_raw->SetTimeout(kHttpTimeoutMs);
     ApiApplyCommonHeaders(http_raw);
+    // 自架伺服器（Drive 代理等）以 Device-Id＋Client-Id 雙標頭驗證裝置身分；
+    // Client-Id 為硬體亂數 UUID，不得記錄其內容。對一般公開網址多帶此標頭無妨。
+    http_raw->SetHeader("Client-Id", Board::GetInstance().GetUuid());
 
     if (!http_raw->Open("GET", url)) {
         if (gate != nullptr) {

@@ -11,6 +11,7 @@ struct SettingsLangOption {
 
 static constexpr SettingsLangOption kLangOptions[] = {
     {"zh-CN", &LangString_SETTINGS_LANG_ZH_CN},
+    {"zh-TW", &LangString_SETTINGS_LANG_ZH_TW},
     {"en-US", &LangString_SETTINGS_LANG_EN_US},
 };
 static constexpr int kLangOptionCount = sizeof(kLangOptions) / sizeof(kLangOptions[0]);

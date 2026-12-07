@@ -39,3 +39,6 @@ bool DownloadPushResource(const CloudPushResource& item, std::string& err_out,
 
 /** @brief 删除已下载的远端任务，确认文件已接收 */
 bool AckPushResourceDownloaded(const CloudPushResource& item, std::string& err_out, DownloadGate* gate = nullptr);
+
+// Drive 模式：只刪除裝置本機檔案，Drive 原檔不受影響。
+bool DeletePushResourceLocal(const CloudPushResource& item, std::string& err_out);

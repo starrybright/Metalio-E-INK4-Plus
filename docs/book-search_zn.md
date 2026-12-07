@@ -20,6 +20,8 @@
 
 词表缺失或格式无效时，键盘顶部显示对应提示及“下载”按钮；普通存储读取失败不显示下载入口。未联网时沿用当前网络状态提示，不主动连接。下载复用系统 HTTP、存储提交和电源需求，期间保网并暂停自动待机；居中弹窗显示“下载中”及百分比。取消、关闭输入、离页、手动待机或 SD 卡不可用时停止下载并清理临时文件；旧词表在新文件长度和格式校验通过前保持不变。重复点击不重复提交，取消收尾期间需等待原任务结束。成功后收起提示，下一次输入再查询候选词，不自动重查当前输入。词表清单接口由 `main/infra/network/endpoints/cloudzao_endpoints.c` 中的 `cloudzao_dictionaries_url` 管理。
 
+繁体中文（zh-TW）模式不显示下载按钮：词表缺失或无效时提示将 zh-TW 词库包放入 SD 卡（`metalio/e-ink/fonts_ime/zh-TW/pinyin-dictionary.bin`）；zh-TW 词库缺失时回退使用 zh-CN 词库。
+
 将词库包解压到 SD 卡，文件位置为 `metalio/e-ink/fonts_ime/zh-CN/pinyin-dictionary.bin`；同目录保留 `pinyin-licenses`。`fonts_ime` 按语言代码分目录，当前中文资源使用 `zh-CN`；键盘布局仍由固件提供。扩展汉字显示仍使用 `metalio/e-ink/fonts/extended-fonts.fontpack`，字形由系统 UI 字库与此补充字库共同提供。词库缺失、不可读或记录无效时会提示，已敲入的字母仍保留，可继续按原文搜索。
 
 字库负责字形，不能直接提供读音、词组或词频。词库按提供的 `misans_25_2.ef` 与 `extended-fonts.fontpack` 字符覆盖筛选，使用 pypinyin 的读音与词组数据及 wordfreq 的词频顺序，包含 41853 个有读音映射的汉字、217016 个中文词组及词组边界前缀、60000 个英文单词。它支持词库内的整词和前缀候选，不提供无限制整句解码、用户学习或联网预测；读音和候选次序不代表逐项人工校对。

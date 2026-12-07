@@ -2,6 +2,7 @@
 set(AP_FILEMAN_GZ "${CMAKE_CURRENT_BINARY_DIR}/ap_fileman.html.gz")
 set(AP_FILEMAN_JS_GZ "${CMAKE_CURRENT_BINARY_DIR}/ap_fileman.js.gz")
 set(AP_FILEMAN_EN_GZ "${CMAKE_CURRENT_BINARY_DIR}/ap_fileman_en.html.gz")
+set(AP_FILEMAN_TW_GZ "${CMAKE_CURRENT_BINARY_DIR}/ap_fileman_tw.html.gz")
 
 # 固定图标以 A1 位打包后压缩，解码缓冲随会话释放。
 file(GLOB _home_icon_pngs CONFIGURE_DEPENDS "${BOARD_ASSET_DIR}/ic_app_home_*.png"
@@ -71,7 +72,7 @@ add_custom_command(OUTPUT "${LANG_LITERALS_HEADER}"
 add_custom_target(language_literals DEPENDS "${LANG_LITERALS_HEADER}")
 add_dependencies(${COMPONENT_LIB} language_literals)
 
-add_custom_command(OUTPUT "${AP_FILEMAN_GZ}" "${AP_FILEMAN_EN_GZ}" "${AP_FILEMAN_JS_GZ}"
+add_custom_command(OUTPUT "${AP_FILEMAN_GZ}" "${AP_FILEMAN_EN_GZ}" "${AP_FILEMAN_TW_GZ}" "${AP_FILEMAN_JS_GZ}"
     COMMAND "${PYTHON}" "${PROJECT_DIR}/tools/assets/pack_ap_fileman.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/cloud/ap/fileman.html"
         "${CMAKE_CURRENT_BINARY_DIR}"
@@ -84,6 +85,7 @@ add_custom_command(OUTPUT "${AP_FILEMAN_GZ}" "${AP_FILEMAN_EN_GZ}" "${AP_FILEMAN
 
 target_add_binary_data(${COMPONENT_LIB} "${AP_FILEMAN_GZ}" BINARY)
 target_add_binary_data(${COMPONENT_LIB} "${AP_FILEMAN_EN_GZ}" BINARY)
+target_add_binary_data(${COMPONENT_LIB} "${AP_FILEMAN_TW_GZ}" BINARY)
 target_add_binary_data(${COMPONENT_LIB} "${AP_FILEMAN_JS_GZ}" BINARY)
 
 # 中英文页面共用同一份标识图片。

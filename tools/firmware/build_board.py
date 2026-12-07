@@ -22,15 +22,16 @@ def board_target(defaults):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("board", help="470, 397, or a board directory name; append -global for Global")
+    parser.add_argument("board", help="470, 397, or a board directory name; append -global for Global, -tw for Taiwan (Global with zh-TW default)")
     parser.add_argument("action", choices=["build", "reconfigure", "menuconfig"], nargs="?", default="build")
     parser.add_argument("--build-dir", type=Path)
     args = parser.parse_args()
     idf = os.environ.get("IDF_PATH")
     if not idf or not (Path(idf) / "tools/idf.py").is_file():
         parser.error("Activate ESP-IDF 6.1 before running this command")
-    international = args.board.endswith("-global")
-    name = args.board[:-7] if international else args.board
+    taiwan = args.board.endswith("-tw")
+    international = taiwan or args.board.endswith("-global")
+    name = args.board[:-3] if taiwan else (args.board[:-7] if international else args.board)
     directory = ALIASES.get(name, name)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", directory):
         parser.error("Invalid board directory name")
@@ -63,6 +64,8 @@ def main():
                             else "# CONFIG_" + choice + " is not set\n" for choice in choices)
     selected_text += ("CONFIG_PRODUCT_GLOBAL=y\n# CONFIG_PRODUCT_DOMESTIC is not set\n" if international
                       else "CONFIG_PRODUCT_DOMESTIC=y\n# CONFIG_PRODUCT_GLOBAL is not set\n")
+    selected_text += ("CONFIG_DEFAULT_LANGUAGE_ZH_TW=y\n" if taiwan
+                      else "# CONFIG_DEFAULT_LANGUAGE_ZH_TW is not set\n")
     if not selected_defaults.exists() or selected_defaults.read_text(encoding="utf-8") != selected_text:
         selected_defaults.write_text(selected_text, encoding="utf-8")
     defaults.append(selected_defaults)

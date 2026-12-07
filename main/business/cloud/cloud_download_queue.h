@@ -39,6 +39,9 @@ public:
 
     /** @brief 发布当前任务的落盘与回执结果，取消不覆盖已落盘结果 */
     void Finish(bool saved, bool acknowledged, const char* error);
+    // Drive 模式：本機已有檔案時標記為已下載；本機刪除後回到可下載狀態。
+    void MarkDownloaded(size_t index);
+    void MarkRemoved(size_t index);
 
     /** @brief 获取只由 UI 调度线程访问的条目状态 */
     const CloudDownloadEntry& Entry(size_t index) const;

@@ -253,11 +253,11 @@ bool Application::Start() try {
     // 开机未连上：勿 EnsureNetworkReady 再空等（会硬占网续扫）
     // 配网 SoftAP / 4G 未真正上网时 IsNetworkReady=false，一律跳过联网任务
     if (board.IsNetworkReady() && !board.IsWifiConfigMode()) {
-        if (ApiHasHost()) {
+        if (ChecklistServiceConfigured()) {
             ChecklistSyncCache();
             // 全库上报依赖完整扫描，按需目录浏览不在开机触发该操作。
         } else {
-            ESP_LOGI(TAG, "skip boot checklist: cloud endpoints blank");
+            ESP_LOGI(TAG, "skip boot checklist: checklist service not configured");
         }
     } else {
         ESP_LOGW(TAG, "skip boot checklist/book sync: network not ready");

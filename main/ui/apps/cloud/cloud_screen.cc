@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <sys/stat.h>
 #include <new>
 #include <string>
 #include <utility>
@@ -24,16 +25,15 @@
 #include "ui/common/widgets/screen_options.h"
 #include "ui/common/runtime/modal.h"
 #include "business/cloud/cloud_resource_service.h"
+#include "boards/common/storage/sd_access.h"
 #include "business/cloud/cloud_download_queue.h"
 #include "ui/common/drawing/rendering/home_icon_source.h"
-#include "business/yunxin_binding/yunxin_binding.h"
 #include "wifi_station.h"
 #include "assets/lang_network.h"
 #include "boards/common/board/board.h"
 #include "boards/common/board/dual_network_board.h"
 #include "business/transfer/ap_transfer.h"
 #include "business/transfer/transfer_session.h"
-#include "ui/common/widgets/binding_panel.h"
 #include "ui/common/widgets/ui_qrcode.h"
 #include "ui/apps/settings/network/network_screen.h"
 #include "ui/apps/cloud/usb/cloud_usb_panel.h"
@@ -115,6 +115,8 @@ struct CloudPageState {
         lv_obj_t* screen = nullptr;
         lv_obj_t* list_body = nullptr;
         lv_obj_t* footer = nullptr;  // 框内刷新底栏
+        lv_obj_t* sync_btn = nullptr;
+        lv_obj_t* multi_bar = nullptr;  // Drive 多選操作列
         lv_obj_t* page_lbl = nullptr;          // 贴底，对齐壁纸页码
         lv_obj_t* radio_status_lbl = nullptr;  // 贴底：AP打开中 / WiFi连接中 / 失败原因
         lv_obj_t* tab_btns[kTabCount] = {};
@@ -148,6 +150,8 @@ struct CloudPageState {
         bool fetch_done = false;
         bool refresh_pending = false; // 旧请求结束后重新获取完整列表
         std::string error;
+        bool multi = false;               // Drive 多選模式（長按進入）
+        std::vector<char> selected;       // 與 items 對齊
     } data;
 
     struct Xfer {
@@ -171,6 +175,12 @@ static void ScheduleUserCloudSync();
 static void OnTabClicked(lv_event_t* e);
 static lv_obj_t* MakeTabBtn(lv_obj_t* parent, const char* text, int tab);
 static void OnSyncClicked(lv_event_t* e);
+static void OnMultiCancel(lv_event_t* e);
+static void OnMultiSelectAll(lv_event_t* e);
+static void OnMultiDelete(lv_event_t* e);
+static void OnMultiDownload(lv_event_t* e);
+static void Cloud_OnRowLongPressed(lv_event_t* e);
+static void Cloud_OnRowClicked(lv_event_t* e);
 static void BuildCloudMainChrome(lv_obj_t* scr, lv_coord_t status_height);
 static void EnterCloudMode(int mode);
 static void CloudRadioAbandon();
@@ -181,6 +191,10 @@ static void CloseDialog();
 static void ShowSaveConflictDialog(int cloud_index);
 static void ShowStorageErrorDialog();
 static void ScheduleCloudFetch();
+static void RefreshFooterMode();
+static void ShowObj(lv_obj_t* obj, bool on);
+static int SelectedCount();
+static bool LocalFileExists(const CloudPushResource& item);
 static void ApplyCloudFetchResult(CloudResourceRequest& result);
 static lv_obj_t* FindListRow(int index);
 static bool ItemMatchesTab(const CloudPushResource& item, int tab);
@@ -387,9 +401,48 @@ static lv_obj_t* FindListRow(int index) {
     return nullptr;
 }
 
+static bool LocalFileExists(const CloudPushResource& item) {
+    const std::string path = item.LocalPath();
+    if (path.empty()) {
+        return false;
+    }
+    SdAccessTransaction transaction;
+    if (!transaction) {
+        return false;
+    }
+    struct stat info {};
+    return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode);
+}
+
+static int SelectedCount() {
+    int count = 0;
+    for (char flag : s_cloud.data.selected) {
+        if (flag) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+static void RefreshFooterMode() {
+    auto& st = s_cloud;
+    ShowObj(st.chrome.sync_btn, !st.data.multi);
+    ShowObj(st.chrome.multi_bar, st.data.multi);
+    if (st.data.multi) {
+        char text[64];
+        std::snprintf(text, sizeof(text), LangString_CLOUD_SELECTED_FMT, SelectedCount());
+        if (st.chrome.status_lbl != nullptr) {
+            lv_label_set_text(st.chrome.status_lbl, text);
+            lv_obj_clear_flag(st.chrome.status_lbl, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        RefreshDownloadSummary();
+    }
+}
+
 static void RefreshDownloadSummary() {
     auto& st = s_cloud;
-    if (!st.chrome.status_lbl) {
+    if (!st.chrome.status_lbl || st.data.multi) {
         return;
     }
     char text[96] = {};
@@ -423,6 +476,15 @@ static lv_coord_t DownloadButtonWidth() {
 
 static void UpdateDownloadButton(lv_obj_t* button, int index) {
     auto& st = s_cloud;
+    if (st.data.multi) {
+        lv_obj_t* label = lv_obj_get_child(button, 0);
+        const bool on = index >= 0 && index < static_cast<int>(st.data.selected.size()) &&
+                        st.data.selected[static_cast<size_t>(index)] != 0;
+        lv_label_set_text(label, on ? "\xE2\x9C\x93" : "");
+        lv_obj_center(label);
+        lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+        return;
+    }
     const auto& entry = st.downloads.Entry(index);
     const char* text = LangString_CLOUD_DOWNLOAD;
     char progress[16];
@@ -502,7 +564,9 @@ static lv_obj_t* CreateResourceRow(lv_obj_t* parent, const CloudPushResource& it
     lv_obj_set_style_pad_hor(row, kRowPad, 0);
     lv_obj_set_style_pad_ver(row, 6, 0);
     lv_obj_set_style_layout(row, LV_LAYOUT_NONE, 0);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(row, Cloud_OnRowLongPressed, LV_EVENT_LONG_PRESSED, nullptr);
+    lv_obj_add_event_cb(row, Cloud_OnRowClicked, LV_EVENT_CLICKED, nullptr);
     Cloud_DisableScroll(row);
     lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<intptr_t>(index)));
     lv_obj_t* icon_box = lv_obj_create(row);
@@ -779,7 +843,7 @@ static void ShowStorageErrorDialog() {
 
 static void ScheduleCloudFetch() {
     auto& state = s_cloud;
-    if (!ScreenAlive() || state.data.mode != kCloudModeApp || YunxinBinding::NeedsBinding() || state.request) {
+    if (!ScreenAlive() || state.data.mode != kCloudModeApp || state.request) {
         return;
     }
     if (CloudResourcesBusy()) {
@@ -806,6 +870,16 @@ static void ApplyCloudFetchResult(CloudResourceRequest& result) try {
     }
     state.downloads.Reset(result.items.size());
     state.data.items = std::move(result.items);
+    // Drive 是書庫清單而非待辦佇列：不自動下載全部，只標記本機已存在的檔案。
+    state.downloads.Stop();
+    for (size_t i = 0; i < state.data.items.size(); ++i) {
+        if (LocalFileExists(state.data.items[i])) {
+            state.downloads.MarkDownloaded(i);
+        }
+    }
+    state.data.selected.assign(state.data.items.size(), 0);
+    state.data.multi = false;
+    RefreshFooterMode();
     state.data.page = 0;
     state.data.error = result.failed ? (result.error[0] ? result.error : LangString_CLOUD_SYNC_FAIL) : "";
     state.data.fetch_done = true;
@@ -884,9 +958,116 @@ static void StartResourceDownload(int index, CloudSaveChoice choice) try {
     ScreenShowToast(LangString_COMMON_MEMORY_RETRY);
 }
 
+static void ExitMultiMode() {
+    auto& st = s_cloud;
+    st.data.multi = false;
+    std::fill(st.data.selected.begin(), st.data.selected.end(), 0);
+    RefreshFooterMode();
+    RenderListPage();
+}
+
+static void Cloud_OnRowLongPressed(lv_event_t* e) {
+    auto& st = s_cloud;
+    if (st.data.mode != kCloudModeApp || st.data.multi || st.dialogs.dialog_mask) {
+        return;
+    }
+    const int index = static_cast<int>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(e))));
+    if (index < 0 || index >= static_cast<int>(st.data.selected.size())) {
+        return;
+    }
+    st.data.multi = true;
+    st.data.selected[static_cast<size_t>(index)] = 1;
+    RefreshFooterMode();
+    RenderListPage();
+}
+
+static void Cloud_OnRowClicked(lv_event_t* e) {
+    auto& st = s_cloud;
+    if (!st.data.multi) {
+        return;
+    }
+    const int index = static_cast<int>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(e))));
+    if (index < 0 || index >= static_cast<int>(st.data.selected.size())) {
+        return;
+    }
+    auto& flag = st.data.selected[static_cast<size_t>(index)];
+    flag = flag ? 0 : 1;
+    RefreshDownloadRows();
+    RefreshFooterMode();
+}
+
+static void OnMultiCancel(lv_event_t* /*e*/) {
+    ExitMultiMode();
+}
+
+static void OnMultiSelectAll(lv_event_t* /*e*/) {
+    auto& st = s_cloud;
+    const bool all = SelectedCount() == static_cast<int>(st.data.selected.size());
+    std::fill(st.data.selected.begin(), st.data.selected.end(), all ? 0 : 1);
+    RefreshDownloadRows();
+    RefreshFooterMode();
+}
+
+static void OnMultiDelete(lv_event_t* /*e*/) {
+    auto& st = s_cloud;
+    if (SelectedCount() == 0) {
+        ScreenShowToast(LangString_CLOUD_SELECT_FIRST);
+        return;
+    }
+    int removed = 0;
+    bool failed = false;
+    for (size_t i = 0; i < st.data.items.size(); ++i) {
+        if (!st.data.selected[i] || !LocalFileExists(st.data.items[i])) {
+            continue;
+        }
+        std::string error;
+        if (DeletePushResourceLocal(st.data.items[i], error)) {
+            st.downloads.MarkRemoved(i);
+            ++removed;
+        } else {
+            failed = true;
+        }
+    }
+    ExitMultiMode();
+    if (removed == 0 && !failed) {
+        ScreenShowToast(LangString_CLOUD_NOT_DOWNLOADED);
+    } else if (failed) {
+        ScreenShowToast(LangString_CLOUD_DELETE_FAIL);
+    } else {
+        char text[96];
+        std::snprintf(text, sizeof(text), LangString_CLOUD_LOCAL_REMOVED_N_FMT, removed);
+        ScreenShowToast(text);
+    }
+}
+
+static void OnMultiDownload(lv_event_t* /*e*/) {
+    auto& st = s_cloud;
+    if (SelectedCount() == 0) {
+        ScreenShowToast(LangString_CLOUD_SELECT_FIRST);
+        return;
+    }
+    for (size_t i = 0; i < st.data.items.size(); ++i) {
+        if (st.data.selected[i]) {
+            st.downloads.Enqueue(i);
+        }
+    }
+    ExitMultiMode();
+    StartNextCloudDownload();
+    RefreshDownloadRows();
+}
+
 static void Cloud_OnDownloadClicked(lv_event_t* e) {
     auto& state = s_cloud;
     const int index = static_cast<int>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(e))));
+    if (state.data.multi) {
+        if (index >= 0 && index < static_cast<int>(state.data.selected.size())) {
+            auto& flag = state.data.selected[static_cast<size_t>(index)];
+            flag = flag ? 0 : 1;
+            RefreshDownloadRows();
+            RefreshFooterMode();
+        }
+        return;
+    }
     if (SyncBusy() || state.data.refresh_pending || state.dialogs.dialog_mask) {
         return;
     }
@@ -995,30 +1176,8 @@ static void ShowAppBody(bool on) {
 }
 
 static bool ShowBindingPanel() {
-    auto& st = s_cloud;
-    if (st.data.mode != kCloudModeApp || !YunxinBinding::NeedsBinding()) {
-        return false;
-    }
-    ShowAppBody(false);
-    ShowObj(st.chrome.radio_status_lbl, false);
-    if (!st.chrome.binding_panel) {
-        st.chrome.binding_panel = YunxinBindingCreatePanel(st.chrome.list_frame, []() {
-            auto& st = s_cloud;
-            st.chrome.binding_panel = nullptr;
-            if (!ScreenAlive() || st.data.mode != kCloudModeApp) {
-                return;
-            }
-            ShowAppBody(true);
-            ScheduleUserCloudSync();
-        });
-        if (!st.chrome.binding_panel) {
-            if (!YunxinBinding::NeedsBinding()) {
-                return false;
-            }
-            ScreenShowToast(LangString_COMMON_MEMORY_RETRY);
-        }
-    }
-    return true;
+    // Drive 模式不需要 Yunxin 綁定，永遠不顯示綁定面板。
+    return false;
 }
 
 static void FitApPanel() {
@@ -1197,6 +1356,9 @@ static void EnterCloudMode(int mode) {
     if (prev != mode && prev == kCloudModeApp) {
         RequestStopTransfer();
         st.data.fetch_done = false;
+        st.data.multi = false;
+        std::fill(st.data.selected.begin(), st.data.selected.end(), 0);
+        RefreshFooterMode();
     }
     if (prev == kCloudModeWifi) {
         NetworkScreen::CloseTransfer();
@@ -1483,6 +1645,7 @@ static void BuildCloudMainChrome(lv_obj_t* scr, lv_coord_t status_height) {
 
     // 分割线与居中的刷新入口
     lv_obj_t* sync_btn = lv_obj_create(footer);
+    st.chrome.sync_btn = sync_btn;
     lv_obj_remove_style_all(sync_btn);
     lv_obj_set_width(sync_btn, lv_pct(100));
     lv_obj_set_height(sync_btn, lv_pct(100));
@@ -1511,6 +1674,40 @@ static void BuildCloudMainChrome(lv_obj_t* scr, lv_coord_t status_height) {
     lv_obj_set_style_text_font(sync_lbl, UiFont(), 0);
     lv_obj_set_style_text_color(sync_lbl, UiColorForeground(), 0);
     lv_obj_clear_flag(sync_lbl, LV_OBJ_FLAG_CLICKABLE);
+
+    // Drive 多選操作列：長按清單列進入，取代刷新底欄
+    lv_obj_t* multi_bar = lv_obj_create(footer);
+    st.chrome.multi_bar = multi_bar;
+    lv_obj_remove_style_all(multi_bar);
+    lv_obj_set_width(multi_bar, lv_pct(100));
+    lv_obj_set_height(multi_bar, lv_pct(100));
+    lv_obj_set_style_bg_opa(multi_bar, LV_OPA_TRANSP, 0);
+    lv_obj_set_flex_flow(multi_bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(multi_bar, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    Cloud_DisableScroll(multi_bar);
+    lv_obj_clear_flag(multi_bar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(multi_bar, LV_OBJ_FLAG_HIDDEN);
+    auto make_multi_action = [](lv_obj_t* parent, const char* text, lv_event_cb_t cb) {
+        lv_obj_t* btn = lv_obj_create(parent);
+        lv_obj_remove_style_all(btn);
+        lv_obj_set_flex_grow(btn, 1);
+        lv_obj_set_height(btn, lv_pct(100));
+        lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+        Cloud_DisableScroll(btn);
+        lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+        HapticAttachClick(btn);
+        lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, nullptr);
+        lv_obj_t* lbl = lv_label_create(btn);
+        lv_label_set_text(lbl, text);
+        lv_obj_set_style_text_font(lbl, UiFont(), 0);
+        lv_obj_set_style_text_color(lbl, UiColorForeground(), 0);
+        lv_obj_center(lbl);
+        lv_obj_clear_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
+    };
+    make_multi_action(multi_bar, LangString_COMMON_CANCEL, OnMultiCancel);
+    make_multi_action(multi_bar, LangString_COMMON_SELECT_ALL, OnMultiSelectAll);
+    make_multi_action(multi_bar, LangString_COMMON_DELETE, OnMultiDelete);
+    make_multi_action(multi_bar, LangString_CLOUD_DOWNLOAD, OnMultiDownload);
 
     // 页码贴底，对齐壁纸页
     st.chrome.page_lbl = lv_label_create(scr);
