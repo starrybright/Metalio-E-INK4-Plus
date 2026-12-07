@@ -58,6 +58,7 @@ enum class SettingsTab : int {
     kPower = 4,
     kFrontlight = 5,
     kConversation = 6,
+    kPerson = 17,  // 對話與記憶（分人記憶人員管理）
     kBluetooth = 7,
     kPager = 12,  // BLE 翻页器
     kKeys = 13,   // 按键与手势
@@ -90,6 +91,7 @@ static constexpr SettingsTabEntry kTabs[] = {
     {SettingsTab::kPower, &LangString_SETTINGS_TAB_POWER, SettingsPowerTab_Build, SettingsPowerTab_Reset},
     {SettingsTab::kFrontlight, &LangString_SETTINGS_TAB_FRONTLIGHT, SettingsFrontlightTab_Build, SettingsFrontlightTab_Reset},
     {SettingsTab::kConversation, &LangString_SETTINGS_TAB_CONVERSATION, SettingsConversationTab_Build, SettingsConversationTab_Reset},
+    {SettingsTab::kPerson, &LangString_SETTINGS_TAB_PERSON, SettingsPersonTab_Build, SettingsPersonTab_Reset},
     {SettingsTab::kBluetooth, &LangString_SETTINGS_TAB_BLUETOOTH, BluetoothScreen::BuildInto, BluetoothScreen::ResetUi},
     {SettingsTab::kPager, &LangString_SETTINGS_PAGER, SettingsPagerTab_Build, SettingsPagerTab_Reset},
     {SettingsTab::kKeys, &s_keys_tab_name, SettingsKeysBuild, nullptr},

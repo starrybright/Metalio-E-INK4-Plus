@@ -10,6 +10,7 @@
 #include "boards/common/board/board.h"
 #include "business/conversation/activation_polling.h"
 #include "business/conversation/chat_cloud.h"
+#include "business/conversation/person_store.h"
 #include "sysmgmt/audio/audio_runtime.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "infra/platform/system_info.h"
@@ -48,6 +49,10 @@ void ConversationController::EnsureProtocolReady() {
         return;
     }
     if (protocol_) {
+        // 通道未開時同步最新人員；通道已開的人員切換走 Stop→Start 重建，不在此變更。
+        if (!protocol_->IsAudioChannelOpened()) {
+            protocol_->SetPersonId(PersonStore::GetInstance().CurrentProtocolPersonId());
+        }
         return;
     }
     // Activation is checked during startup/background retries, never on chat entry.
@@ -73,6 +78,8 @@ void ConversationController::EnsureProtocolReady() {
     } else {
         protocol_ = std::make_unique<WebsocketProtocol>(ChatCloudConfiguration(SystemInfo::GetMacAddress()));
     }
+    // 分人記憶：連線前注入目前人員（標頭＋hello 雙路徑由協定層送出）。
+    protocol_->SetPersonId(PersonStore::GetInstance().CurrentProtocolPersonId());
 
     const auto generation = requests_.Generation();
     const auto current_session = [this, generation]() {

@@ -46,6 +46,13 @@ public:
     /** @brief 使旧会话及照片请求失效，并请求串行收尾 */
     void StopSession();
 
+    /**
+     * @brief 切換對話人員：更新目前人員並以新 person_id 重建工作階段。
+     * 舊工作階段先收尾（伺服器據此保存舊人員記憶），再以新人員連線；
+     * person_id 為人員 ID 或 "guest"。僅在對話畫面使用。
+     */
+    void SwitchPerson(const std::string& person_id);
+
     /** @brief 请求开始聆听，不在调用线程访问协议 */
     void StartListening();
 

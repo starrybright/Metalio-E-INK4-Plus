@@ -23,6 +23,10 @@ bool Protocol::BuildHelloMessage(int version, const char* transport, std::string
     if (!features || !cJSON_AddBoolToObject(features, "mcp", true)) {
         return failed();
     }
+    // 分人記憶：人員 ID 僅在首輪對話前由伺服器讀取；未設定時省略欄位保持相容。
+    if (!person_id_.empty() && !cJSON_AddStringToObject(root.get(), "person_id", person_id_.c_str())) {
+        return failed();
+    }
     auto* audio_params = cJSON_AddObjectToObject(root.get(), "audio_params");
     if (!audio_params || !cJSON_AddStringToObject(audio_params, "format", "opus") ||
         !cJSON_AddNumberToObject(audio_params, "sample_rate", 16000) ||

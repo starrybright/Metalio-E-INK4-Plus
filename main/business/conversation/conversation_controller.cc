@@ -19,6 +19,7 @@
 #include "boards/common/audio/bluetooth/bluetooth_audio.h"
 #include "boards/common/board/board.h"
 #include "business/conversation/chat_cloud.h"
+#include "business/conversation/person_store.h"
 #include "business/conversation/activation_polling.h"
 #include "business/yunxin_binding/yunxin_binding.h"
 #include "sysmgmt/audio/audio_runtime.h"
@@ -130,6 +131,14 @@ void ConversationController::StartSession(bool enter_listening) {
 void ConversationController::StopSession() {
     requests_.Cancel();
     PostEvents(MAIN_EVENT_STOP_VOICE);
+}
+
+void ConversationController::SwitchPerson(const std::string& person_id) {
+    PersonStore::GetInstance().SelectCurrent(person_id);
+    // 先收尾舊工作階段再啟新代次：DispatchVoiceEvents 依序處理 STOP→PREPARE，
+    // 新協定在 EnsureProtocolReady 以新 person_id 建立。
+    StopSession();
+    StartSession(false);
 }
 
 void ConversationController::StartListening() {

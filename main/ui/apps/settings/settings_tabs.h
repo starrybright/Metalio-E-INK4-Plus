@@ -38,6 +38,12 @@ void SettingsPowerTab_Build(lv_obj_t* page);
 /** @brief 重置电源页 UI 指针 */
 void SettingsPowerTab_Reset();
 
+/** @brief 建置設定＞對話與記憶頁（人員清單、預設對話、訪客模式） */
+void SettingsPersonTab_Build(lv_obj_t* page);
+
+/** @brief 重置對話與記憶頁 UI 指標並關閉覆蓋層 */
+void SettingsPersonTab_Reset();
+
 /** @brief 构建设置→主题页选项 */
 void SettingsThemeTab_Build(lv_obj_t* page);
 

@@ -14,6 +14,7 @@
 #include "ui/apps/assistant/assistant_flow.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
 #include "ui/apps/assistant/assistant_ingest.h"
+#include "ui/apps/assistant/assistant_person.h"
 #include "ui/apps/assistant/assistant_paginate.h"
 #include "ui/apps/assistant/assistant_ptt.h"
 #include "ui/apps/assistant/assistant_render.h"
@@ -107,7 +108,8 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
             return;
         }
         ChecklistSubmit(ChecklistOperation::Refresh);
-        ConversationController::GetInstance().StartSession(hold_through);
+        // 分人記憶：先解析人員（每次詢問時先選人），再啟動工作階段。
+        AssistantPerson_OnScreenLoaded(hold_through);
         Assistant_ApplyPttWave(Assistant_IsPttWaveWanted());
     } else if (code == LV_EVENT_SCREEN_UNLOADED) {
         ESP_LOGD(TAG, "leave -> schedule voice session stop (keep session RAM)");
@@ -120,6 +122,7 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
         Assistant_State().stream.coalesce_pending = false;
         Assistant_State().stream.coalesce_buf.clear();
         VkPageRepeatStop();
+        AssistantPerson_OnScreenUnloaded();
         Assistant_StopPttWaveAnim();
         ScreenPaintCoalesceReset(&Assistant_State().stream.page_paint);
         a2ui_set_host(nullptr);
@@ -287,7 +290,9 @@ lv_obj_t* AssistantScreen::Create() {
     // 顶栏与其它 App 共用 ScreenCreateStatusBar（25@2），勿用会话 30px 字
     EpdStatusBar status = ScreenCreateStatusBar(scr);
     const lv_coord_t header_h = status.height;
-    const lv_coord_t body_h = LV_VER_RES - header_h - kFooterH - kPageIndicatorH;
+    // 分人記憶人員列佔狀態欄下方一列，正文高度相應扣除（不覆蓋既有元素）。
+    const lv_coord_t person_strip_h = kAssistantPersonStripH;
+    const lv_coord_t body_h = LV_VER_RES - header_h - person_strip_h - kFooterH - kPageIndicatorH;
     Assistant_State().layout.viewport_w = LV_HOR_RES - kContentPadX * 2;
     Assistant_State().layout.viewport_h = body_h - kContentPadY * 2;
     if (Assistant_State().layout.viewport_h < Assistant_FontLineHeight(ui_font)) {
@@ -295,8 +300,8 @@ lv_obj_t* AssistantScreen::Create() {
     }
 
     lv_obj_t* container = lv_obj_create(scr);
-    lv_obj_set_size(container, LV_HOR_RES, LV_VER_RES - header_h);
-    lv_obj_align(container, LV_ALIGN_TOP_MID, 0, header_h);
+    lv_obj_set_size(container, LV_HOR_RES, LV_VER_RES - header_h - person_strip_h);
+    lv_obj_align(container, LV_ALIGN_TOP_MID, 0, header_h + person_strip_h);
     lv_obj_set_style_radius(container, 0, 0);
     lv_obj_set_style_pad_all(container, 0, 0);
     lv_obj_set_style_border_width(container, 0, 0);
@@ -318,10 +323,11 @@ lv_obj_t* AssistantScreen::Create() {
     lv_obj_clear_flag(content, LV_OBJ_FLAG_CLICKABLE);
     Assistant_DisableScroll(content);
 
-    // 空会话页由 LVGL 控件绘制，状态栏保持在最上层。
+    // 空会话页由 LVGL 控件绘制，状态栏保持在最上层；範圍避開人員列。
     lv_obj_t* idle_hint = lv_obj_create(scr);
     lv_obj_remove_style_all(idle_hint);
-    lv_obj_set_size(idle_hint, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_size(idle_hint, LV_HOR_RES, LV_VER_RES - header_h - person_strip_h);
+    lv_obj_set_pos(idle_hint, 0, header_h + person_strip_h);
     lv_obj_add_flag(idle_hint, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(idle_hint, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
     Assistant_BuildIdleHint(idle_hint);
@@ -337,11 +343,14 @@ lv_obj_t* AssistantScreen::Create() {
     lv_obj_align(ptt_wave, LV_ALIGN_TOP_MID, 0, (header_h - Assistant_State().ptt.ptt_wave_max_h) / 2);
     lv_obj_add_flag(ptt_wave, LV_OBJ_FLAG_HIDDEN);
 
+    // 分人記憶人員列（狀態欄正下方，點按開選人覆蓋層）。
+    AssistantPerson_BuildStrip(scr, header_h);
+
     // 正文透明层只翻页，覆盖欢迎页但不覆盖顶栏或底栏。
     auto* page_hit = lv_obj_create(scr);
     lv_obj_remove_style_all(page_hit);
     lv_obj_set_size(page_hit, LV_HOR_RES, body_h);
-    lv_obj_set_pos(page_hit, 0, header_h);
+    lv_obj_set_pos(page_hit, 0, header_h + person_strip_h);
     lv_obj_add_flag(page_hit, LV_OBJ_FLAG_CLICKABLE);
     Assistant_DisableScroll(page_hit);
     HapticAttachClick(page_hit);
@@ -553,7 +562,7 @@ lv_obj_t* AssistantScreen::Create() {
     }});
     if (auto* binding = YunxinBindingCreatePanel(scr)) {
         lv_obj_set_size(binding, LV_HOR_RES, body_h);
-        lv_obj_set_pos(binding, 0, header_h);
+        lv_obj_set_pos(binding, 0, header_h + person_strip_h);
     }
     FirmwareMemoryCheckpoint("assistant-screen-ready");
     return scr;
