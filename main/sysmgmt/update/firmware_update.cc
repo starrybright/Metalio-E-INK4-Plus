@@ -101,6 +101,36 @@ static bool FirmwareVersionIsNewer(const std::string& current, const std::string
     return true;
 }
 
+// 推送工具只收到下載 URL；伺服器檔名慣例為 {model}_{version}.bin，
+// 由檔名取出新版號，讓推送確認對話方塊能顯示「目前 → 新版」。
+// 解析失敗回傳 false，呼叫端維持舊文案（不顯示新版號）。
+static bool ExtractVersionFromFirmwareUrl(const std::string& url, std::string& version_out) {
+    std::string path = url;
+    const size_t query = path.find_first_of("?#");
+    if (query != std::string::npos) {
+        path.resize(query);
+    }
+    const size_t slash = path.rfind('/');
+    const std::string filename = slash == std::string::npos ? path : path.substr(slash + 1);
+    static constexpr const char* kBinSuffix = ".bin";
+    constexpr size_t kBinSuffixLen = 4;
+    if (filename.size() <= kBinSuffixLen ||
+        filename.compare(filename.size() - kBinSuffixLen, kBinSuffixLen, kBinSuffix) != 0) {
+        return false;
+    }
+    const std::string stem = filename.substr(0, filename.size() - kBinSuffixLen);
+    const size_t underscore = stem.rfind('_');
+    if (underscore == std::string::npos || underscore + 1 >= stem.size()) {
+        return false;
+    }
+    const std::string candidate = stem.substr(underscore + 1);
+    if (!IsValidFirmwareVersion(candidate)) {
+        return false;
+    }
+    version_out = candidate;
+    return true;
+}
+
 FirmwareUpdate& FirmwareUpdate::GetInstance() {
     static FirmwareUpdate instance;
     return instance;
@@ -287,7 +317,11 @@ bool FirmwareUpdate::SetManualConfirmRequired(bool required) {
 }
 
 bool FirmwareUpdate::RequestManual(const std::string& url) {
-    return RequestFromUrl(url, esp_app_get_description()->version, LangString_OTA_MANUAL, true);
+    std::string next;
+    if (!ExtractVersionFromFirmwareUrl(url, next)) {
+        next = LangString_OTA_MANUAL;
+    }
+    return RequestFromUrl(url, esp_app_get_description()->version, next, true);
 }
 
 bool FirmwareUpdate::RequestFromUrl(const std::string& url, const std::string& current, const std::string& next,
