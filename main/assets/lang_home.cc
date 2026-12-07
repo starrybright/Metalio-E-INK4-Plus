@@ -290,9 +290,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TRANSFER_MEMORY, "设备内存不足，上传已停止，原文件保留；请稍后重试",                                                                                                                 \
       "Not enough memory. Upload stopped; the original file is preserved. Try again shortly.", "裝置記憶體不足，上傳已停止，原檔案保留；請稍後重試")                                                                                             \
     X(STORAGE_RESTART_REQUIRED, "内存卡状态异常，请重启设备后再试",                                                                                                                        \
-      "SD card error. Restart the device and try again.", "記憶體卡狀態異常，請重新啟動裝置後再試")                                                                                                                                  \
+      "SD card error. Restart the device and try again.", "記憶卡狀態異常，請重新啟動裝置後再試")                                                                                                                                  \
     X(TRANSFER_WRITE_FAILED, "SD 卡写入失败，原文件保留；请检查内存卡后重试",                                                                                                              \
-      "SD card write failed. The original file is preserved. Check the card and retry.", "SD 卡寫入失敗，原檔案保留；請檢查記憶體卡後重試")                                                                                                   \
+      "SD card write failed. The original file is preserved. Check the card and retry.", "SD 卡寫入失敗，原檔案保留；請檢查記憶卡後重試")                                                                                                   \
     X(TRANSFER_DISCONNECTED, "连接中断，未提交的文件已清理，原文件保留",                                                                                                                   \
       "Disconnected. Uncommitted files were removed; the original file is preserved.", "連線中斷，未提交的檔案已清理，原檔案保留")                                                                                                     \
     X(TRANSFER_UPLOAD_BUSY, "已有上传在进行，请稍后重试", "An upload is in progress. Try again shortly.", "已有上傳在進行，請稍後重試")                                                                                  \
@@ -829,9 +829,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_CONV_XZ_URL_INVALID, "地址无效：须以 http:// 或 https:// 开头且包含主机", "Invalid address: it must start with http:// or https:// and include a host", "位址無效：須以 http:// 或 https:// 開頭且包含主機")                                                                                                                                \
     X(SETTINGS_CONV_XZ_URL_CONFIRM_FMT, "保存后设备将重启并连接：\n%s\n是否继续？", "The device will restart and connect to:\n%s\nContinue?", "儲存後裝置將重新啟動並連線：\n%s\n是否繼續？")                                                                                                                                \
     X(SETTINGS_CONV_XZ_URL_CONFIRM, "确认保存", "Save", "確認儲存")                                                                                                                                \
-    X(SETTINGS_STORAGE_PC_BUSY, "内存卡：电脑占用中", "SD: in use by PC", "記憶體卡：電腦佔用中")                                                                                                                  \
-    X(SETTINGS_STORAGE_INSERTED, "内存卡：已插入", "SD: inserted", "記憶體卡：已插入")                                                                                                                         \
-    X(SETTINGS_STORAGE_MISSING, "内存卡：未检测到", "SD: not detected", "記憶體卡：未偵測到")                                                                                                                    \
+    X(SETTINGS_STORAGE_PC_BUSY, "内存卡：电脑占用中", "SD: in use by PC", "記憶卡：電腦佔用中")                                                                                                                  \
+    X(SETTINGS_STORAGE_INSERTED, "内存卡：已插入", "SD: inserted", "記憶卡：已插入")                                                                                                                         \
+    X(SETTINGS_STORAGE_MISSING, "内存卡：未检测到", "SD: not detected", "記憶卡：未偵測到")                                                                                                                    \
     X(SETTINGS_STORAGE_CAP_DASH, "容量：—", "Capacity: —", "容量：—")                                                                                                                                 \
     X(SETTINGS_STORAGE_CAP_EXPORT, "容量：导出中，停用后可查看", "Capacity: exporting; disable to view", "容量：匯出中，停用後可檢視")                                                                                   \
     X(SETTINGS_STORAGE_CAP_FMT, "已用 %.1fGB / 总计 %.1fGB", "Used %.1fGB / Total %.1fGB", "已用 %.1fGB / 總計 %.1fGB")                                                                                                          \
@@ -852,8 +852,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
       "Enable failed — check USB cable and retry", "啟用失敗，請檢查 USB 線並重試")                                                                                                                                         \
     X(SETTINGS_STORAGE_USB_HINT_DISABLE_FAIL, "停用失败，请先在电脑上弹出 U 盘",                                                                                                           \
       "Disable failed — eject the disk on PC first", "停用失敗，請先在電腦上彈出隨身碟")                                                                                                                                       \
-    X(SETTINGS_STORAGE_USB_HINT_NO_SD, "未检测到内存卡", "No SD card detected", "未偵測到記憶體卡")                                                                                                            \
-    X(SETTINGS_STORAGE_USB_HINT_FORMAT, "内存卡需要格式化 (FAT32)", "SD card needs formatting (FAT32)", "記憶體卡需要格式化 (FAT32)")                                                                                    \
+    X(SETTINGS_STORAGE_USB_HINT_NO_SD, "未检测到内存卡", "No SD card detected", "未偵測到記憶卡")                                                                                                            \
+    X(SETTINGS_STORAGE_USB_HINT_FORMAT, "内存卡需要格式化 (FAT32)", "SD card needs formatting (FAT32)", "記憶卡需要格式化 (FAT32)")                                                                                    \
     X(SETTINGS_STORAGE_USB_HINT_HOST_BUSY, "操作失败，请先在电脑上弹出 U 盘", "Failed — eject the disk on PC first", "操作失敗，請先在電腦上彈出隨身碟")                                                                       \
     X(BT_MODE_TITLE, "模式切换", "Mode selection", "模式切換")                                                                                                                                         \
     X(BT_NAME_TITLE, "蓝牙名称", "Bluetooth name", "藍牙名稱")                                                                                                                                         \
