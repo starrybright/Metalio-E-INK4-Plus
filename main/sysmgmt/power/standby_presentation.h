@@ -50,11 +50,16 @@ public:
     /** @brief 目前是否為資訊疊加待機變體（89.12） */
     static bool InfoOverlayActive();
 
-    /** @brief 資訊卡聯集矩形（落墨裁剪用）；無卡片時回傳 false */
-    static bool InfoOverlayClipArea(int* x1, int* y1, int* x2, int* y2);
+    /** @brief 單張資訊卡的精確矩形（逐卡落墨裁剪用）；index 0=上卡、1=下卡，
+     *  卡片不存在或隱藏時回傳 false。不可用聯集矩形近似：LVGL 重畫矩形內的
+     *  非卡片像素會整片寫回緩衝並洗掉桌布（89.13 實機 bug）。 */
+    static bool InfoOverlayCardArea(int index, int* x1, int* y1, int* x2, int* y2);
 
-    /** @brief 標記資訊卡區域待重畫（Park 落墨前呼叫） */
-    static void InfoOverlayInvalidateCards();
+    /** @brief 標記單張資訊卡待重畫（Park 逐卡落墨前呼叫） */
+    static void InfoOverlayInvalidateCard(int index);
+
+    /** @brief 資訊卡圓角半徑（落墨後還原圓角外像素用） */
+    static int InfoOverlayCardRadius();
 
     /** @brief 資訊模式桌布解碼失敗時重建經典待機；成功回傳 true（呼叫端再渲染送出） */
     static bool InfoOverlayFallbackToClassic();

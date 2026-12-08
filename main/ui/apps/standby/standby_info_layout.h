@@ -30,3 +30,4 @@ inline int StandbyInfoSublineAvailWidth(const StandbyInfoSublineSpace& s) {
 inline bool StandbyInfoSublineNeedsCaption(int sub_w_body, int avail_w) {
     return sub_w_body > avail_w;
 }
+

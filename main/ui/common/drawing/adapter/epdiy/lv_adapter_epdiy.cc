@@ -58,6 +58,7 @@
 #include "sysmgmt/update/update_presentation.h"
 #include "ui/common/widgets/screen_common.h"
 #include "infra/image/image_geometry.h"
+#include "ui/common/drawing/rendering/rounded_rect_shape.h"
 #include "infra/image/image_decode.h"
 #include "business/wallpaper/wallpaper_active.h"
 #include "ui/common/runtime/input/pager_key_handler.h"
@@ -124,6 +125,21 @@ static bool StartDisplayTickTaskOnce() {
 static inline void FbPutNative(uint8_t* fb, int px, int py, uint8_t color, int fb_w) {
     uint8_t* buf_ptr = &fb[py * (fb_w / 2) + (px / 2)];
     const unsigned gray = (unsigned(color) * 15 + 127) / 255;
+    if (px & 1) {
+        *buf_ptr = static_cast<uint8_t>((*buf_ptr & 0x0F) | (gray << 4));
+    } else {
+        *buf_ptr = static_cast<uint8_t>((*buf_ptr & 0xF0) | gray);
+    }
+}
+
+// 4bpp 灰階（0-15）原生讀寫，與 FbPutNative/EpdBlitL8 相同定址（89.14 圓角還原用）。
+static inline unsigned FbGetGrayNative(const uint8_t* fb, int px, int py, int fb_w) {
+    const uint8_t byte = fb[py * (fb_w / 2) + (px / 2)];
+    return (px & 1) ? (byte >> 4) : (byte & 0x0F);
+}
+
+static inline void FbPutGrayNative(uint8_t* fb, int px, int py, unsigned gray, int fb_w) {
+    uint8_t* buf_ptr = &fb[py * (fb_w / 2) + (px / 2)];
     if (px & 1) {
         *buf_ptr = static_cast<uint8_t>((*buf_ptr & 0x0F) | (gray << 4));
     } else {
@@ -395,21 +411,85 @@ static bool ShowTopNotice(const char* text, uint32_t hold_ms = 0) {
 
 // 資訊疊加（89.12）：桌布已寫入緩衝後，僅重畫資訊卡區域（比照 ShowTopNotice 的解凍＋裁剪手法）。
 // 89.13：重畫前隱藏底層畫面物件，否則 LVGL 會把底層 App 一併重畫進緩衝、覆蓋桌布。
+// 89.14：逐卡以精確矩形重畫。89.13 用上下卡外接矩形當 clip，LVGL 重畫矩形內的
+// 非卡片像素（畫面背景值）被 flush 整片寫回緩衝、洗掉桌布（實機「只有資訊、
+// 沒有背景」）。逐卡重畫後僅剩卡片四角（圓角外側）會被背景值覆寫，重畫前
+// 保存該處桌布灰階、重畫後寫回。
+struct SavedCornerPixel {
+    int x;
+    int y;
+    uint8_t gray;
+};
+
+// 保存卡片矩形四角方塊內、落在圓角形狀外側的桌布灰階（邏輯座標相對卡片左上角）。
+static void SaveInfoCardCorners(uint8_t* fb, int fb_w, int fb_h, int x1, int y1, int w, int h, int radius,
+                                std::vector<SavedCornerPixel>* saved) {
+    const int r = radius < 0 ? 0 : radius;
+    const int corner_xs[2] = {0, w - r};
+    const int corner_ys[2] = {0, h - r};
+    for (int cyi = 0; cyi < 2; ++cyi) {
+        for (int cxi = 0; cxi < 2; ++cxi) {
+            for (int ly = corner_ys[cyi]; ly < corner_ys[cyi] + r; ++ly) {
+                for (int lx = corner_xs[cxi]; lx < corner_xs[cxi] + r; ++lx) {
+                    if (!UiPixelOutsideRoundedRect(lx, ly, w, h, radius)) {
+                        continue;
+                    }
+                    int px = 0;
+                    int py = 0;
+                    DisplayUiLogicalToPanel(x1 + lx, y1 + ly, &px, &py);
+                    if (px < 0 || py < 0 || px >= fb_w || py >= fb_h) {
+                        continue;
+                    }
+                    saved->push_back({lx, ly, static_cast<uint8_t>(FbGetGrayNative(fb, px, py, fb_w))});
+                }
+            }
+        }
+    }
+}
+
+static void RestoreInfoCardCorners(uint8_t* fb, int fb_w, int fb_h, int x1, int y1,
+                                   const std::vector<SavedCornerPixel>& saved) {
+    for (const auto& p : saved) {
+        int px = 0;
+        int py = 0;
+        DisplayUiLogicalToPanel(x1 + p.x, y1 + p.y, &px, &py);
+        if (px < 0 || py < 0 || px >= fb_w || py >= fb_h) {
+            continue;
+        }
+        FbPutGrayNative(fb, px, py, p.gray, fb_w);
+    }
+}
+
 static bool RenderStandbyInfoCards() {
-    int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-    if (!StandbyPresentation::InfoOverlayClipArea(&x1, &y1, &x2, &y2)) {
+    uint8_t* fb = EpdRenderBuffer();
+    if (fb == nullptr) {
         return false;
     }
-    lv_area_t clip{x1, y1, x2, y2};
+    const int fb_w = epd_width();
+    const int fb_h = epd_height();
+    const int radius = StandbyPresentation::InfoOverlayCardRadius();
     const bool was_frozen = s_freeze_updates.exchange(false);
-    s_wallpaper_notice_clip = &clip;
     StandbyPresentation::InfoOverlaySetUnderlyingHidden(true);
-    StandbyPresentation::InfoOverlayInvalidateCards();
-    const bool rendered = RefreshDisplayNow(s_disp, true);
+    bool ok = true;
+    bool any_card = false;
+    for (int index = 0; index < 2 && ok; ++index) {
+        int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+        if (!StandbyPresentation::InfoOverlayCardArea(index, &x1, &y1, &x2, &y2)) {
+            continue;
+        }
+        any_card = true;
+        std::vector<SavedCornerPixel> saved;
+        SaveInfoCardCorners(fb, fb_w, fb_h, x1, y1, x2 - x1 + 1, y2 - y1 + 1, radius, &saved);
+        lv_area_t clip{x1, y1, x2, y2};
+        s_wallpaper_notice_clip = &clip;
+        StandbyPresentation::InfoOverlayInvalidateCard(index);
+        ok = RefreshDisplayNow(s_disp, true);
+        s_wallpaper_notice_clip = nullptr;
+        RestoreInfoCardCorners(fb, fb_w, fb_h, x1, y1, saved);
+    }
     StandbyPresentation::InfoOverlaySetUnderlyingHidden(false);
-    s_wallpaper_notice_clip = nullptr;
     s_freeze_updates.store(was_frozen);
-    return rendered;
+    return ok && any_card;
 }
 
 // 資訊疊加解碼失敗退回經典待機後，整幀重畫（flush 只寫緩衝，面板由 Park 統一送出）。

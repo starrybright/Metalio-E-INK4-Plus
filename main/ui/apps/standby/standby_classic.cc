@@ -459,36 +459,33 @@ void StandbyInfoOverlay_Build(lv_obj_t* root, bool show_todos) {
     lv_obj_add_flag(bottom, LV_OBJ_FLAG_HIDDEN);
 }
 
-void StandbyInfoOverlay_InvalidateCards() {
+void StandbyInfoOverlay_InvalidateCard(int index) {
     auto& st = StandbyClassic_State();
     if (!StandbyClassic_alive || !st.info_mode) {
         return;
     }
-    if (st.info_top_card != nullptr) {
-        lv_obj_invalidate(st.info_top_card);
-    }
-    if (st.info_bottom_card != nullptr && !lv_obj_has_flag(st.info_bottom_card, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_invalidate(st.info_bottom_card);
+    lv_obj_t* card = index == 0 ? st.info_top_card : st.info_bottom_card;
+    if (card != nullptr && !lv_obj_has_flag(card, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_invalidate(card);
     }
 }
 
-bool StandbyInfoOverlay_GetClipArea(lv_area_t* out) {
+bool StandbyInfoOverlay_GetCardArea(int index, lv_area_t* out) {
     auto& st = StandbyClassic_State();
-    if (out == nullptr || !StandbyClassic_alive || !st.info_mode || st.info_top_card == nullptr) {
+    if (out == nullptr || !StandbyClassic_alive || !st.info_mode) {
         return false;
     }
-    lv_obj_update_layout(st.info_top_card);
-    lv_obj_get_coords(st.info_top_card, out);
-    if (st.info_bottom_card != nullptr && !lv_obj_has_flag(st.info_bottom_card, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_update_layout(st.info_bottom_card);
-        lv_area_t b;
-        lv_obj_get_coords(st.info_bottom_card, &b);
-        out->x1 = out->x1 < b.x1 ? out->x1 : b.x1;
-        out->y1 = out->y1 < b.y1 ? out->y1 : b.y1;
-        out->x2 = out->x2 > b.x2 ? out->x2 : b.x2;
-        out->y2 = out->y2 > b.y2 ? out->y2 : b.y2;
+    lv_obj_t* card = index == 0 ? st.info_top_card : st.info_bottom_card;
+    if (card == nullptr || lv_obj_has_flag(card, LV_OBJ_FLAG_HIDDEN)) {
+        return false;
     }
+    lv_obj_update_layout(card);
+    lv_obj_get_coords(card, out);
     return true;
+}
+
+int StandbyInfoOverlay_CardRadius() {
+    return static_cast<int>(kInfoCardRadius);
 }
 
 void StandbyClassic_StartRuntime() {

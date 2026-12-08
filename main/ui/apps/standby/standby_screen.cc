@@ -373,12 +373,12 @@ bool StandbyPresentation::InfoOverlayActive() {
     return PowerLifecycleIsStandby() && s_variant == StandbyVariant::WallpaperInfo;
 }
 
-bool StandbyPresentation::InfoOverlayClipArea(int* x1, int* y1, int* x2, int* y2) {
+bool StandbyPresentation::InfoOverlayCardArea(int index, int* x1, int* y1, int* x2, int* y2) {
     if (x1 == nullptr || y1 == nullptr || x2 == nullptr || y2 == nullptr || !InfoOverlayActive()) {
         return false;
     }
     lv_area_t area;
-    if (!StandbyInfoOverlay_GetClipArea(&area)) {
+    if (!StandbyInfoOverlay_GetCardArea(index, &area)) {
         return false;
     }
     *x1 = area.x1;
@@ -388,10 +388,14 @@ bool StandbyPresentation::InfoOverlayClipArea(int* x1, int* y1, int* x2, int* y2
     return true;
 }
 
-void StandbyPresentation::InfoOverlayInvalidateCards() {
+void StandbyPresentation::InfoOverlayInvalidateCard(int index) {
     if (InfoOverlayActive()) {
-        StandbyInfoOverlay_InvalidateCards();
+        StandbyInfoOverlay_InvalidateCard(index);
     }
+}
+
+int StandbyPresentation::InfoOverlayCardRadius() {
+    return StandbyInfoOverlay_CardRadius();
 }
 
 bool StandbyPresentation::InfoOverlayFallbackToClassic() {

@@ -11,11 +11,14 @@ void StandbyClassic_Build(lv_obj_t* root, bool as_overlay);
 /** @brief 在透明底 root 上构建資訊疊加卡片（上卡日期天氣、下卡清單）；show_todos=false 為精簡版。 */
 void StandbyInfoOverlay_Build(lv_obj_t* root, bool show_todos);
 
-/** @brief 標記資訊卡區域待重畫（Park 落墨前呼叫）。 */
-void StandbyInfoOverlay_InvalidateCards();
+/** @brief 標記單張資訊卡待重畫（Park 逐卡落墨前呼叫）；index 0=上卡、1=下卡。 */
+void StandbyInfoOverlay_InvalidateCard(int index);
 
-/** @brief 取得資訊卡聯集矩形（落墨裁剪用）；無卡片時回傳 false。 */
-bool StandbyInfoOverlay_GetClipArea(lv_area_t* out);
+/** @brief 取得單張資訊卡的精確矩形（逐卡落墨裁剪用）；卡片不存在或隱藏時回傳 false。 */
+bool StandbyInfoOverlay_GetCardArea(int index, lv_area_t* out);
+
+/** @brief 資訊卡圓角半徑（落墨後還原圓角外像素用）。 */
+int StandbyInfoOverlay_CardRadius();
 
 /** @brief 启动日期填充 + 天气/清单刷新（须在 Build 之后）。 */
 void StandbyClassic_StartRuntime();

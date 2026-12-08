@@ -2,6 +2,7 @@
 // Build: g++ -std=c++17 -I main tools/standby/test_standby_info_layout.cc -o /tmp/test_standby_info_layout
 #include <cstdio>
 #include "ui/apps/standby/standby_info_layout.h"
+#include "ui/common/drawing/rendering/rounded_rect_shape.h"
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -53,6 +54,31 @@ int main() {
     Check("body exact fit", !StandbyInfoSublineNeedsCaption(266, 266));
     Check("leap month needs caption", StandbyInfoSublineNeedsCaption(300, 266));
     Check("no weather keeps body", !StandbyInfoSublineNeedsCaption(300, 451));
+
+    // 圓角形狀判定（89.14）：卡片 644×150、半徑 17（UiSx(12) 實機值）。
+    const int W = 644, H = 150, R = 17;
+    Check("corner TL outside", UiPixelOutsideRoundedRect(0, 0, W, H, R));
+    Check("corner TR outside", UiPixelOutsideRoundedRect(W - 1, 0, W, H, R));
+    Check("corner BL outside", UiPixelOutsideRoundedRect(0, H - 1, W, H, R));
+    Check("corner BR outside", UiPixelOutsideRoundedRect(W - 1, H - 1, W, H, R));
+    Check("edge top inside", !UiPixelOutsideRoundedRect(W / 2, 0, W, H, R));
+    Check("edge left inside", !UiPixelOutsideRoundedRect(0, H / 2, W, H, R));
+    Check("center inside", !UiPixelOutsideRoundedRect(W / 2, H / 2, W, H, R));
+    // 弧邊界鄰近點：(4,4) 在圓外、(5,5) 在圓內（圓心 (17,17)、半徑 17）。
+    Check("arc just outside", UiPixelOutsideRoundedRect(4, 4, W, H, R));
+    Check("arc just inside", !UiPixelOutsideRoundedRect(5, 5, W, H, R));
+    Check("arc top row inside at r-1", !UiPixelOutsideRoundedRect(R - 1, 0, W, H, R));
+    Check("arc left col inside at r-1", !UiPixelOutsideRoundedRect(0, R - 1, W, H, R));
+    // 半徑 0 退化為直角矩形：矩形內全不算外側。
+    Check("radius 0 corner inside", !UiPixelOutsideRoundedRect(0, 0, W, H, 0));
+    Check("radius 0 center inside", !UiPixelOutsideRoundedRect(W / 2, H / 2, W, H, 0));
+    // 半徑夾取：10×10 半徑 100 → 有效半徑 5。
+    Check("clamped radius corner outside", UiPixelOutsideRoundedRect(0, 0, 10, 10, 100));
+    Check("clamped radius near-center inside", !UiPixelOutsideRoundedRect(4, 0, 10, 10, 100));
+    // 矩形外座標一律視為外側。
+    Check("out of rect left", UiPixelOutsideRoundedRect(-1, 5, W, H, R));
+    Check("out of rect bottom", UiPixelOutsideRoundedRect(5, H, W, H, R));
+    Check("degenerate rect", UiPixelOutsideRoundedRect(0, 0, 0, H, R));
 
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

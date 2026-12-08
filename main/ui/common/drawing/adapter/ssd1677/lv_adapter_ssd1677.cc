@@ -29,6 +29,7 @@
 #include "ui/common/runtime/display_ui.h"
 #include "sysmgmt/power/standby_presentation.h"
 #include "sysmgmt/power/standby_wallpaper.h"
+#include "ui/common/drawing/rendering/rounded_rect_shape.h"
 #include "business/conversation/conversation_presentation.h"
 #include "business/conversation/activation_polling.h"
 #include "sysmgmt/system_state.h"
@@ -1842,25 +1843,93 @@ static bool BlitStandbyL8FullScreen(EpdFlushCtx* ctx, const RasterImage& img) {
 
 // 資訊疊加（89.12）：桌布已寫入 last_fb 後，僅重畫資訊卡區域（比照 ShowWallpaperLoading 的 defer＋裁剪手法）。
 // 89.13：重畫前隱藏底層畫面物件，否則 LVGL 會把底層 App 一併重畫進緩衝、覆蓋桌布。
+// 89.14：逐卡以精確矩形重畫（外接矩形會讓 LVGL 把矩形內非卡片像素整片寫回、
+// 洗掉桌布）；卡片四角圓角外側像素重畫前保存桌布 bit、重畫後寫回。
+// 1bpp 定址與 BlitStandbyL8FullScreen 相同：byte=last_fb[py*(panel_w/8)+(px>>3)]，
+// mask=0x80>>(px&7)，1=白。
+struct SavedCornerBit {
+    int x;
+    int y;
+    bool white;
+};
+
+static void SaveInfoCardCorners(EpdFlushCtx* ctx, int x1, int y1, int w, int h, int radius,
+                                std::vector<SavedCornerBit>* saved) {
+    const int r = radius < 0 ? 0 : radius;
+    const int stride = ctx->panel_w / 8;
+    const int corner_xs[2] = {0, w - r};
+    const int corner_ys[2] = {0, h - r};
+    for (int cyi = 0; cyi < 2; ++cyi) {
+        for (int cxi = 0; cxi < 2; ++cxi) {
+            for (int ly = corner_ys[cyi]; ly < corner_ys[cyi] + r; ++ly) {
+                for (int lx = corner_xs[cxi]; lx < corner_xs[cxi] + r; ++lx) {
+                    if (!UiPixelOutsideRoundedRect(lx, ly, w, h, radius)) {
+                        continue;
+                    }
+                    int px = 0;
+                    int py = 0;
+                    DisplayUiLogicalToPanel(x1 + lx, y1 + ly, &px, &py);
+                    if (px < 0 || py < 0 || px >= ctx->panel_w || py >= ctx->panel_h) {
+                        continue;
+                    }
+                    const uint8_t byte = ctx->last_fb[static_cast<size_t>(py) * stride + (px >> 3)];
+                    const uint8_t mask = static_cast<uint8_t>(0x80 >> (px & 7));
+                    saved->push_back({lx, ly, (byte & mask) != 0});
+                }
+            }
+        }
+    }
+}
+
+static void RestoreInfoCardCorners(EpdFlushCtx* ctx, int x1, int y1, const std::vector<SavedCornerBit>& saved) {
+    const int stride = ctx->panel_w / 8;
+    for (const auto& p : saved) {
+        int px = 0;
+        int py = 0;
+        DisplayUiLogicalToPanel(x1 + p.x, y1 + p.y, &px, &py);
+        if (px < 0 || py < 0 || px >= ctx->panel_w || py >= ctx->panel_h) {
+            continue;
+        }
+        uint8_t* byte = &ctx->last_fb[static_cast<size_t>(py) * stride + (px >> 3)];
+        const uint8_t mask = static_cast<uint8_t>(0x80 >> (px & 7));
+        if (p.white) {
+            *byte |= mask;
+        } else {
+            *byte = static_cast<uint8_t>(*byte & ~mask);
+        }
+    }
+}
+
 static bool RenderStandbyInfoCards(EpdFlushCtx* ctx) {
-    int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-    if (!ctx || !StandbyPresentation::InfoOverlayClipArea(&x1, &y1, &x2, &y2)) {
+    if (!ctx || ctx->last_fb == nullptr) {
         return false;
     }
-    lv_area_t clip{x1, y1, x2, y2};
+    const int radius = StandbyPresentation::InfoOverlayCardRadius();
     const bool deferred = ctx->defer_standby_paint;
     const bool frozen = ctx->freeze_updates;
     ctx->defer_standby_paint = true;
     ctx->freeze_updates = false;
-    s_wallpaper_notice_clip = &clip;
     StandbyPresentation::InfoOverlaySetUnderlyingHidden(true);
-    StandbyPresentation::InfoOverlayInvalidateCards();
-    lv_refr_now(ctx->disp);
+    bool any_card = false;
+    for (int index = 0; index < 2; ++index) {
+        int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+        if (!StandbyPresentation::InfoOverlayCardArea(index, &x1, &y1, &x2, &y2)) {
+            continue;
+        }
+        any_card = true;
+        std::vector<SavedCornerBit> saved;
+        SaveInfoCardCorners(ctx, x1, y1, x2 - x1 + 1, y2 - y1 + 1, radius, &saved);
+        lv_area_t clip{x1, y1, x2, y2};
+        s_wallpaper_notice_clip = &clip;
+        StandbyPresentation::InfoOverlayInvalidateCard(index);
+        lv_refr_now(ctx->disp);
+        s_wallpaper_notice_clip = nullptr;
+        RestoreInfoCardCorners(ctx, x1, y1, saved);
+    }
     StandbyPresentation::InfoOverlaySetUnderlyingHidden(false);
-    s_wallpaper_notice_clip = nullptr;
     ctx->defer_standby_paint = deferred;
     ctx->freeze_updates = frozen;
-    return true;
+    return any_card;
 }
 
 // 資訊疊加解碼失敗退回經典待機後，整幀重畫進 last_fb（面板由 Park 統一全刷）。
