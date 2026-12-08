@@ -47,23 +47,14 @@ static void WallpaperDirectoryMetadata(SdDirectoryPage::Entry& entry) {
     std::string name, original = entry.path.substr(entry.path.find_last_of('/') + 1);
     ReadWallpaperMeta(entry.path.c_str(), name, original);
     entry.title = FormatWallpaperItemTitle(name, original);
+    // 掃描與解碼解耦：此處不解碼，目錄頁先交付建格；縮圖解碼全走 thumb fill。
+    // 相鄰頁預熱只做便宜的快取查詢（RAM→SD sidecar），命中即回填 RAM，不觸發解碼。
     const int width = s_thumb_width.load(), height = s_thumb_height.load();
     if (!entry.prefetch || width <= 0 || height <= 0 || s_wallpaper_directory.Cancelled()) {
         return;
     }
-    FirmwarePrefetchScope prefetch(size_t(width) * height * 2 + 256 * 1024);
-    if (!prefetch.Valid()) {
-        return;
-    }
-    RasterImage image;
-    if (GetListThumbnail(entry.path.c_str(), width, height, entry.bytes, entry.mtime, image)) {
-        return;
-    }
-    auto cancelled = [](void*) { return s_wallpaper_directory.Cancelled(); };
-    if (DecodeImageFileToL8(entry.path.c_str(), width, height, image, cancelled, nullptr) && !cancelled(nullptr) &&
-        prefetch.Valid()) {
-        CacheListThumbnail(entry.path.c_str(), width, height, entry.bytes, entry.mtime, image);
-    }
+    RasterImage warm;
+    GetListThumbnail(entry.path.c_str(), width, height, entry.bytes, entry.mtime, warm);
 }
 
 static void WallpaperDirectoryTick(lv_timer_t*) {

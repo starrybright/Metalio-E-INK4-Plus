@@ -16,6 +16,7 @@ struct CloudResourceRequest {
     std::atomic<bool> completed{false}; // 发布后才能读取列表、结果及错误
     std::atomic<int> percent{0};
     CloudPushResource resource; // 接纳后不再修改的单项输入
+    std::string saved_path;     // 下载成功提交后的实际落盘路径（含冲突改名）
     std::vector<CloudPushResource> items; // 拉取结果
     CloudResourceOutcome outcome = CloudResourceOutcome::Pending;
     bool failed = false;

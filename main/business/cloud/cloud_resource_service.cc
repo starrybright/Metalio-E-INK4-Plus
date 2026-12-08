@@ -102,6 +102,7 @@ static bool RunDownload(CloudResourceRequest& request, CloudSaveChoice choice) {
         }
         return false;
     }
+    request.saved_path = destination;
     // 文件已提交，随后取消仍需尝试交付该文件的回执。
     request.stage.store(CloudResourceStage::Syncing, std::memory_order_release);
     request.outcome = CloudResourceOutcome::Saved;

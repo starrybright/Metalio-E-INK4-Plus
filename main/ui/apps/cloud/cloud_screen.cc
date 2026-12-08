@@ -27,6 +27,8 @@
 #include "business/cloud/cloud_resource_service.h"
 #include "boards/common/storage/sd_access.h"
 #include "business/cloud/cloud_download_queue.h"
+#include "infra/storage/sd_paths.h"
+#include "ui/apps/wallpaper/wallpaper_list.h"
 #include "ui/common/drawing/rendering/home_icon_source.h"
 #include "wifi_station.h"
 #include "assets/lang_network.h"
@@ -1123,6 +1125,10 @@ static void ApplyCloudDownloadResult(const CloudResourceRequest& result) try {
     }
     const char* error = result.failed ? (result.error[0] ? result.error : LangString_CLOUD_DOWNLOAD_FAIL) : "";
     state.downloads.Finish(saved, acknowledged, error);
+    // 桌布下載落地後背景預產縮圖 sidecar，進桌布頁免現場解碼；失敗不影響下載結果。
+    if (saved && result.saved_path.rfind(std::string(SD_PATH_WALLPAPER) + "/", 0) == 0) {
+        Wallpaper_PrebuildThumbnail(result.saved_path.c_str());
+    }
     CloseDialog();
     RenderListPage();
     StartNextCloudDownload();

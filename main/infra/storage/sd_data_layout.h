@@ -8,6 +8,9 @@ std::string SdDataBookPath(const char* book, const char* suffix);
 /** @brief 生成壁纸名称元数据路径；已有数据沿用原位置，无数据时使用新目录。 */
 std::string SdDataWallpaperMetaPath(const char* wallpaper);
 
+/** @brief 生成壁纸缩略图持久缓存路径；非壁纸库路径返回空。 */
+std::string SdDataWallpaperThumbPath(const char* wallpaper);
+
 /** @brief 创建阅读应用的独占工作文件路径。 */
 std::string SdDataBookWorkPath(const char* kind, unsigned id);
 

@@ -49,3 +49,6 @@ void CancelThumbFill();
 
 /** @brief 后台逐张解码当前页缺的缩略图。 */
 void ScheduleThumbFill();
+
+/** @brief 下載落地後背景預產縮圖 sidecar；失敗僅記錄，不影響下載結果。 */
+void Wallpaper_PrebuildThumbnail(const char* path);

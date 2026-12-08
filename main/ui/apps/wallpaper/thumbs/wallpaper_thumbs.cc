@@ -5,15 +5,22 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <string>
 #include <vector>
+#include <sys/stat.h>
 #include <esp_log.h>
+#include <esp_timer.h>
+#include <lvgl.h>
 #include "sysmgmt/tasks/task_executor.h"
 #include "business/reader/list_thumbnail_cache.h"
 #include "business/reader/reader.h"
 #include "ui/apps/wallpaper/wallpaper_list.h"
 #include "ui/apps/wallpaper/wallpaper_screen_priv.h"
+#include "ui/apps/wallpaper/wallpaper_ui_helpers.h"
+#include "ui/apps/wallpaper/thumbs/wallpaper_thumb_paint_policy.h"
 #include "ui/apps/wallpaper/thumbs/wallpaper_thumb_priority.h"
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
+#include "ui/common/widgets/screen_common.h"
 
 struct WallpaperThumbsThumbWorkItem {
     int index = -1;                         // 文件列表索引
@@ -36,6 +43,60 @@ struct WallpaperThumbsThumbFillWork : ScreenUiCompletion {
 
 static std::atomic<uint32_t> s_thumb_seq{0};
 static std::atomic<WallpaperThumbsThumbFillWork*> s_thumb_posted{nullptr};
+
+// 上墨合併：縮圖完成先標記 dirty，批次 PaintCellThumb 讓 LVGL 同一刷新週期合併上墨。
+static std::vector<int> s_paint_dirty;
+static int64_t s_paint_dirty_since_us = 0;
+static lv_timer_t* s_paint_timer = nullptr;
+
+static void FlushThumbPaints() {
+    if (s_paint_timer != nullptr) {
+        lv_timer_pause(s_paint_timer);  // 常駐 timer 只暫停，避免在自身 callback 內刪除
+    }
+    std::vector<int> dirty;
+    dirty.swap(s_paint_dirty);
+    s_paint_dirty_since_us = 0;
+    if (!Wallpaper_State().screen_alive || Wallpaper_State().mode != UiMode::kList) {
+        return;  // 離開列表時丟棄待上墨標記，縮圖資料仍在 state，重建頁面時會畫出
+    }
+    for (const int index : dirty) {
+        PaintCellThumb(index);
+    }
+}
+
+static void MarkThumbDirty(int index) {
+    if (s_paint_dirty.empty()) {
+        s_paint_dirty_since_us = esp_timer_get_time();
+    }
+    if (std::find(s_paint_dirty.begin(), s_paint_dirty.end(), index) == s_paint_dirty.end()) {
+        s_paint_dirty.push_back(index);
+    }
+    const int64_t elapsed_ms = (esp_timer_get_time() - s_paint_dirty_since_us) / 1000;
+    if (ThumbPaintShouldFlush(static_cast<int>(s_paint_dirty.size()), elapsed_ms)) {
+        FlushThumbPaints();
+        return;
+    }
+    const uint32_t delay_ms = static_cast<uint32_t>(ThumbPaintNextDelayMs(elapsed_ms));
+    if (s_paint_timer == nullptr) {
+        s_paint_timer = lv_timer_create([](lv_timer_t*) { FlushThumbPaints(); }, delay_ms, nullptr);
+    } else {
+        lv_timer_set_period(s_paint_timer, delay_ms);
+        lv_timer_reset(s_paint_timer);
+        lv_timer_resume(s_paint_timer);
+    }
+    if (s_paint_timer == nullptr) {
+        FlushThumbPaints();  // timer 建立失敗時退回立即上墨，不遺失更新
+    }
+}
+
+static void ClearThumbPaints() {
+    if (s_paint_timer != nullptr) {
+        lv_timer_del(s_paint_timer);
+        s_paint_timer = nullptr;
+    }
+    s_paint_dirty.clear();
+    s_paint_dirty_since_us = 0;
+}
 
 struct WallpaperThumbsThumbOneMsg : ScreenUiCompletion {
     uint32_t epoch = 0;
@@ -67,7 +128,7 @@ static void ApplyThumbOne(ScreenUiCompletion* completion) {
     Wallpaper_State().list.files[static_cast<size_t>(msg->index)].thumb_error = msg->error;
     Wallpaper_State().list.files[static_cast<size_t>(msg->index)].thumb_storage_error = msg->storage_error;
     if (Wallpaper_State().mode == UiMode::kList) {
-        PaintCellThumb(msg->index);
+        MarkThumbDirty(msg->index);
     }
 }
 
@@ -90,7 +151,7 @@ static void ApplyThumbBatch(ScreenUiCompletion* completion) {
         state.list.files[static_cast<size_t>(item.index)].thumb_storage_error =
             work->error == ImageDecodeError::kNoMemory ? StorageError{} : work->storage_error;
         if (state.mode == UiMode::kList) {
-            PaintCellThumb(item.index);
+            MarkThumbDirty(item.index);
         }
     }
 }
@@ -128,15 +189,21 @@ static void RunThumbWork(WallpaperThumbsThumbFillWork* work) {
         }
         StorageError storage_error; // 文件访问错误
         ImageDecodeError error = ImageDecodeError::kNone;
-        const bool ok =
-            DecodeImageFileToL8(item.path, work->decode_w, work->decode_h, *img, cancelled, &cancel, &error, &storage_error) &&
-            !img->empty();
+        // 解碼前先查快取（RAM→SD sidecar）：命中直接交付，不重解也不重寫 sidecar。
+        const bool from_cache =
+            GetListThumbnail(item.path, work->decode_w, work->decode_h, item.bytes, item.mtime, *img) && !img->empty();
+        bool ok = from_cache;
+        if (!ok) {
+            ok = DecodeImageFileToL8(item.path, work->decode_w, work->decode_h, *img, cancelled, &cancel, &error,
+                                     &storage_error) &&
+                 !img->empty();
+        }
         if (cancelled(&cancel)) {
             break;
         }
         if (!ok) {
             img->Reset();
-        } else {
+        } else if (!from_cache) {
             CacheListThumbnail(item.path, work->decode_w, work->decode_h, item.bytes, item.mtime, *img);
         }
         if (Wallpaper_State().epoch != work->epoch) {
@@ -197,6 +264,7 @@ void CancelThumbFill() {
     s_thumb_seq.fetch_add(1, std::memory_order_acq_rel);
     auto* old = s_thumb_posted.exchange(nullptr, std::memory_order_acq_rel);
     delete old;
+    ClearThumbPaints();
 }
 
 void ScheduleThumbFill() try {
@@ -265,7 +333,61 @@ void ScheduleThumbFill() try {
         if (state.list.thumbs[i] == nullptr) {
             state.list.files[i].thumb_error = ImageDecodeError::kNoMemory;
             state.list.files[i].thumb_storage_error = {};
-            PaintCellThumb(static_cast<int>(i));
+            MarkThumbDirty(static_cast<int>(i));
         }
+    }
+    FlushThumbPaints();
+}
+
+// 與桌布畫面建格相同的目標尺寸公式（wallpaper_screen 建格處），避免硬編碼錯誤尺寸。
+static void WallpaperThumbTargetSize(int& width, int& height) {
+    const lv_coord_t body_h = LV_VER_RES - ScreenStatusBarHeight() - kFooterH;
+    const lv_coord_t cell_w = (Wallpaper_ContentWidth() - kGridColGap * (kGridCols - 1)) / kGridCols;
+    const lv_coord_t usable = body_h - kPad * 2;
+    lv_coord_t cover_h = (usable - kGridRowGap * (kGridRows - 1)) / kGridRows;
+    if (cover_h < 72) {
+        cover_h = 72;
+    }
+    width = FrameInner(cell_w, kGridFrameBorder);
+    height = FrameInner(cover_h, kGridFrameBorder);
+}
+
+void Wallpaper_PrebuildThumbnail(const char* path) {
+    if (path == nullptr || path[0] == '\0') {
+        return;
+    }
+    const std::string target(path);
+    const bool scheduled = TaskExecutor::Schedule(
+        [target] {
+            struct stat info {};
+            if (stat(target.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
+                ESP_LOGD(TAG, "thumb prebuild skipped: stat failed");
+                return;
+            }
+            int width = 0, height = 0;
+            WallpaperThumbTargetSize(width, height);
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            RasterImage image;
+            if (GetListThumbnail(target.c_str(), width, height, static_cast<size_t>(info.st_size), info.st_mtime,
+                                 image) &&
+                !image.empty()) {
+                return;  // 已有可用縮圖（RAM 或 sidecar）
+            }
+            ImageDecodeError error = ImageDecodeError::kNone;
+            StorageError storage_error;
+            if (DecodeImageFileToL8(target.c_str(), width, height, image, nullptr, nullptr, &error, &storage_error) &&
+                !image.empty()) {
+                CacheListThumbnail(target.c_str(), width, height, static_cast<size_t>(info.st_size), info.st_mtime,
+                                   image);
+                ESP_LOGI(TAG, "thumb prebuild done");
+            } else {
+                ESP_LOGD(TAG, "thumb prebuild failed err=%d", static_cast<int>(error));
+            }
+        },
+        TaskDomain::Image);
+    if (!scheduled) {
+        ESP_LOGD(TAG, "thumb prebuild not scheduled");
     }
 }

@@ -363,6 +363,14 @@ std::string SdDataWallpaperMetaPath(const char* wallpaper) {
     return SdDataSelectStoredPath(SD_PATH_WALLPAPER_META, SdDataKey(relative), ".json");
 }
 
+std::string SdDataWallpaperThumbPath(const char* wallpaper) {
+    std::string relative;
+    if (!SdDataRelative(wallpaper, SD_PATH_WALLPAPER, relative)) {
+        return {};
+    }
+    return SdDataSelectStoredPath(SD_PATH_WALLPAPER_THUMBS, SdDataKey(relative), ".l8t");
+}
+
 std::string SdDataBookWorkPath(const char* kind, unsigned id) {
     if (!SdEnsureDirectory(SD_PATH_BOOK_WORK)) {
         ESP_LOGE(SdData_TAG, "book work directory unavailable errno=%d", errno);
@@ -502,6 +510,10 @@ bool SdDataDeleteWallpaperData(const char* wallpaper) {
         for (const auto* tail : {"", ".tmp", ".previous"}) {
             SdDataRemove(path + tail, counts);
         }
+        const auto thumb = SdDataStoredPath(SD_PATH_WALLPAPER_THUMBS, key, ".l8t", sharded);
+        for (const auto* tail : {"", ".tmp", ".previous"}) {
+            SdDataRemove(thumb + tail, counts);
+        }
     }
     for (const auto* suffix : {".meta.json", ".meta"}) {
         const auto legacy = std::string(wallpaper) + suffix;
@@ -540,6 +552,8 @@ bool SdDataRelocate(const char* from, const char* to) try {
             for (const bool sharded : {true, false}) {
                 SdDataRelocateFile(SdDataStoredPath(SD_PATH_WALLPAPER_META, source_key, ".json", sharded),
                                    SdDataStoredPath(SD_PATH_WALLPAPER_META, target_key, ".json", sharded), counts);
+                SdDataRelocateFile(SdDataStoredPath(SD_PATH_WALLPAPER_THUMBS, source_key, ".l8t", sharded),
+                                   SdDataStoredPath(SD_PATH_WALLPAPER_THUMBS, target_key, ".l8t", sharded), counts);
             }
             for (const auto* suffix : {".meta", ".meta.json"}) {
                 SdDataRelocateFile(original + suffix, destination + suffix, counts);

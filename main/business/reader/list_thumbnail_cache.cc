@@ -1,5 +1,8 @@
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <string>
@@ -7,7 +10,11 @@
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include "list_thumbnail_cache.h"
+#include "thumb_sidecar.h"
 #include "infra/diagnostics/firmware_memory.h"
+#include "infra/storage/file_write.h"
+#include "infra/storage/sd_data_layout.h"
+#include "infra/storage/sd_paths.h"
 #include "boards/common/storage/sd_access.h"
 
 struct CachedListThumbnail {
@@ -60,12 +67,13 @@ static void ReclaimListThumbnails(void*) {
     }
 }
 
-bool GetListThumbnail(const char* path, int width, int height, size_t bytes, int64_t mtime, RasterImage& out) try {
-    if (!path) {
-        return false;
-    }
-    FirmwareMemoryDemand demand(size_t(std::max(0, width)) * std::max(0, height));
-    std::lock_guard<std::mutex> lock(s_mutex);
+// 壁纸库路径才啟用 SD sidecar；書架封面維持純 RAM 行為。
+static bool IsWallpaperThumbPath(const char* path) {
+    constexpr char kPrefix[] = SD_PATH_WALLPAPER "/";
+    return path != nullptr && std::strncmp(path, kPrefix, sizeof(kPrefix) - 1) == 0;
+}
+
+static bool RamLookupLocked(const char* path, int width, int height, size_t bytes, int64_t mtime, RasterImage& out) {
     CheckMediumLocked();
     TrimListThumbnails();
     for (auto& item : s_cache) {
@@ -81,37 +89,15 @@ bool GetListThumbnail(const char* path, int width, int height, size_t bytes, int
         return true;
     }
     return false;
-} catch (const std::bad_alloc&) {
-    ESP_LOGD("ListThumbCache", "cache copy unavailable");
-    return false;
 }
 
-bool ListThumbnailUnavailable(const char* path, size_t bytes, int64_t mtime) {
-    if (!path) {
-        return false;
-    }
-    std::lock_guard<std::mutex> lock(s_mutex);
-    CheckMediumLocked();
-    for (auto& item : s_cache) {
-        if (item.path == path && item.bytes == bytes && item.mtime == mtime && item.image.empty()) {
-            item.used = ++s_used;
-            return true;
-        }
-    }
-    return false;
-}
-
-void CacheListThumbnail(const char* path, int width, int height, size_t bytes, int64_t mtime,
-                        const RasterImage& image) try {
-    if (!path) {
-        return;
-    }
+static void RamInsertLocked(const char* path, int width, int height, size_t bytes, int64_t mtime,
+                            const RasterImage& image) {
     static FirmwareCacheReclaimer reclaimer(ReclaimListThumbnails, nullptr);
     FirmwarePrefetchScope prefetch(image.pixels.size());
     if (!prefetch.Valid()) {
         return;
     }
-    std::lock_guard<std::mutex> lock(s_mutex);
     CheckMediumLocked();
     const uint32_t reclaim_generation = FirmwareMemoryReclaimGeneration();
     size_t used = 0;
@@ -140,6 +126,123 @@ void CacheListThumbnail(const char* path, int width, int height, size_t bytes, i
     if (reclaim_generation != FirmwareMemoryReclaimGeneration()) {
         s_reclaim_pending.store(false);
         std::vector<CachedListThumbnail>().swap(s_cache);
+    }
+}
+
+static bool ReadThumbSidecar(const char* path, int width, int height, size_t bytes, int64_t mtime, RasterImage& out) {
+    if (SdAccessIsQuiescing()) {
+        return false;
+    }
+    const std::string sidecar = SdDataWallpaperThumbPath(path);
+    if (sidecar.empty()) {
+        return false;
+    }
+    std::unique_ptr<FILE, decltype(&fclose)> file(fopen(sidecar.c_str(), "rb"), fclose);
+    if (!file) {
+        return false;
+    }
+    if (fseek(file.get(), 0, SEEK_END) != 0) {
+        return false;
+    }
+    const long file_size = ftell(file.get());
+    if (file_size <= static_cast<long>(kThumbSidecarHeaderSize) ||
+        file_size > static_cast<long>(kThumbSidecarHeaderSize + size_t(std::max(0, width)) * std::max(0, height))) {
+        return false;
+    }
+    std::rewind(file.get());
+    uint8_t header[kThumbSidecarHeaderSize];
+    if (fread(header, 1, sizeof(header), file.get()) != sizeof(header)) {
+        return false;
+    }
+    int img_w = 0, img_h = 0;
+    if (!ThumbSidecarValidate(header, sizeof(header), static_cast<size_t>(file_size), bytes, mtime, width, height,
+                              img_w, img_h)) {
+        return false;
+    }
+    const size_t pixel_bytes = static_cast<size_t>(img_w) * static_cast<size_t>(img_h);
+    if (!FirmwarePsramCanAllocate(pixel_bytes)) {
+        return false;
+    }
+    RasterImage image;
+    image.pixels.resize(pixel_bytes);
+    if (fread(image.pixels.data(), 1, pixel_bytes, file.get()) != pixel_bytes) {
+        return false;
+    }
+    image.width = static_cast<uint16_t>(img_w);
+    image.height = static_cast<uint16_t>(img_h);
+    image.BindDsc();
+    out = std::move(image);
+    return true;
+}
+
+static void WriteThumbSidecar(const char* path, int width, int height, size_t bytes, int64_t mtime,
+                              const RasterImage& image) {
+    if (image.empty() || image.pixels.size() != static_cast<size_t>(image.width) * image.height ||
+        SdAccessIsQuiescing()) {
+        return;
+    }
+    const std::string sidecar = SdDataWallpaperThumbPath(path);
+    if (sidecar.empty()) {
+        return;
+    }
+    std::vector<uint8_t> body(kThumbSidecarHeaderSize + image.pixels.size());
+    ThumbSidecarPack(body.data(), bytes, mtime, width, height, image.width, image.height);
+    std::memcpy(body.data() + kThumbSidecarHeaderSize, image.pixels.data(), image.pixels.size());
+    if (!WriteFileAtomic(sidecar.c_str(), body.data(), body.size())) {
+        ESP_LOGD("ListThumbCache", "sidecar write failed");
+    }
+}
+
+bool GetListThumbnail(const char* path, int width, int height, size_t bytes, int64_t mtime, RasterImage& out) try {
+    if (!path) {
+        return false;
+    }
+    FirmwareMemoryDemand demand(size_t(std::max(0, width)) * std::max(0, height));
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        if (RamLookupLocked(path, width, height, bytes, mtime, out)) {
+            return true;
+        }
+    }
+    // RAM 未命中：壁纸縮圖改讀 SD sidecar（小檔），命中後回填 RAM。
+    if (IsWallpaperThumbPath(path) && ReadThumbSidecar(path, width, height, bytes, mtime, out)) {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        RamInsertLocked(path, width, height, bytes, mtime, out);
+        return true;
+    }
+    return false;
+} catch (const std::bad_alloc&) {
+    ESP_LOGD("ListThumbCache", "cache copy unavailable");
+    return false;
+}
+
+bool ListThumbnailUnavailable(const char* path, size_t bytes, int64_t mtime) {
+    if (!path) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(s_mutex);
+    CheckMediumLocked();
+    for (auto& item : s_cache) {
+        if (item.path == path && item.bytes == bytes && item.mtime == mtime && item.image.empty()) {
+            item.used = ++s_used;
+            return true;
+        }
+    }
+    return false;
+}
+
+void CacheListThumbnail(const char* path, int width, int height, size_t bytes, int64_t mtime,
+                        const RasterImage& image) try {
+    if (!path) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        RamInsertLocked(path, width, height, bytes, mtime, image);
+    }
+    // 壁纸縮圖同步寫 SD sidecar，重開機後免重解；空圖（無封面標記）不寫。
+    if (!image.empty() && IsWallpaperThumbPath(path)) {
+        WriteThumbSidecar(path, width, height, bytes, mtime, image);
     }
 } catch (const std::bad_alloc&) {
     ESP_LOGD("ListThumbCache", "cache storage unavailable");

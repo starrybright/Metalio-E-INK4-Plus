@@ -1,7 +1,7 @@
 #pragma once
 #include "reader_types.h"
 
-/** @brief 从限额缓存复制匹配尺寸及文件版本的缩略图，未命中不读取 SD */
+/** @brief 从限额缓存复制匹配尺寸及文件版本的缩略图；壁纸路径 RAM 未命中時改讀 SD sidecar 並回填 RAM */
 bool GetListThumbnail(const char* path, int width, int height, size_t bytes, int64_t mtime, RasterImage& out);
 
 /** @brief 查询该文件版本是否已确认没有封面，不将临时读取失败视为无封面 */
