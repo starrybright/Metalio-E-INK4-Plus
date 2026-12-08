@@ -228,6 +228,19 @@ bool DownloadHttpToFile(const char* url, const char* tmp_path, const char* expec
         }
         const int n = http_raw->Read(reinterpret_cast<char*>(buf + buffered), buf_cap - buffered);
         if (n < 0) {
+            // 完整內容已收到、但伺服器未乾淨關閉連線（缺 TLS close_notify 等）
+            // 時，底層 Read 可能回 -1 而非 0。已收位元組數等於已知總長
+            // （Content-Length 優先，其次清單 fileSize）時視為正常 EOF，
+            // 避免下載停在 99% 誤報讀取失敗；長度不符仍照舊失敗。
+            const uint64_t known_total = content_length > 0 ? content_length : expected_total;
+            if ((gate == nullptr || !gate->IsCancelled()) && known_total > 0 && total == known_total) {
+                ESP_LOGW(TAG, "read error after complete body total=%llu; treating as EOF",
+                         static_cast<unsigned long long>(total));
+                if (buffered > 0) {
+                    ok = write_buffer();
+                }
+                break;
+            }
             ok = false;
             err_out = (gate != nullptr && gate->IsCancelled()) ? LangString_BOOK_CANCELLED : LangString_BOOK_READ_FAIL;
             break;
