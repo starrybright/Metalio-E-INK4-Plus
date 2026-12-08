@@ -125,9 +125,9 @@ struct WallpaperUiState {
     ScreenPaintCoalesce wallpaper_paint{};
 
     struct List {
-        int loaded_page = -1;        // 当前页数据所属页码
+        int loaded_page = -1;        // files 目前持有的內容頁碼；重掃期間保留舊值供 stale 呈現
         bool loading_shown = false;  // 同一次等待只刷新一次提示
-        int64_t requested_us = 0;    // 短缓存交接期间保留原页面
+        int64_t requested_us = 0;    // 無內容時 loading 提示的寬限起點
         bool loading = false;        // 当前目录页加载中
         bool failed = false;         // 当前目录页加载失败
         StorageError error;           // 当前目录页失败原因
@@ -140,6 +140,9 @@ struct WallpaperUiState {
         lv_coord_t body_h = 0;
         lv_coord_t grid_cell_w = kGridCellWDefault;
         lv_coord_t grid_cover_h = kGridCoverHDefault;
+        int grid_page = -1;        // host 目前呈現的內容頁碼（格狀頁或空目錄提示）；-1 表示未呈現內容
+        int grid_message = 0;      // host 目前呈現的訊息種類：0 無、1 載入中、2 錯誤
+        std::string grid_signature;  // 上次建格時的視覺簽名（待機/關機標記、多選、已選、筆數）
         std::vector<FileEntry> files;
         std::vector<std::unique_ptr<RasterImage>> thumbs;
     } list;

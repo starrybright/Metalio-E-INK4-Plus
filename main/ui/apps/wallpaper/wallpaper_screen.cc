@@ -303,6 +303,9 @@ lv_obj_t* WallpaperScreen::Create() {
     } else {
         Wallpaper_State().list.files.clear();
         Wallpaper_State().list.thumbs.clear();
+        Wallpaper_State().list.loaded_page = -1;
+        Wallpaper_State().list.grid_page = -1;
+        Wallpaper_State().list.grid_message = 0;
     }
     Wallpaper_State().list.selected.clear();
 

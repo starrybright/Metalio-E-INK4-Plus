@@ -26,6 +26,7 @@
 #include "ui/common/drawing/adapter/epd_refresh.h"
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/drawing/rendering/epd_content_policy.h"
+#include "ui/apps/wallpaper/wallpaper_list_policy.h"
 #include "ui/apps/wallpaper/wallpaper_multi.h"
 #include "ui/apps/wallpaper/wallpaper_screen_priv.h"
 #include "ui/apps/wallpaper/wallpaper_ui_helpers.h"
@@ -41,6 +42,53 @@ static std::atomic<int> s_thumb_width{0}, s_thumb_height{0};
 static bool WallpaperDirectoryFilter(const char* name, bool directory) {
     const char* relative = name + std::strlen(SD_PATH_WALLPAPER) + 1;
     return !directory && SdIsValidFileName(relative) && IsListableFile(relative);
+}
+
+// 格狀頁視覺簽名：標記角標、多選勾選與筆數任一改變才需要重建格子。
+static std::string WallpaperGridSignature() {
+    const auto& state = Wallpaper_State();
+    std::string signature = state.standby_name;
+    signature += '|';
+    signature += state.shutdown_name;
+    signature += state.list.multi ? "|1|" : "|0|";
+    for (const auto& name : state.list.selected) {
+        signature += name;
+        signature += ',';
+    }
+    signature += '|';
+    signature += std::to_string(state.list.files.size());
+    return signature;
+}
+
+static void UpdateWallpaperPageLabelIfChanged() {
+    auto& state = Wallpaper_State();
+    if (state.ui.page_lbl == nullptr) {
+        return;
+    }
+    char foot[48];
+    std::snprintf(foot, sizeof(foot), "%d/%d", state.list.list_page + 1, Wallpaper_ListPageCount());
+    if (std::strcmp(lv_label_get_text(state.ui.page_lbl), foot) != 0) {
+        lv_label_set_text(state.ui.page_lbl, foot);
+    }
+}
+
+// 格子保留不重建時，仍要補上尚未解碼的縮圖（例如預覽返回後）。
+static void ScheduleThumbFillIfMissing() {
+    const auto& thumbs = Wallpaper_State().list.thumbs;
+    const bool missing = std::any_of(thumbs.begin(), thumbs.end(),
+                                     [](const std::unique_ptr<RasterImage>& thumb) { return thumb == nullptr; });
+    if (missing) {
+        EpdAfterNextSubmit(ScheduleThumbFill);
+    }
+}
+
+static std::vector<WallpaperListEntryKey> WallpaperEntryKeys(const std::vector<FileEntry>& entries) {
+    std::vector<WallpaperListEntryKey> keys;
+    keys.reserve(entries.size());
+    for (const auto& entry : entries) {
+        keys.push_back({entry.path, static_cast<uint64_t>(entry.size_bytes), entry.mtime});
+    }
+    return keys;
 }
 
 static void WallpaperDirectoryMetadata(SdDirectoryPage::Entry& entry) {
@@ -65,7 +113,10 @@ static void WallpaperDirectoryTick(lv_timer_t*) {
     }
     SdDirectoryPage::Result result;
     const bool received = s_wallpaper_directory.Poll(result);
+    // 有內容時背景重掃不打擾畫面；loading 提示僅限無內容且等待超過寬限。
     if (!received && st.list.loading && !st.list.loading_shown &&
+        WallpaperListShowLoading(st.list.loading,
+                                 WallpaperListHasContent(st.list.loaded_page, st.list.list_page)) &&
         esp_timer_get_time() - st.list.requested_us >= 180000) {
         st.list.loading_shown = true;
         RebuildListPage();
@@ -74,10 +125,8 @@ static void WallpaperDirectoryTick(lv_timer_t*) {
         if (result.page != st.list.list_page) {
             return;
         }
-        CancelThumbFill();
-        DetachRasterUsers();
-        st.list.files.clear();
-        st.list.thumbs.clear();
+        std::vector<FileEntry> candidate;
+        candidate.reserve(result.entries.size());
         for (const auto& item : result.entries) {
             if (item.path.size() >= sizeof(FileEntry::path)) {
                 continue;
@@ -95,26 +144,65 @@ static void WallpaperDirectoryTick(lv_timer_t*) {
             entry.title[length] = '\0';
             entry.size_bytes = item.bytes;
             entry.mtime = item.mtime;
-            st.list.files.push_back(entry);
+            candidate.push_back(entry);
         }
-        st.list.thumbs.resize(st.list.files.size());
-        for (size_t i = 0; i < st.list.files.size(); ++i) {
-            const auto& entry = st.list.files[i];
-            auto image = std::make_unique<RasterImage>();
-            if (GetListThumbnail(entry.path, FrameInner(st.list.grid_cell_w, kGridFrameBorder),
-                                 FrameInner(st.list.grid_cover_h, kGridFrameBorder), entry.size_bytes, entry.mtime,
-                                 *image)) {
-                st.list.thumbs[i] = std::move(image);
+        const auto old_keys = WallpaperEntryKeys(st.list.files);
+        const auto new_keys = WallpaperEntryKeys(candidate);
+        const bool unchanged = result.ok && st.list.loaded_page == result.page &&
+                               WallpaperListEntriesUnchanged(old_keys.data(), old_keys.size(), new_keys.data(),
+                                                             new_keys.size());
+        if (unchanged) {
+            // 清單未變：僅更新標題，不清屏、不取消縮圖填入、不重建格子。
+            for (size_t i = 0; i < candidate.size(); ++i) {
+                std::memcpy(st.list.files[i].title, candidate[i].title, sizeof(st.list.files[i].title));
             }
-        }
-        st.list.loading = false;
-        st.list.failed = !result.ok;
-        st.list.error = result.error;
-        st.list.loaded_page = result.page;
-        RebuildListPage();
-        if (!result.ok) {
+            st.list.loading = false;
+            st.list.failed = false;
+            st.list.error = {};
+            st.list.loaded_page = result.page;
+            if (st.list.grid_page != st.list.list_page) {
+                RebuildListPage();
+            } else {
+                ScheduleThumbFillIfMissing();
+            }
+        } else if (!result.ok && WallpaperListHasContent(st.list.loaded_page, st.list.list_page)) {
+            // 重掃失敗但仍有舊內容：保留格狀頁，不以錯誤訊息清屏。
+            st.list.loading = false;
+            st.list.failed = true;
+            st.list.error = result.error;
+            if (st.list.grid_page != st.list.list_page) {
+                RebuildListPage();
+            } else {
+                ScheduleThumbFillIfMissing();
+            }
             CancelWallpaperDirectory();
             return;
+        } else {
+            CancelThumbFill();
+            DetachRasterUsers();
+            st.list.files = std::move(candidate);
+            st.list.thumbs.clear();
+            st.list.thumbs.resize(st.list.files.size());
+            for (size_t i = 0; i < st.list.files.size(); ++i) {
+                const auto& entry = st.list.files[i];
+                auto image = std::make_unique<RasterImage>();
+                if (GetListThumbnail(entry.path, FrameInner(st.list.grid_cell_w, kGridFrameBorder),
+                                     FrameInner(st.list.grid_cover_h, kGridFrameBorder), entry.size_bytes,
+                                     entry.mtime, *image)) {
+                    st.list.thumbs[i] = std::move(image);
+                }
+            }
+            st.list.loading = false;
+            st.list.failed = !result.ok;
+            st.list.error = result.error;
+            if (result.ok) {
+                st.list.loaded_page = result.page;
+            }
+            RebuildListPage();
+            if (!result.ok) {
+                CancelWallpaperDirectory();
+                return;
+            }
         }
     }
     if (!st.list.loading && st.ui.page_lbl && st.mode == UiMode::kList) {
@@ -142,8 +230,11 @@ static void RequestWallpaperDirectory(bool refresh) {
     s_thumb_height.store(FrameInner(st.list.grid_cover_h, kGridFrameBorder));
     st.list.loading = true;
     st.list.failed = false;
-    st.list.loaded_page = -1;
-    CancelThumbFill();
+    // loaded_page 保留舊值：重掃期間以舊內容呈現（stale-while-revalidate）。
+    // 同頁重掃不取消縮圖填入；換頁或無內容才作廢在途解碼。
+    if (st.list.loaded_page != st.list.list_page) {
+        CancelThumbFill();
+    }
     s_wallpaper_directory.Request({s_requested_dir}, WallpaperDirectoryFilter, s_requested_page, st.list.list_per_page,
                                   refresh, WallpaperDirectoryMetadata);
     if (!s_wallpaper_directory_timer) {
@@ -229,7 +320,7 @@ void OnActiveHydrated(void* /*user*/) {
 }
 
 void CollectWallpapers() {
-    ClearListThumbnailCache();
+    // 縮圖快取以路徑＋大小＋mtime 為鍵，檔案變更自然失效，不需每次收集都清空。
     Wallpaper_State().list.list_page = 0;
     RequestWallpaperDirectory(true);
 }
@@ -268,6 +359,8 @@ void DetachRasterUsers() {
         lv_obj_clean(Wallpaper_State().ui.list_host);
         Wallpaper_State().ui.list_empty = nullptr;
     }
+    Wallpaper_State().list.grid_page = -1;
+    Wallpaper_State().list.grid_message = 0;
 }
 
 // 网格单元格：封面、启用状态角标和多选勾选框。
@@ -391,28 +484,66 @@ void RebuildListPageInternal() {
     if (!Wallpaper_State().screen_alive || Wallpaper_State().ui.list_host == nullptr) {
         return;
     }
-    if (state.list.loading && !state.list.files.empty() && esp_timer_get_time() - state.list.requested_us < 180000) {
+    const bool has_content = WallpaperListHasContent(state.list.loaded_page, state.list.list_page);
+    const bool grid_current =
+        state.list.grid_page == state.list.list_page && state.list.grid_signature == WallpaperGridSignature();
+
+    if (!Wallpaper_State().sd_ready) {
+        if (state.list.grid_message != 2) {
+            lv_obj_clean(Wallpaper_State().ui.list_host);
+            Wallpaper_State().ui.list_empty = nullptr;
+            Wallpaper_DisableScroll(Wallpaper_State().ui.list_host);
+            Wallpaper_ShowMessage(Wallpaper_State().ui.list_host, StorageErrorText(Wallpaper_State().storage_error));
+            if (Wallpaper_State().ui.page_lbl != nullptr) {
+                lv_label_set_text(Wallpaper_State().ui.page_lbl, "1/1");
+            }
+            RefreshWpFooterMode();
+            CancelThumbFill();
+            state.list.grid_page = -1;
+            state.list.grid_message = 2;
+        }
+        return;
+    }
+    if (WallpaperListShowLoading(state.list.loading, has_content)) {
+        // 無內容才顯示 loading；寬限內保留現有畫面（舊頁格子或空白首幀）。
+        if (esp_timer_get_time() - state.list.requested_us < 180000) {
+            return;
+        }
+        if (state.list.grid_message != 1) {
+            lv_obj_clean(Wallpaper_State().ui.list_host);
+            Wallpaper_State().ui.list_empty = nullptr;
+            Wallpaper_DisableScroll(Wallpaper_State().ui.list_host);
+            Wallpaper_ShowMessage(Wallpaper_State().ui.list_host, LangString_BOOK_LOADING);
+            state.list.grid_page = -1;
+            state.list.grid_message = 1;
+        }
+        return;
+    }
+    if (state.list.failed && !has_content) {
+        if (state.list.grid_message != 2) {
+            lv_obj_clean(Wallpaper_State().ui.list_host);
+            Wallpaper_State().ui.list_empty = nullptr;
+            Wallpaper_DisableScroll(Wallpaper_State().ui.list_host);
+            Wallpaper_ShowMessage(Wallpaper_State().ui.list_host, StorageErrorText(Wallpaper_State().list.error));
+            state.list.grid_page = -1;
+            state.list.grid_message = 2;
+        }
+        return;
+    }
+    // 有內容（載入完成，或重掃/失敗期間的舊內容）：格子已呈現且簽名未變就保留畫面。
+    if (WallpaperListKeepGrid(has_content, grid_current)) {
+        UpdateWallpaperPageLabelIfChanged();
+        if (!state.list.loading) {
+            ScheduleThumbFillIfMissing();
+        }
         return;
     }
     lv_obj_clean(Wallpaper_State().ui.list_host);
     Wallpaper_State().ui.list_empty = nullptr;
     Wallpaper_DisableScroll(Wallpaper_State().ui.list_host);
+    state.list.grid_page = -1;
+    state.list.grid_message = 0;
 
-    if (!Wallpaper_State().sd_ready) {
-        Wallpaper_ShowMessage(Wallpaper_State().ui.list_host, StorageErrorText(Wallpaper_State().storage_error));
-        if (Wallpaper_State().ui.page_lbl != nullptr) {
-            lv_label_set_text(Wallpaper_State().ui.page_lbl, "1/1");
-        }
-        RefreshWpFooterMode();
-        CancelThumbFill();
-        return;
-    }
-    if (Wallpaper_State().list.loading || Wallpaper_State().list.failed) {
-        Wallpaper_ShowMessage(Wallpaper_State().ui.list_host, Wallpaper_State().list.loading
-                                                                  ? LangString_BOOK_LOADING
-                                                                  : StorageErrorText(Wallpaper_State().list.error));
-        return;
-    }
     if (Wallpaper_State().list.files.empty()) {
         char tip[96];
         std::snprintf(tip, sizeof(tip), LangString_WALLPAPER_EMPTY_FMT, SdUserPath(SD_PATH_WALLPAPER));
@@ -422,6 +553,8 @@ void RebuildListPageInternal() {
         }
         RefreshWpFooterMode();
         CancelThumbFill();
+        state.list.grid_page = state.list.list_page;
+        state.list.grid_signature = WallpaperGridSignature();
         return;
     }
 
@@ -450,11 +583,9 @@ void RebuildListPageInternal() {
     for (int i = start; i < end; ++i) {
         CreateGridCell(Wallpaper_State().ui.list_host, i, cell_w, cover_h);
     }
-    if (Wallpaper_State().ui.page_lbl != nullptr) {
-        char foot[48];
-        std::snprintf(foot, sizeof(foot), "%d/%d", Wallpaper_State().list.list_page + 1, Wallpaper_ListPageCount());
-        lv_label_set_text(Wallpaper_State().ui.page_lbl, foot);
-    }
+    state.list.grid_page = state.list.list_page;
+    state.list.grid_signature = WallpaperGridSignature();
+    UpdateWallpaperPageLabelIfChanged();
     RefreshWpFooterMode();
     // 页面帧提交后再启动解码，避免缩略图任务延迟页面清屏。
     EpdAfterNextSubmit(ScheduleThumbFill);
@@ -506,4 +637,8 @@ void BuildListBody(lv_obj_t* scr, lv_coord_t status_h) {
     Wallpaper_DisableScroll(list_host);
     lv_obj_clear_flag(list_host, LV_OBJ_FLAG_CLICKABLE);
     Wallpaper_State().ui.list_host = list_host;
+    // 新 host 尚未呈現任何內容；首幀由 RebuildListPage 以既有清單直接建格。
+    Wallpaper_State().list.grid_page = -1;
+    Wallpaper_State().list.grid_message = 0;
+    Wallpaper_State().list.grid_signature.clear();
 }
