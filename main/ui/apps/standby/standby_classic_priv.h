@@ -42,6 +42,11 @@ constexpr lv_coord_t kInfoCardPadY = UiSy(22);
 constexpr lv_coord_t kInfoCardRadius = UiSx(12);  // 小圓角：LVGL 重畫不清除圓角外像素，比照 ShowTopNotice 前例
 constexpr lv_coord_t kInfoTodoTimeW = UiSx(84);
 constexpr lv_coord_t kInfoCheckbox = UiSx(26);
+// 資訊模式上卡固定元件縮小版（89.13）：卡內寬比經典待機窄，沿用經典尺寸會擠壓副行。
+constexpr lv_coord_t kInfoMetaGap = UiSx(10);
+constexpr lv_coord_t kInfoCalendarIconW = UiSx(52);
+constexpr lv_coord_t kInfoCalendarIconH = UiSy(50);
+constexpr lv_coord_t kInfoWeatherIcon = UiSx(58);
 constexpr lv_coord_t kMenuIcon = UiSx(30);
 constexpr lv_coord_t kBorderW = UiSx(2);
 constexpr int kMaxTodos = 3;

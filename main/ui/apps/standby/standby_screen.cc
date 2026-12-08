@@ -1,4 +1,5 @@
 #include <atomic>
+#include <vector>
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -112,6 +113,8 @@ static void MountVariant(lv_obj_t* root, bool as_overlay) {
 
 static void TeardownHostState() {
     EndStandbyTiming();
+    // 保險：資訊卡重畫的底層隱藏若有殘留，拆卸前先還原，避免底層畫面缺件。
+    StandbyPresentation::InfoOverlaySetUnderlyingHidden(false);
     TeardownVariant();
     WallpaperFrame_Clear();
     DisplayUiSetFullScreen(false);
@@ -219,6 +222,8 @@ void StandbyPresentation::Dismiss() {
     if (s_variant == StandbyVariant::Classic || s_variant == StandbyVariant::WallpaperInfo) {
         StandbyClassic_StopRuntime();
     }
+    // 保險：還原資訊卡重畫期間可能殘留的底層隱藏，喚醒後底層畫面須完整。
+    InfoOverlaySetUnderlyingHidden(false);
 
     lv_obj_t* overlay = s_overlay_root;
     s_overlay_root = nullptr;
@@ -394,6 +399,8 @@ bool StandbyPresentation::InfoOverlayFallbackToClassic() {
         return false;
     }
     ESP_LOGW(TAG, "info overlay wallpaper unavailable; fallback to classic standby");
+    // 退回經典前確保底層隱藏已還原（RenderStandbyInfoCards 正常路徑會先還原，這裡防殘留）。
+    InfoOverlaySetUnderlyingHidden(false);
     StandbyWallpaper_Teardown();
     StandbyClassic_Teardown();
     lv_obj_clean(s_standby_root);
@@ -401,4 +408,57 @@ bool StandbyPresentation::InfoOverlayFallbackToClassic() {
     StandbyClassic_Build(s_standby_root, s_as_overlay);
     StandbyClassic_StartRuntime();
     return true;
+}
+
+// 資訊卡重畫期間被本函式隱藏的物件（只還原這些，原本就隱藏的不動）。
+static std::vector<lv_obj_t*> s_info_hidden_objs;
+static bool s_info_underlying_bg_saved = false;
+static lv_opa_t s_info_underlying_bg_opa = LV_OPA_COVER;
+
+static void InfoOverlayHideChildren(lv_obj_t* parent, lv_obj_t* keep) {
+    if (parent == nullptr) {
+        return;
+    }
+    const uint32_t count = lv_obj_get_child_count(parent);
+    for (uint32_t i = 0; i < count; ++i) {
+        lv_obj_t* child = lv_obj_get_child(parent, i);
+        if (child == keep || lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN)) {
+            continue;
+        }
+        lv_obj_add_flag(child, LV_OBJ_FLAG_HIDDEN);
+        s_info_hidden_objs.push_back(child);
+    }
+}
+
+void StandbyPresentation::InfoOverlaySetUnderlyingHidden(bool hidden) {
+    if (hidden) {
+        if (!s_info_hidden_objs.empty() || s_info_underlying_bg_saved) {
+            return;  // 已處於隱藏狀態，避免重複收集與覆寫保存值
+        }
+        // 底層畫面：子物件（除待機 overlay 外）全部隱藏，畫面自身背景暫改透明，
+        // 否則 LVGL 重畫卡片裁剪區時會把底層畫面重畫進緩衝、覆蓋已寫入的桌布。
+        if (s_underlying_scr != nullptr) {
+            InfoOverlayHideChildren(s_underlying_scr, s_overlay_root);
+            s_info_underlying_bg_opa = lv_obj_get_style_bg_opa(s_underlying_scr, LV_PART_MAIN);
+            s_info_underlying_bg_saved = true;
+            lv_obj_set_style_bg_opa(s_underlying_scr, LV_OPA_TRANSP, LV_PART_MAIN);
+        }
+        InfoOverlayHideChildren(lv_layer_top(), nullptr);
+        InfoOverlayHideChildren(lv_layer_sys(), nullptr);
+        ESP_LOGD(TAG, "info overlay: underlying hidden (%u objs)",
+                 static_cast<unsigned>(s_info_hidden_objs.size()));
+        return;
+    }
+    for (lv_obj_t* obj : s_info_hidden_objs) {
+        if (lv_obj_is_valid(obj)) {
+            lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    s_info_hidden_objs.clear();
+    if (s_info_underlying_bg_saved) {
+        if (s_underlying_scr != nullptr && lv_obj_is_valid(s_underlying_scr)) {
+            lv_obj_set_style_bg_opa(s_underlying_scr, s_info_underlying_bg_opa, LV_PART_MAIN);
+        }
+        s_info_underlying_bg_saved = false;
+    }
 }

@@ -58,6 +58,13 @@ public:
 
     /** @brief 資訊模式桌布解碼失敗時重建經典待機；成功回傳 true（呼叫端再渲染送出） */
     static bool InfoOverlayFallbackToClassic();
+
+    /** @brief 資訊卡重畫期間隱藏/還原底層畫面物件（89.13）：桌布已直接寫入緩衝，
+     *  LVGL 重畫卡片時若不隱藏底層，底層 App 物件會一併重畫並覆蓋桌布。
+     *  hidden=true 時隱藏底層畫面（除待機 overlay 外）的子物件與 top/sys layer 子物件，
+     *  並暫時把底層畫面背景改透明；hidden=false 只還原本函式隱藏過的物件與背景。
+     *  須在 LVGL 線程呼叫；重畫失敗路徑也必須呼叫還原。 */
+    static void InfoOverlaySetUnderlyingHidden(bool hidden);
 };
 
 /** @brief 关机失败后恢复输入及首页，界面任务调用。 */

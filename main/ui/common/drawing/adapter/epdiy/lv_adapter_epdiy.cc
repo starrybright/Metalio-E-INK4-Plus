@@ -394,6 +394,7 @@ static bool ShowTopNotice(const char* text, uint32_t hold_ms = 0) {
 }
 
 // 資訊疊加（89.12）：桌布已寫入緩衝後，僅重畫資訊卡區域（比照 ShowTopNotice 的解凍＋裁剪手法）。
+// 89.13：重畫前隱藏底層畫面物件，否則 LVGL 會把底層 App 一併重畫進緩衝、覆蓋桌布。
 static bool RenderStandbyInfoCards() {
     int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
     if (!StandbyPresentation::InfoOverlayClipArea(&x1, &y1, &x2, &y2)) {
@@ -402,8 +403,10 @@ static bool RenderStandbyInfoCards() {
     lv_area_t clip{x1, y1, x2, y2};
     const bool was_frozen = s_freeze_updates.exchange(false);
     s_wallpaper_notice_clip = &clip;
+    StandbyPresentation::InfoOverlaySetUnderlyingHidden(true);
     StandbyPresentation::InfoOverlayInvalidateCards();
     const bool rendered = RefreshDisplayNow(s_disp, true);
+    StandbyPresentation::InfoOverlaySetUnderlyingHidden(false);
     s_wallpaper_notice_clip = nullptr;
     s_freeze_updates.store(was_frozen);
     return rendered;

@@ -6,6 +6,7 @@
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "assets/lang_config.h"
 #include "ui/apps/standby/standby_classic_priv.h"
+#include "ui/apps/standby/standby_info_layout.h"
 #include "ui/apps/standby/standby_classic_todos.h"
 #include "ui/apps/standby/standby_classic_ui.h"
 #include "ui/common/widgets/weather_view.h"
@@ -55,6 +56,42 @@ static void StandbyInfoOverlay_RefreshSubLine() {
     } else {
         std::snprintf(sub, sizeof(sub), "%s", weekday);
     }
+    // 副行防重疊（89.13）：量測可用寬度，Body 放不下時降為 Caption，
+    // 避免長農曆（如閏十二月三十）擠進分隔線與天氣區。僅資訊模式走此函式，經典版面不受影響。
+    const lv_font_t* font = UiFont();
+    if (st.info_top_card != nullptr) {
+        lv_obj_update_layout(st.info_top_card);
+        StandbyInfoSublineSpace space;
+        space.content_w = lv_obj_get_content_width(st.info_top_card);
+        space.cal_icon_w = kInfoCalendarIconW;
+        space.cal_gap = kCalendarGap;
+        space.weather_visible = st.weather_row != nullptr && !lv_obj_has_flag(st.weather_row, LV_OBJ_FLAG_HIDDEN);
+        space.meta_gap = kInfoMetaGap;
+        space.split_w = kMetaSplitW;
+        space.weather_icon_w = kInfoWeatherIcon;
+        space.weather_gap = kWeatherGap;
+        space.safety = 2;
+        if (space.weather_visible) {
+            lv_point_t text_size{};
+            lv_point_t temp_size{};
+            if (st.weather_text != nullptr) {
+                lv_text_get_size(&text_size, lv_label_get_text(st.weather_text), StandbyClassic_WeatherFont(), 0, 0,
+                                 LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            }
+            if (st.weather_temp != nullptr) {
+                lv_text_get_size(&temp_size, lv_label_get_text(st.weather_temp), UiFont(), 0, 0, LV_COORD_MAX,
+                                 LV_TEXT_FLAG_NONE);
+            }
+            space.weather_meta_w = text_size.x > temp_size.x ? text_size.x : temp_size.x;
+        }
+        const int avail = StandbyInfoSublineAvailWidth(space);
+        lv_point_t sub_size{};
+        lv_text_get_size(&sub_size, sub, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        if (StandbyInfoSublineNeedsCaption(sub_size.x, avail)) {
+            font = UiFont(UiFontRole::Caption);
+        }
+    }
+    lv_obj_set_style_text_font(st.lunar_lbl, font, 0);
     lv_label_set_text(st.lunar_lbl, sub);
 }
 
@@ -137,7 +174,7 @@ static lv_obj_t* BuildMetaRow(lv_obj_t* parent, bool info_fonts) {
     lv_obj_set_style_bg_opa(meta_row, LV_OPA_TRANSP, 0);
     lv_obj_set_flex_flow(meta_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(meta_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(meta_row, kMetaGap, 0);
+    lv_obj_set_style_pad_column(meta_row, info_fonts ? kInfoMetaGap : kMetaGap, 0);
     lv_obj_clear_flag(meta_row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(meta_row, LV_OBJ_FLAG_CLICKABLE);
 
@@ -153,7 +190,8 @@ static lv_obj_t* BuildMetaRow(lv_obj_t* parent, bool info_fonts) {
 
     lv_obj_t* cal_icon = lv_image_create(date_row);
     lv_image_set_src(cal_icon, HomeIconSource("A:ic_s_standby_calendar.spng"));
-    lv_obj_set_size(cal_icon, kCalendarIconW, kCalendarIconH);
+    lv_obj_set_size(cal_icon, info_fonts ? kInfoCalendarIconW : kCalendarIconW,
+                    info_fonts ? kInfoCalendarIconH : kCalendarIconH);
     lv_image_set_inner_align(cal_icon, LV_IMAGE_ALIGN_CONTAIN);
     lv_obj_clear_flag(cal_icon, LV_OBJ_FLAG_CLICKABLE);
 
@@ -184,7 +222,7 @@ static lv_obj_t* BuildMetaRow(lv_obj_t* parent, bool info_fonts) {
 
     StandbyClassic_State().meta_split = lv_obj_create(meta_row);
     lv_obj_remove_style_all(StandbyClassic_State().meta_split);
-    lv_obj_set_size(StandbyClassic_State().meta_split, kMetaSplitW, kWeatherIcon);
+    lv_obj_set_size(StandbyClassic_State().meta_split, kMetaSplitW, info_fonts ? kInfoWeatherIcon : kWeatherIcon);
     lv_obj_set_style_bg_color(StandbyClassic_State().meta_split, UiColorForeground(), 0);
     lv_obj_set_style_bg_opa(StandbyClassic_State().meta_split, LV_OPA_COVER, 0);
     lv_obj_clear_flag(StandbyClassic_State().meta_split, LV_OBJ_FLAG_CLICKABLE);
@@ -203,7 +241,8 @@ static lv_obj_t* BuildMetaRow(lv_obj_t* parent, bool info_fonts) {
     lv_obj_add_flag(StandbyClassic_State().weather_row, LV_OBJ_FLAG_HIDDEN);
 
     StandbyClassic_State().weather_icon = lv_image_create(StandbyClassic_State().weather_row);
-    lv_obj_set_size(StandbyClassic_State().weather_icon, kWeatherIcon, kWeatherIcon);
+    lv_obj_set_size(StandbyClassic_State().weather_icon, info_fonts ? kInfoWeatherIcon : kWeatherIcon,
+                    info_fonts ? kInfoWeatherIcon : kWeatherIcon);
     lv_image_set_inner_align(StandbyClassic_State().weather_icon, LV_IMAGE_ALIGN_CONTAIN);
     lv_obj_clear_flag(StandbyClassic_State().weather_icon, LV_OBJ_FLAG_CLICKABLE);
 

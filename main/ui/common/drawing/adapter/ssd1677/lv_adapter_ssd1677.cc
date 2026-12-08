@@ -1841,6 +1841,7 @@ static bool BlitStandbyL8FullScreen(EpdFlushCtx* ctx, const RasterImage& img) {
 }
 
 // 資訊疊加（89.12）：桌布已寫入 last_fb 後，僅重畫資訊卡區域（比照 ShowWallpaperLoading 的 defer＋裁剪手法）。
+// 89.13：重畫前隱藏底層畫面物件，否則 LVGL 會把底層 App 一併重畫進緩衝、覆蓋桌布。
 static bool RenderStandbyInfoCards(EpdFlushCtx* ctx) {
     int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
     if (!ctx || !StandbyPresentation::InfoOverlayClipArea(&x1, &y1, &x2, &y2)) {
@@ -1852,8 +1853,10 @@ static bool RenderStandbyInfoCards(EpdFlushCtx* ctx) {
     ctx->defer_standby_paint = true;
     ctx->freeze_updates = false;
     s_wallpaper_notice_clip = &clip;
+    StandbyPresentation::InfoOverlaySetUnderlyingHidden(true);
     StandbyPresentation::InfoOverlayInvalidateCards();
     lv_refr_now(ctx->disp);
+    StandbyPresentation::InfoOverlaySetUnderlyingHidden(false);
     s_wallpaper_notice_clip = nullptr;
     ctx->defer_standby_paint = deferred;
     ctx->freeze_updates = frozen;
