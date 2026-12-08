@@ -143,8 +143,14 @@ static void SaveCurrentSnapshot() {
     Assistant_ClearSession();
 }
 
+std::string AssistantPerson_HistoryOwner() {
+    return s_snapshot_owner.empty() ? std::string(kPersonDefaultId) : s_snapshot_owner;
+}
+
 /** @brief 還原指定人員的快照到 layout 並同步重繪；無快照時 default 播種 SD 歷史，其餘空白 */
 static void RestoreSnapshotFor(const std::string& person_id) {
+    // 還原即切換落點：遞增內容世代，使切換前在途的舊人員 ingest 失效。
+    Assistant_BumpContentEpoch();
     s_snapshot_owner = person_id;
     auto snapshot = s_snapshots.Take(person_id);
     if (snapshot.has_value()) {
@@ -163,22 +169,28 @@ static void RestoreSnapshotFor(const std::string& person_id) {
             Assistant_RenderCurrentPage();
         } else {
             Assistant_ShowIdleHint();
+            Assistant_RenderCurrentPage();
         }
         return;
     }
     if (person_id == kPersonDefaultId) {
-        // 無快照的 default 首次進入：播種本開機週期的 SD 會話歷史並同步渲染
+        // 無快照的 default 首次進入：播種本開機週期屬於 default 的 SD 會話歷史並同步渲染
         // （回放路徑的 PresentAppendUi 在畫面未 active 時不繪製，須在此補渲染）。
-        Assistant_ReplayHistoryFromStore();
+        // 人員 A/B 不播種 store：其內容保留由快照負責，播種會復活已丟棄內容。
+        Assistant_ReplayHistoryFromStore(kPersonDefaultId);
         if (Assistant_State().layout.has_a2ui_content || !Assistant_State().layout.flow.empty()) {
             Assistant_HideIdleHint();
             Assistant_RenderCurrentPage();
         } else {
             Assistant_ShowIdleHint();
+            Assistant_RenderCurrentPage();
         }
         return;
     }
+    // 無快照的人員/訪客：明確清空內容並重繪空白，不只顯示閒置提示，
+    // 確保前一位人員的畫面不殘留在電子紙上。
     Assistant_ShowIdleHint();
+    Assistant_RenderCurrentPage();
 }
 
 void AssistantPerson_OnSessionCleared() {

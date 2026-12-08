@@ -347,6 +347,7 @@ void Assistant_RenderCurrentPage() {
         std::lock_guard<std::mutex> g(Assistant_State().stream.session_mu);
         if (Assistant_State().layout.pages.empty() || !Assistant_State().layout.has_a2ui_content) {
             lv_obj_clean(Assistant_State().chrome.content);
+            a2ui_reset_surface();
             Assistant_UpdatePageIndicator();
             return;
         }

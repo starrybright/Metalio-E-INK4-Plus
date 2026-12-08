@@ -40,3 +40,7 @@ void a2ui_dispatch_action(const char* name) {
 esp_err_t a2ui_handle_json(const char* json) {
     return a2ui_render_handle_json(json);
 }
+
+void a2ui_reset_surface(void) {
+    a2ui_render_reset();
+}

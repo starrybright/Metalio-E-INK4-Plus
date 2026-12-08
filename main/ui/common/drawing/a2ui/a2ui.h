@@ -54,6 +54,13 @@ void a2ui_set_host(lv_obj_t* host);
  */
 esp_err_t a2ui_handle_json(const char* json);
 
+/**
+ * @brief 重置元件註冊表（不銷毀控件）。
+ * @note 呼叫方以 lv_obj_clean 等方式銷毀宿主控件後同步呼叫，
+ *       避免註冊表殘留指向已銷毀控件的節點；切換人員/清除內容時使用。
+ */
+void a2ui_reset_surface(void);
+
 #ifdef __cplusplus
 }
 #endif

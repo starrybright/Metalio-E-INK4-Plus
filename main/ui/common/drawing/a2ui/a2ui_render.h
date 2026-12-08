@@ -16,6 +16,9 @@ void a2ui_render_set_host(lv_obj_t* host);
 /** @brief 在持有 LVGL 锁时解析并应用单个 updateComponents JSON 对象。 */
 esp_err_t a2ui_render_handle_json(const char* json);
 
+/** @brief 重置元件註冊表與根節點（呼叫方已銷毀宿主控件時同步呼叫，避免殘留失效指標）。 */
+void a2ui_render_reset(void);
+
 #ifdef __cplusplus
 }
 #endif

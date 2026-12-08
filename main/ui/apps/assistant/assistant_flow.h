@@ -8,14 +8,20 @@ bool Assistant_TrimFlowToMaxPages();
 /** @brief 追加 flow 分片并视需要跳到新页 */
 void Assistant_AppendFlowAndShow(FlowList&& chunk, bool jump_to_new);
 
-/** @brief 从本地会话存储回放历史到 flow */
-void Assistant_ReplayHistoryFromStore();
+/** @brief 从本地会话存储回放指定人員的歷史到 flow（依紀錄人員標記過濾） */
+void Assistant_ReplayHistoryFromStore(const std::string& person_id);
 
 /** @brief 清空当前会话 flow/pages 与相关 UI */
 void Assistant_ClearSession();
 
-/** @brief 流式分片：排队或立即展示 */
-void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new);
+/** @brief 流式分片：排队或立即展示；epoch 不符目前內容世代時丟棄 */
+void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new, uint32_t epoch);
+
+/** @brief 目前內容世代（ingest 進入時擷取） */
+uint32_t Assistant_ContentEpoch();
+
+/** @brief 遞增內容世代（切換人員還原/清除內容時呼叫） */
+void Assistant_BumpContentEpoch();
 
 /** @brief 替换当前语音回答的末尾富文本并重排尾页，不满足替换条件时返回 false。 */
 bool Assistant_ReplaceYunxinSpeech(FlowList&& chunk);

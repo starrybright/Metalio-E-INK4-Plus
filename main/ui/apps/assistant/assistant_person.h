@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <lvgl.h>
 #include "ui/common/drawing/ui_scale.h"
 
@@ -27,3 +28,10 @@ void AssistantPerson_OnScreenUnloaded();
  * 丟棄目前人員的快照（保存快照流程內部呼叫時以旗標抑制）。
  */
 void AssistantPerson_OnSessionCleared();
+
+/**
+ * @brief 目前畫面內容所屬人員（SD 歷史紀錄標記用）。
+ * 快照歸屬人員；無歸屬（非小智自架/未解析）時回傳 "default"，
+ * 訪客回傳 "guest"（其紀錄不供任何身分回放）。
+ */
+std::string AssistantPerson_HistoryOwner();

@@ -9,6 +9,8 @@
 #include <esp_log.h>
 #include "ui/apps/assistant/assistant_ingest.h"
 #include "ui/apps/assistant/assistant_flow.h"
+#include "ui/apps/assistant/assistant_history_core.h"
+#include "ui/apps/assistant/assistant_person.h"
 #include "ui/apps/assistant/assistant_screen.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
 #include "boards/common/board/board.h"
@@ -290,6 +292,8 @@ void ConversationPresentation::FinishYunxinSpeech() {
 }
 
 void ConversationPresentation::AddMessage(const char* role, const char* content) {
+    // 訊息進入當下擷取內容世代：處理期間若切換人員/清除，追加時世代不符即丟棄。
+    const uint32_t epoch = Assistant_ContentEpoch();
     ESP_LOGD(TAG, "AddMessage user=%d assistant=%d bytes=%u", role != nullptr && std::strcmp(role, "user") == 0,
              role != nullptr && std::strcmp(role, "assistant") == 0,
              content != nullptr ? static_cast<unsigned>(std::strlen(content)) : 0);
@@ -399,7 +403,7 @@ void ConversationPresentation::AddMessage(const char* role, const char* content)
         return;
     }
     const bool jump_user = role != nullptr && std::strcmp(role, "user") == 0;
-    Assistant_QueueOrShowChunk(std::move(chunk), jump_user);
+    Assistant_QueueOrShowChunk(std::move(chunk), jump_user, epoch);
 }
 
 IngestResult Assistant_IngestA2uiMessage(cJSON* msg, FlowList& out) {
@@ -442,7 +446,13 @@ void Assistant_PersistTurnJson(cJSON* msg) {
     if (!assistant_chat_store_is_ready()) {
         return;
     }
+    // 標記寫入當下的人員，回放時依標記過濾（ingest 忽略未知欄位，印出後即移除標記欄位）。
+    const bool tagged = cJSON_IsObject(msg) &&
+                        cJSON_AddStringToObject(msg, kHistoryPersonField, AssistantPerson_HistoryOwner().c_str()) != nullptr;
     char* raw = cJSON_PrintUnformatted(msg);
+    if (tagged) {
+        cJSON_DeleteItemFromObject(msg, kHistoryPersonField);
+    }
     if (raw == nullptr) {
         ESP_LOGW(TAG, "persist: PrintUnformatted failed");
         return;

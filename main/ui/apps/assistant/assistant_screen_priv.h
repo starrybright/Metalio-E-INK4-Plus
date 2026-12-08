@@ -212,6 +212,8 @@ struct AssistantUiState {
         std::mutex session_mu;  // 保护 flow / pages / 页码；重排不持 LVGL 锁
         FlowList coalesce_buf;
         bool coalesce_pending = false;
+        uint32_t content_epoch = 0;    // 內容世代：切換人員/清除時遞增，舊世代 ingest 丟棄
+        uint32_t coalesce_epoch = 0;   // coalesce_buf 內容所屬世代
         esp_timer_handle_t coalesce_timer = nullptr;
         int64_t last_stream_paint_us = 0;
         ScreenPaintCoalesce page_paint{};  // 盖板键翻页合并绘制
@@ -314,11 +316,17 @@ void Assistant_RequestRenderCurrentPage();
 /** @brief 清空当前会话 flow/pages 与相关 UI */
 void Assistant_ClearSession();
 
-/** @brief 流式分片：排队或立即展示 */
-void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new);
+/** @brief 流式分片：排队或立即展示；epoch 為訊息進入時擷取的內容世代，不符目前世代時丟棄 */
+void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new, uint32_t epoch);
 
-/** @brief 从本地会话存储回放历史到 flow */
-void Assistant_ReplayHistoryFromStore();
+/** @brief 目前內容世代（ingest 進入時擷取） */
+uint32_t Assistant_ContentEpoch();
+
+/** @brief 遞增內容世代（切換人員還原/清除內容時呼叫，使在途舊訊息失效） */
+void Assistant_BumpContentEpoch();
+
+/** @brief 从本地会话存储回放指定人員的歷史到 flow（依紀錄人員標記過濾） */
+void Assistant_ReplayHistoryFromStore(const std::string& person_id);
 
 /** @brief 解析 A2UI 消息为 FlowItem 列表 */
 IngestResult Assistant_IngestA2uiMessage(cJSON* msg, FlowList& out);

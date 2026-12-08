@@ -544,6 +544,11 @@ void a2ui_render_set_host(lv_obj_t* host) {
     s_host = host;
 }
 
+void a2ui_render_reset(void) {
+    clear_nodes();
+    s_root = NULL;
+}
+
 esp_err_t a2ui_render_handle_json(const char* json) {
     ESP_RETURN_ON_FALSE(json, ESP_ERR_INVALID_ARG, TAG, "null json");
     cJSON* root = cJSON_Parse(json);

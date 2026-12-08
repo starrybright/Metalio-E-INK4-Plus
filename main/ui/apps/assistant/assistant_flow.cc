@@ -11,6 +11,7 @@
 #include "sysmgmt/tasks/task_executor.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
 #include "ui/apps/assistant/assistant_follow_tail.h"
+#include "ui/apps/assistant/assistant_history_core.h"
 #include "ui/apps/assistant/assistant_person.h"
 #include "ui/apps/assistant/assistant_flow.h"
 #include "ui/apps/assistant/assistant_paginate.h"
@@ -60,7 +61,17 @@ bool Assistant_TrimFlowToMaxPages() {
     return true;
 }
 
+uint32_t Assistant_ContentEpoch() {
+    return Assistant_State().stream.content_epoch;
+}
+
+void Assistant_BumpContentEpoch() {
+    ++Assistant_State().stream.content_epoch;
+}
+
 void Assistant_ClearSession() {
+    // 內容世代遞增：切換/清除前在途的舊人員 ingest（已擷取舊世代）追加時將被丟棄。
+    Assistant_BumpContentEpoch();
     // 內容被明確清除時同步丟棄目前人員快照（保存快照流程內部呼叫時由對方抑制）。
     AssistantPerson_OnSessionCleared();
     Assistant_ResetYunxinPagination();
@@ -91,6 +102,8 @@ void Assistant_ClearSession() {
     if (Assistant_State().chrome.content != nullptr && lv_obj_is_valid(Assistant_State().chrome.content)) {
         lv_obj_clean(Assistant_State().chrome.content);
     }
+    // 控件已銷毀：同步重置 A2UI 元件註冊表，避免殘留指向已銷毀控件的節點。
+    a2ui_reset_surface();
     a2ui_image_clear();
     a2ui_image_clear_local();
     Assistant_UpdatePageIndicator();
@@ -259,6 +272,13 @@ void CoalesceTimerCb(void* /*arg*/) {
                 if (!Assistant_State().stream.coalesce_pending) {
                     return;
                 }
+                if (!ContentEpochAccepts(Assistant_State().stream.coalesce_epoch,
+                                         Assistant_State().stream.content_epoch)) {
+                    // 切換人員/清除後世代已遞增：佇列內容屬舊人員，丟棄不追加。
+                    Assistant_State().stream.coalesce_pending = false;
+                    Assistant_State().stream.coalesce_buf.clear();
+                    return;
+                }
                 chunk = std::move(Assistant_State().stream.coalesce_buf);
                 Assistant_State().stream.coalesce_pending = false;
                 Assistant_State().stream.coalesce_buf.clear();
@@ -295,8 +315,14 @@ bool EnsureCoalesceTimer() {
     return true;
 }
 
-void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new) {
+void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new, uint32_t epoch) {
     if (chunk.empty()) {
+        return;
+    }
+    if (!ContentEpochAccepts(epoch, Assistant_State().stream.content_epoch)) {
+        // 訊息進入後發生切換人員/清除：屬舊人員工作階段，丟棄不串入新畫面。
+        ESP_LOGD(TAG, "ingest dropped: stale epoch %u != %u", static_cast<unsigned>(epoch),
+                 static_cast<unsigned>(Assistant_State().stream.content_epoch));
         return;
     }
     // 用户开口 / 回放：立刻排版；assistant 流式合并，避免主循环被每包堵住
@@ -314,6 +340,13 @@ void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new) {
         }
         Assistant_AppendFlowAndShow(std::move(chunk), jump_to_new);
         return;
+    }
+    if (Assistant_State().stream.coalesce_buf.empty()) {
+        Assistant_State().stream.coalesce_epoch = epoch;
+    } else if (!ContentEpochAccepts(Assistant_State().stream.coalesce_epoch, epoch)) {
+        // 佇列中殘留舊世代內容（理論上清除時已清空）：整批丟棄後以新世代重新起佇列。
+        Assistant_State().stream.coalesce_buf.clear();
+        Assistant_State().stream.coalesce_epoch = epoch;
     }
     if (!Assistant_State().stream.coalesce_buf.empty()) {
         FlowItem gap;
@@ -336,7 +369,7 @@ void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new) {
     }
 }
 
-void Assistant_ReplayHistoryFromStore() {
+void Assistant_ReplayHistoryFromStore(const std::string& person_id) {
     if (!assistant_chat_store_is_ready()) {
         ESP_LOGD(TAG, "history: no store (no SD or init skipped)");
         return;
@@ -349,12 +382,20 @@ void Assistant_ReplayHistoryFromStore() {
         FlowList chunk;
         unsigned ok = 0;
         unsigned skip = 0;
+        unsigned other_person = 0;
+        std::string person_id;
     } acc;
+    acc.person_id = person_id;
 
     Assistant_State().layout.replaying_history = true;
     const esp_err_t err = assistant_chat_store_for_each(
         [](const char* json, size_t len, void* ctx) -> bool {
             auto* a = static_cast<Acc*>(ctx);
+            // 依紀錄人員標記過濾：只回放目標人員自己的紀錄（無標記舊紀錄視為 default）。
+            if (!HistoryRecordMatchesPerson(json, a->person_id)) {
+                a->other_person++;
+                return true;
+            }
             cJSON* root = cJSON_Parse(json);
             if (root == nullptr) {
                 ESP_LOGW(TAG, "history skip: parse fail len=%u", static_cast<unsigned>(len));
@@ -386,12 +427,12 @@ void Assistant_ReplayHistoryFromStore() {
         return;
     }
     if (acc.ok == 0) {
-        ESP_LOGD(TAG, "history: empty (skip=%u)", acc.skip);
+        ESP_LOGD(TAG, "history: empty (skip=%u other_person=%u)", acc.skip, acc.other_person);
         Assistant_State().layout.replaying_history = false;
         return;
     }
 
-    ESP_LOGD(TAG, "history replay %u record(s) skip=%u", acc.ok, acc.skip);
+    ESP_LOGD(TAG, "history replay %u record(s) skip=%u other_person=%u", acc.ok, acc.skip, acc.other_person);
     if (!acc.chunk.empty()) {
         // 进页回放落在末条所在页（最近一轮）
         Assistant_AppendFlowAndShow(std::move(acc.chunk), true);

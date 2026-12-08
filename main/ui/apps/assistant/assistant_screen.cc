@@ -21,6 +21,7 @@
 #include "ui/apps/assistant/assistant_vk.h"
 #include "boards/common/board/board.h"
 #include "business/conversation/chat_cloud.h"
+#include "business/conversation/person_store_core.h"
 #include "business/checklist/checklist_service.h"
 #include "business/yunxin_binding/yunxin_binding.h"
 #include "infra/diagnostics/firmware_memory.h"
@@ -527,7 +528,8 @@ lv_obj_t* AssistantScreen::Create() {
             Assistant_ShowIdleHint();
         }
     } else {
-        Assistant_ReplayHistoryFromStore();
+        // 非小智自架無分人：紀錄標記皆為 default（或無標記舊紀錄），以 default 過濾回放。
+        Assistant_ReplayHistoryFromStore(kPersonDefaultId);
         if (Assistant_State().layout.has_a2ui_content || !Assistant_State().layout.flow.empty()) {
             Assistant_HideIdleHint();
         } else {
