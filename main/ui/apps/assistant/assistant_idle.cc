@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstring>
 #include "assets/lang_config.h"
+#include "ui/apps/assistant/assistant_idle_anchor.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
 #include "business/conversation/chat_cloud.h"
 #include "ui/common/drawing/font/ui_fonts.h"
@@ -166,7 +167,7 @@ void Assistant_ShowIdleHint() {
     }
 }
 
-void Assistant_BuildIdleHint(lv_obj_t* host) {
+void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h) {
     const auto provider = ChatCloudActiveProvider();
     const bool baiwen = provider == ChatCloudProvider::Baiwen;
     lv_obj_update_layout(host);
@@ -184,7 +185,13 @@ void Assistant_BuildIdleHint(lv_obj_t* host) {
     const int pad = x(25), gap = std::max(4, y(12));
     lv_obj_add_flag(host, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(host, LV_DIR_VER);
-    auto* talk = Label(host, LangString_ASSISTANT_HOLD_TO_TALK, 0, y(135), LV_SIZE_CONTENT, regular);
+    // 「長按對話」提示須對齊側邊硬體按鍵：以無人員列時的絕對位置錨定，
+    // 人員列使宿主下移/壓縮時換算回宿主座標（見 assistant_idle_anchor.h）。
+    auto y_ref = [height, person_strip_h](int value) {
+        return AssistantIdleRuleScaleY(value, height, person_strip_h, kReferenceHeight);
+    };
+    auto* talk = Label(host, LangString_ASSISTANT_HOLD_TO_TALK, 0,
+                       AssistantIdleTalkY(height, person_strip_h, kReferenceHeight, 135), LV_SIZE_CONTENT, regular);
     lv_obj_set_style_text_align(talk, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_update_layout(talk);
     const int short_line_x = width - kTalkRightMargin - kRuleWidth;
@@ -192,8 +199,8 @@ void Assistant_BuildIdleHint(lv_obj_t* host) {
     const int talk_left = long_line_x - 7 - lv_obj_get_width(talk);
     lv_obj_set_x(talk, talk_left);
     const int talk_center = lv_obj_get_y(talk) + lv_obj_get_height(talk) / 2;
-    Rule(host, long_line_x, talk_center - y(32), kRuleWidth, y(64));
-    Rule(host, short_line_x, talk_center - y(18), kRuleWidth, y(36));
+    Rule(host, long_line_x, talk_center - y_ref(32), kRuleWidth, y_ref(64));
+    Rule(host, short_line_x, talk_center - y_ref(18), kRuleWidth, y_ref(36));
     const int heading_width = std::max(1, talk_left - 2 * pad);
     auto* name = Label(host, AssistantScreen::DisplayName(), pad, y(65), heading_width, bold);
     lv_obj_update_layout(name);

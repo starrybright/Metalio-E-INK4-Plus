@@ -252,7 +252,7 @@ void Assistant_HideIdleHint();
 void Assistant_ShowIdleHint();
 
 /** @brief 创建空状态 LVGL 欢迎页 */
-void Assistant_BuildIdleHint(lv_obj_t* host);
+void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h);
 
 /** @brief BOOT 或屏触任一源仍按住 */
 bool Assistant_IsAnyPttHeld();

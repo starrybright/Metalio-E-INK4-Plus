@@ -330,7 +330,7 @@ lv_obj_t* AssistantScreen::Create() {
     lv_obj_set_pos(idle_hint, 0, header_h + person_strip_h);
     lv_obj_add_flag(idle_hint, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(idle_hint, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-    Assistant_BuildIdleHint(idle_hint);
+    Assistant_BuildIdleHint(idle_hint, person_strip_h);
     lv_obj_move_foreground(status.bar);
     lv_obj_move_foreground(status.overlay);
 
