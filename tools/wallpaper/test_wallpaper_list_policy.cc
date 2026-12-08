@@ -91,6 +91,15 @@ int main() {
     Check("null path rebuilds", !WallpaperListEntriesUnchanged(old_entries, 2, null_path_entries, 2));
     Check("null arrays with count rebuild", !WallpaperListEntriesUnchanged(nullptr, 2, same_entries, 2));
 
+    // 內圓角半徑：外半徑減邊框寬，與外框弧線同心。
+    Check("grid inner radius concentric", WallpaperInnerRadius(17, 2) == 15);
+    Check("preview inner radius concentric", WallpaperInnerRadius(16, 3) == 13);
+    Check("zero border keeps radius", WallpaperInnerRadius(12, 0) == 12);
+    Check("border equals radius clamps to zero", WallpaperInnerRadius(2, 2) == 0);
+    Check("border exceeds radius clamps to zero", WallpaperInnerRadius(2, 5) == 0);
+    Check("zero radius stays zero", WallpaperInnerRadius(0, 2) == 0);
+    Check("negative inputs clamp to zero", WallpaperInnerRadius(-3, 2) == 0);
+
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

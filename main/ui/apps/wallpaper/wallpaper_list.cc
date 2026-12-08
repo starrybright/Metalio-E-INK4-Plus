@@ -468,6 +468,9 @@ void PaintCellThumb(int index) {
     }
     img->BindDsc();
     lv_obj_t* thumb = lv_image_create(cell);
+    // 縮圖圓角與外框弧線同心（內半徑＝外半徑−邊框寬），避免方角蓋住邊框弧帶。
+    lv_obj_set_style_radius(thumb, WallpaperInnerRadius(kCoverRadius, kGridFrameBorder), 0);
+    lv_obj_set_style_clip_corner(thumb, true, 0);
     lv_image_set_src(thumb, &img->dsc);
     EpdSetContentRole(thumb, EpdContentRole::WallpaperThumbnail);
     lv_obj_set_size(thumb, img->width, img->height);

@@ -21,6 +21,12 @@ inline bool WallpaperListKeepGrid(bool has_content, bool grid_current) {
     return has_content && grid_current;
 }
 
+/** @brief 內層圖片的同心圓角半徑：外框半徑減邊框寬，下限 0，避免方角蓋住外框弧線。 */
+inline int WallpaperInnerRadius(int outer_radius, int border) {
+    const int inner = outer_radius - border;
+    return inner > 0 ? inner : 0;
+}
+
 struct WallpaperListEntryKey {
     const char* path = nullptr;  // 檔案路徑，僅用於比對
     uint64_t bytes = 0;          // 檔案大小

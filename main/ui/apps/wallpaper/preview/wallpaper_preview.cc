@@ -15,6 +15,7 @@
 #include "ui/common/drawing/rendering/epd_content_policy.h"
 #include "ui/apps/wallpaper/preview/wallpaper_adjust.h"
 #include "ui/apps/wallpaper/wallpaper_list.h"
+#include "ui/apps/wallpaper/wallpaper_list_policy.h"
 #include "ui/apps/wallpaper/wallpaper_ops.h"
 #include "ui/apps/wallpaper/wallpaper_screen_priv.h"
 #include "ui/apps/wallpaper/wallpaper_ui_helpers.h"
@@ -267,6 +268,9 @@ void BuildPreviewBody(lv_obj_t* scr, lv_coord_t status_h) {
     Wallpaper_State().ui.preview_img_host = img_host;
 
     lv_obj_t* img = lv_image_create(img_host);
+    // 預覽圖圓角與圖框弧線同心（圖框半徑 16、邊框 kBorderW），避免方角蓋住邊框弧帶。
+    lv_obj_set_style_radius(img, WallpaperInnerRadius(16, kBorderW), 0);
+    lv_obj_set_style_clip_corner(img, true, 0);
     lv_obj_add_flag(img, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
     Wallpaper_State().ui.preview_img = img;
