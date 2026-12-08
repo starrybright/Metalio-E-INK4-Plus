@@ -207,7 +207,8 @@ static WallpaperRequest SubmitWallpaper(const std::shared_ptr<WallpaperResult>& 
     return result;
 }
 
-WallpaperRequest WallpaperSelect(WallpaperTarget target, std::string path, bool clear, bool overlay) try {
+WallpaperRequest WallpaperSelect(WallpaperTarget target, std::string path, bool clear,
+                                 WallpaperDisplayMode mode) try {
     if (!IsWallpaperPath(path) || target > WallpaperTarget::Reading) {
         return {};
     }
@@ -215,7 +216,7 @@ WallpaperRequest WallpaperSelect(WallpaperTarget target, std::string path, bool 
     result->operation = WallpaperOperation::Select;
     result->target = target;
     result->clear = clear;
-    return SubmitWallpaper(result, [result, path = std::move(path), overlay] {
+    return SubmitWallpaper(result, [result, path = std::move(path), mode] {
         std::string error;
         bool ok;
         if (result->clear) {
@@ -224,8 +225,10 @@ WallpaperRequest WallpaperSelect(WallpaperTarget target, std::string path, bool 
                                                                Wallpaper_ClearShutdownWallpaper();
         } else {
             ok = result->target == WallpaperTarget::Reading ? Wallpaper_SetReadingFromFile(path.c_str(), error) :
-                 result->target == WallpaperTarget::Standby ? Wallpaper_SetStandbyFromFile(path.c_str(), error, overlay) :
-                                                               Wallpaper_SetActiveFromFile(path.c_str(), error, overlay);
+                 result->target == WallpaperTarget::Standby ? Wallpaper_SetStandbyFromFile(path.c_str(), error, mode) :
+                                                               Wallpaper_SetActiveFromFile(
+                                                                   path.c_str(), error,
+                                                                   WallpaperModeIsOverlayAlpha(mode));
         }
         if (ok) {
             if (result->target == WallpaperTarget::Reading) {
@@ -241,6 +244,26 @@ WallpaperRequest WallpaperSelect(WallpaperTarget target, std::string path, bool 
     }, TaskDomain::Storage);
 } catch (const std::bad_alloc&) {
     ESP_LOGE(TAG, "operation=select stage=allocate result=no_memory");
+    return {};
+}
+
+WallpaperRequest WallpaperSetInfoTodos(bool enabled) try {
+    auto result = std::make_shared<WallpaperResult>();
+    result->operation = WallpaperOperation::InfoTodos;
+    result->target = WallpaperTarget::Standby;
+    return SubmitWallpaper(result, [result, enabled] {
+        std::string error;
+        if (Wallpaper_SetStandbyInfoTodosEnabled(enabled, error)) {
+            result->succeeded = 1;
+        } else {
+            result->failed = 1;
+            std::snprintf(result->error, sizeof(result->error), "%s",
+                          error.empty() ? LangString_STORAGE_IO_ERROR : error.c_str());
+            ESP_LOGE(TAG, "operation=info_todos result=failed");
+        }
+    }, TaskDomain::Storage);
+} catch (const std::bad_alloc&) {
+    ESP_LOGE(TAG, "operation=info_todos stage=allocate result=no_memory");
     return {};
 }
 

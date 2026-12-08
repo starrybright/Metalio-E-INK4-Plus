@@ -1323,6 +1323,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(STANDBY_DATE_PLACEHOLDER, "--月--日", "--/--", "--月--日") \
     X(STANDBY_DECODE_FAIL, "解码失败", "Decode failed", "解碼失敗") \
     X(STANDBY_EMPTY_TODO, "暂无待办", "No todos", "尚無待辦") \
+    X(STANDBY_INFO_TODAY, "今日", "Today", "今日") \
+    X(STANDBY_INFO_LUNAR_FMT, "%s·农历%s", "%s", "%s·農曆%s") \
     X(STANDBY_NO_DATA, "无数据", "No data", "無資料") \
     X(STANDBY_NO_NETWORK, "无网络", "No network", "無網路") \
     X(STANDBY_NO_TODO_CACHE, "暂无清单缓存", "No task cache", "尚無清單快取") \
@@ -1362,6 +1364,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WALLPAPER_DECODE_FAIL_CODE, "解码失败（%u）", "Decode failed (%u)", "解碼失敗（%u）") \
     X(WALLPAPER_MODE_FULLSCREEN, "全屏壁纸", "Fullscreen wallpaper", "全螢幕桌布") \
     X(WALLPAPER_MODE_OVERLAY, "透明壁纸", "Transparent wallpaper", "透明桌布") \
+    X(WALLPAPER_MODE_INFO, "全屏+信息", "Fullscreen + info", "全螢幕＋資訊") \
+    X(WALLPAPER_INFO_TODOS_ON, "显示清单", "Show list", "顯示清單") \
+    X(WALLPAPER_INFO_TODOS_OFF, "隐藏清单", "Hide list", "隱藏清單") \
     X(WALLPAPER_CLEAR_SELECTION, "取消设置", "Clear selection", "取消設定") \
     X(WALLPAPER_SHUTDOWN_ON, "已设为关机", "Power-off selected", "已設為關機") \
     X(WALLPAPER_STANDBY_ON, "已设为待机", "Standby selected", "已設為待機") \

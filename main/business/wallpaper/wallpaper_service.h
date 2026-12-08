@@ -5,8 +5,9 @@
 #include <string>
 #include <vector>
 #include "infra/storage/sd_paths.h"
+#include "business/wallpaper/wallpaper_mode.h"
 
-enum class WallpaperOperation : uint8_t { None, Select, Delete, Save };
+enum class WallpaperOperation : uint8_t { None, Select, Delete, Save, InfoTodos };
 enum class WallpaperTarget : uint8_t { Shutdown, Standby, Reading };
 
 struct WallpaperSaveOptions {
@@ -36,7 +37,10 @@ struct WallpaperResult {
 using WallpaperRequest = std::shared_ptr<const WallpaperResult>;
 
 /** @brief 提交壁纸选择；已接纳后独立完成持久化及阅读背景设置，失败返回空。 */
-WallpaperRequest WallpaperSelect(WallpaperTarget target, std::string path, bool clear, bool overlay);
+WallpaperRequest WallpaperSelect(WallpaperTarget target, std::string path, bool clear, WallpaperDisplayMode mode);
+
+/** @brief 提交待機資訊清單卡開關持久化，失敗返回空。 */
+WallpaperRequest WallpaperSetInfoTodos(bool enabled);
 
 /** @brief 提交单项或批量删除；批量取消在当前条目清理完成后生效，失败返回空。 */
 WallpaperRequest WallpaperDelete(std::vector<std::string> names, bool batch = false);

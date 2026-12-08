@@ -23,9 +23,10 @@
 static constexpr const char* TAG = "StandbyScreen";
 static constexpr const char* kScreenId = "standby";
 
-enum class StandbyVariant : uint8_t { None = 0, Classic = 1, Wallpaper = 2 };
+enum class StandbyVariant : uint8_t { None = 0, Classic = 1, Wallpaper = 2, WallpaperInfo = 3 };
 
 static bool s_as_overlay = false;
+static lv_obj_t* s_standby_root = nullptr;
 static lv_obj_t* s_overlay_root = nullptr;
 static lv_obj_t* s_underlying_scr = nullptr;
 static StandbyVariant s_variant = StandbyVariant::None;
@@ -80,12 +81,23 @@ static void TeardownVariant() {
         StandbyClassic_Teardown();
     } else if (s_variant == StandbyVariant::Wallpaper) {
         StandbyWallpaper_Teardown();
+    } else if (s_variant == StandbyVariant::WallpaperInfo) {
+        StandbyWallpaper_Teardown();
+        StandbyClassic_Teardown();
     }
     s_variant = StandbyVariant::None;
 }
 
 static void MountVariant(lv_obj_t* root, bool as_overlay) {
-    if (PreferWallpaperVariant()) {
+    s_standby_root = root;
+    if (PreferWallpaperVariant() && Wallpaper_GetDisplayMode(true) == WallpaperDisplayMode::InfoOverlay) {
+        s_variant = StandbyVariant::WallpaperInfo;
+        ESP_LOGI(TAG, "variant=wallpaper_info");
+        StandbyWallpaper_Build(root);
+        StandbyWallpaper_StartLoad();
+        StandbyInfoOverlay_Build(root, Wallpaper_StandbyInfoTodosEnabled());
+        StandbyClassic_StartRuntime();
+    } else if (PreferWallpaperVariant()) {
         s_variant = StandbyVariant::Wallpaper;
         ESP_LOGI(TAG, "variant=wallpaper");
         StandbyWallpaper_Build(root);
@@ -105,6 +117,7 @@ static void TeardownHostState() {
     DisplayUiSetFullScreen(false);
     PowerLifecycleSetStandby(false);
     s_as_overlay = false;
+    s_standby_root = nullptr;
     s_overlay_root = nullptr;
     s_underlying_scr = nullptr;
 }
@@ -203,7 +216,7 @@ void StandbyPresentation::Dismiss() {
     ESP_LOGI(TAG, "dismiss overlay (under=%p variant=%u)", static_cast<void*>(s_underlying_scr),
              static_cast<unsigned>(s_variant));
 
-    if (s_variant == StandbyVariant::Classic) {
+    if (s_variant == StandbyVariant::Classic || s_variant == StandbyVariant::WallpaperInfo) {
         StandbyClassic_StopRuntime();
     }
 
@@ -222,6 +235,7 @@ void StandbyPresentation::Dismiss() {
     }
 
     s_as_overlay = false;
+    s_standby_root = nullptr;
     s_underlying_scr = nullptr;
 
     DisplayUiSetFullScreen(false);
@@ -265,7 +279,8 @@ bool StandbyPresentation::IsPaintReady() {
     if (!PowerLifecycleIsStandby()) {
         return false;
     }
-    if (s_variant == StandbyVariant::Wallpaper) {
+    if (s_variant == StandbyVariant::Wallpaper || s_variant == StandbyVariant::WallpaperInfo) {
+        // 資訊卡資料於建構時同步套用，就緒條件同桌布解碼（含失敗，Park 時退回經典）。
         return StandbyWallpaper_IsContentReady();
     }
     // 经典页：须等至少一帧 flush 落地，避免 standby_lp 过早 Park 在 CPU0 上再次刷屏
@@ -346,5 +361,44 @@ bool StandbyPresentation::HandleBootLongPress() {
     }
     ESP_LOGI(TAG, "boot long -> dismiss + assistant (hold-through)");
     RequestWake(true);
+    return true;
+}
+
+bool StandbyPresentation::InfoOverlayActive() {
+    return PowerLifecycleIsStandby() && s_variant == StandbyVariant::WallpaperInfo;
+}
+
+bool StandbyPresentation::InfoOverlayClipArea(int* x1, int* y1, int* x2, int* y2) {
+    if (x1 == nullptr || y1 == nullptr || x2 == nullptr || y2 == nullptr || !InfoOverlayActive()) {
+        return false;
+    }
+    lv_area_t area;
+    if (!StandbyInfoOverlay_GetClipArea(&area)) {
+        return false;
+    }
+    *x1 = area.x1;
+    *y1 = area.y1;
+    *x2 = area.x2;
+    *y2 = area.y2;
+    return true;
+}
+
+void StandbyPresentation::InfoOverlayInvalidateCards() {
+    if (InfoOverlayActive()) {
+        StandbyInfoOverlay_InvalidateCards();
+    }
+}
+
+bool StandbyPresentation::InfoOverlayFallbackToClassic() {
+    if (!InfoOverlayActive() || s_standby_root == nullptr) {
+        return false;
+    }
+    ESP_LOGW(TAG, "info overlay wallpaper unavailable; fallback to classic standby");
+    StandbyWallpaper_Teardown();
+    StandbyClassic_Teardown();
+    lv_obj_clean(s_standby_root);
+    s_variant = StandbyVariant::Classic;
+    StandbyClassic_Build(s_standby_root, s_as_overlay);
+    StandbyClassic_StartRuntime();
     return true;
 }

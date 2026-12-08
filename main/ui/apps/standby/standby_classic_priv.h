@@ -33,6 +33,15 @@ constexpr lv_coord_t kHeroInnerGap = UiSy(4);
 constexpr lv_coord_t kTopPad = UiSy(12);
 constexpr lv_coord_t kBubbleW = UiSx(316);
 constexpr lv_coord_t kBubbleH = UiSy(94);
+// 資訊疊加卡片（89.12）：尺寸比照 mockup（684×1216 座標）
+constexpr lv_coord_t kInfoCardMarginX = UiSx(20);
+constexpr lv_coord_t kInfoCardMarginTop = UiSy(18);
+constexpr lv_coord_t kInfoCardMarginBottom = UiSy(18);
+constexpr lv_coord_t kInfoCardPadX = UiSx(28);
+constexpr lv_coord_t kInfoCardPadY = UiSy(22);
+constexpr lv_coord_t kInfoCardRadius = UiSx(12);  // 小圓角：LVGL 重畫不清除圓角外像素，比照 ShowTopNotice 前例
+constexpr lv_coord_t kInfoTodoTimeW = UiSx(84);
+constexpr lv_coord_t kInfoCheckbox = UiSx(26);
 constexpr lv_coord_t kMenuIcon = UiSx(30);
 constexpr lv_coord_t kBorderW = UiSx(2);
 constexpr int kMaxTodos = 3;
@@ -60,6 +69,11 @@ struct StandbyClassicUiState {
     lv_obj_t* weather_temp = nullptr;
     lv_obj_t* todo_host = nullptr;
     lv_obj_t* home_btn = nullptr;
+    // 資訊疊加（89.12）：info_mode 時 todo_host 為下卡列容器
+    lv_obj_t* info_top_card = nullptr;
+    lv_obj_t* info_bottom_card = nullptr;
+    bool info_mode = false;
+    bool info_show_todos = true;
 };
 
 /** @brief 取经典待机 UI 状态 */

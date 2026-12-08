@@ -39,7 +39,8 @@ static void ApplyEnableResult(const WallpaperResult& result) {
     Wallpaper_ReturnToReading(false);
 }
 
-static void ScheduleEnable(int index, bool for_standby, bool clear, bool overlay, bool for_reading = false) {
+static void ScheduleEnable(int index, bool for_standby, bool clear, WallpaperDisplayMode mode,
+                           bool for_reading = false) {
     auto& state = Wallpaper_State();
     if (index < 0 || index >= static_cast<int>(state.list.files.size())) {
         return;
@@ -48,7 +49,7 @@ static void ScheduleEnable(int index, bool for_standby, bool clear, bool overlay
     try {
         const auto target = for_reading ? WallpaperTarget::Reading :
                             for_standby ? WallpaperTarget::Standby : WallpaperTarget::Shutdown;
-        accepted = Wallpaper_TrackRequest(WallpaperSelect(target, state.list.files[index].path, clear, overlay),
+        accepted = Wallpaper_TrackRequest(WallpaperSelect(target, state.list.files[index].path, clear, mode),
                                            ApplyEnableResult);
     } catch (const std::bad_alloc&) {
         ESP_LOGE(TAG, "operation=select stage=allocate result=no_memory");
@@ -67,7 +68,7 @@ static bool CanSelectDisplayMode() {
            !WallpaperIsBusy() && !st.request && !st.workers.load_busy;
 }
 
-static void ApplyDisplayMode(bool overlay, bool clear) {
+static void ApplyDisplayMode(WallpaperDisplayMode mode, bool clear) {
     const auto& st = Wallpaper_State();
     if (!st.ui.dialog_mask || !CanSelectDisplayMode()) {
         return;
@@ -75,12 +76,34 @@ static void ApplyDisplayMode(bool overlay, bool clear) {
     const bool for_standby = st.preview.enable_for_standby;
     const char* name = st.list.files[static_cast<size_t>(st.preview.idx)].name;
     const bool selected = (for_standby ? st.standby_name : st.shutdown_name) == name;
-    const bool current_overlay = Wallpaper_IsOverlay(for_standby);
+    const WallpaperDisplayMode current_mode = Wallpaper_GetDisplayMode(for_standby);
     Wallpaper_CloseDialog();
-    if (!clear && selected && current_overlay == overlay) {
+    if (!clear && selected && current_mode == mode) {
         return;
     }
-    ScheduleEnable(st.preview.idx, for_standby, clear, overlay);
+    ScheduleEnable(st.preview.idx, for_standby, clear, mode);
+}
+
+static void ApplyInfoTodos(bool enabled) {
+    const auto& st = Wallpaper_State();
+    if (!st.ui.dialog_mask || !CanSelectDisplayMode()) {
+        return;
+    }
+    Wallpaper_CloseDialog();
+    if (Wallpaper_StandbyInfoTodosEnabled() == enabled) {
+        return;
+    }
+    bool accepted = false;
+    try {
+        accepted = Wallpaper_TrackRequest(WallpaperSetInfoTodos(enabled), ApplyEnableResult);
+    } catch (const std::bad_alloc&) {
+        ESP_LOGE(TAG, "operation=info_todos stage=allocate result=no_memory");
+    }
+    if (!accepted) {
+        ScreenShowToast(LangString_WALLPAPER_ENABLE_FAIL);
+    }
+    UpdateEnableButtonUi();
+    UpdateDeleteButtonUi();
 }
 
 static void ShowDisplayModeDialog(bool for_standby) {
@@ -100,7 +123,7 @@ static void ShowDisplayModeDialog(bool for_standby) {
         }
     }
     st.preview.enable_for_standby = for_standby;
-    const bool overlay = Wallpaper_IsOverlay(for_standby);
+    const WallpaperDisplayMode mode = Wallpaper_GetDisplayMode(for_standby);
     const lv_coord_t card_w = Wallpaper_ContentWidth();
 
     lv_obj_t* mask = lv_obj_create(st.ui.screen);
@@ -147,13 +170,23 @@ static void ShowDisplayModeDialog(bool for_standby) {
         lv_obj_center(label);
     };
     if (!decode_failed) {
-        option(LangString_WALLPAPER_MODE_FULLSCREEN, selected && !overlay,
-               [](lv_event_t*) { ApplyDisplayMode(false, false); });
-        option(LangString_WALLPAPER_MODE_OVERLAY, selected && overlay,
-               [](lv_event_t*) { ApplyDisplayMode(true, false); });
+        option(LangString_WALLPAPER_MODE_FULLSCREEN, selected && mode == WallpaperDisplayMode::Fullscreen,
+               [](lv_event_t*) { ApplyDisplayMode(WallpaperDisplayMode::Fullscreen, false); });
+        option(LangString_WALLPAPER_MODE_OVERLAY, selected && mode == WallpaperDisplayMode::OverlayAlpha,
+               [](lv_event_t*) { ApplyDisplayMode(WallpaperDisplayMode::OverlayAlpha, false); });
+        if (for_standby) {
+            option(LangString_WALLPAPER_MODE_INFO, selected && mode == WallpaperDisplayMode::InfoOverlay,
+                   [](lv_event_t*) { ApplyDisplayMode(WallpaperDisplayMode::InfoOverlay, false); });
+            if (selected && mode == WallpaperDisplayMode::InfoOverlay) {
+                const bool todos_on = Wallpaper_StandbyInfoTodosEnabled();
+                option(todos_on ? LangString_WALLPAPER_INFO_TODOS_OFF : LangString_WALLPAPER_INFO_TODOS_ON, false,
+                       [](lv_event_t*) { ApplyInfoTodos(!Wallpaper_StandbyInfoTodosEnabled()); });
+            }
+        }
     }
     if (selected) {
-        option(LangString_WALLPAPER_CLEAR_SELECTION, false, [](lv_event_t*) { ApplyDisplayMode(false, true); });
+        option(LangString_WALLPAPER_CLEAR_SELECTION, false,
+               [](lv_event_t*) { ApplyDisplayMode(WallpaperDisplayMode::Fullscreen, true); });
     }
     lv_obj_center(card);
 }
@@ -198,7 +231,7 @@ void OnEnableReadingClicked(lv_event_t* /*e*/) {
     }
     const bool selected = BookReaderPrefsBackground() == 3 &&
                           Wallpaper_GetReadingFilename() == st.list.files[static_cast<size_t>(st.preview.idx)].name;
-    ScheduleEnable(st.preview.idx, false, selected, false, true);
+    ScheduleEnable(st.preview.idx, false, selected, WallpaperDisplayMode::Fullscreen, true);
 }
 
 

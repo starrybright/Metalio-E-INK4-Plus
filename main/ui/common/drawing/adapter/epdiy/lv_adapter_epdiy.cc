@@ -393,6 +393,33 @@ static bool ShowTopNotice(const char* text, uint32_t hold_ms = 0) {
     return shown;
 }
 
+// 資訊疊加（89.12）：桌布已寫入緩衝後，僅重畫資訊卡區域（比照 ShowTopNotice 的解凍＋裁剪手法）。
+static bool RenderStandbyInfoCards() {
+    int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    if (!StandbyPresentation::InfoOverlayClipArea(&x1, &y1, &x2, &y2)) {
+        return false;
+    }
+    lv_area_t clip{x1, y1, x2, y2};
+    const bool was_frozen = s_freeze_updates.exchange(false);
+    s_wallpaper_notice_clip = &clip;
+    StandbyPresentation::InfoOverlayInvalidateCards();
+    const bool rendered = RefreshDisplayNow(s_disp, true);
+    s_wallpaper_notice_clip = nullptr;
+    s_freeze_updates.store(was_frozen);
+    return rendered;
+}
+
+// 資訊疊加解碼失敗退回經典待機後，整幀重畫（flush 只寫緩衝，面板由 Park 統一送出）。
+static bool RenderStandbyFullFrame() {
+    const bool was_frozen = s_freeze_updates.exchange(false);
+    if (lv_screen_active() != nullptr) {
+        lv_obj_invalidate(lv_screen_active());
+    }
+    const bool rendered = RefreshDisplayNow(s_disp, true);
+    s_freeze_updates.store(was_frozen);
+    return rendered;
+}
+
 static void ShowWallpaperLoading() {
     // 保存提示写入前的画面，解码失败时直接恢复，避免重绘已停放的底层页面。
     if (!WallpaperFrame_Capture()) {
@@ -1158,11 +1185,21 @@ bool LvAdapterEpdiy::ParkEpdForStandby() {
     }
     // 经典页已完成 flush；壁纸直接写入同一缓冲，均只提交一次。
     FreezeFlush(true);
-    s_defer_standby_commit.store(false, std::memory_order_relaxed);
     s_stream_paint.store(false);
     s_force_full.store(false);
     if (!s_standby_frame_prepared) {
-        if (StandbyWallpaper_IsOverlay()) {
+        if (StandbyPresentation::InfoOverlayActive()) {
+            // 資訊疊加：先寫桌布，再重畫資訊卡區域；解碼失敗退回經典待機整幀重畫。
+            // 期間 s_defer_standby_commit 維持 true，flush 只寫緩衝不送面板。
+            const auto* wallpaper = StandbyWallpaper_DecodedImage();
+            bool ok = wallpaper != nullptr && BlitL8ToEpdFullScreen(*wallpaper) && RenderStandbyInfoCards();
+            if (!ok) {
+                ok = StandbyPresentation::InfoOverlayFallbackToClassic() && RenderStandbyFullFrame();
+            }
+            if (!ok) {
+                return false;
+            }
+        } else if (StandbyWallpaper_IsOverlay()) {
             const auto* wallpaper = StandbyWallpaper_DecodedImage();
             if (!wallpaper || !WallpaperFrame_Draw(*wallpaper, StandbyWallpaper_DecodedAlpha())) {
                 if (!WallpaperFrame_Restore()) {
@@ -1177,6 +1214,7 @@ bool LvAdapterEpdiy::ParkEpdForStandby() {
         s_standby_frame_prepared = true;
         StandbyWallpaper_ReleasePixels();
     }
+    s_defer_standby_commit.store(false, std::memory_order_relaxed);
     EpdRequestScreenChange(true);
     const uint32_t sequence = EpdSubmit(false);
     if (!EpdWait(sequence)) {

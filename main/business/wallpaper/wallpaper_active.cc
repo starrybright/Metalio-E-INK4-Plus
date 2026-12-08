@@ -27,7 +27,8 @@ static std::atomic<bool> s_cache_ready{false};
 static std::mutex s_operation_mutex; // 持久化与灌入串行，不在此锁内调用UI
 static std::mutex s_cache_mutex; // 只保护名称快照，不覆盖磁盘访问
 static std::atomic<bool> s_standby_selected{false};
-static std::atomic<bool> s_overlay[static_cast<size_t>(WallpaperActiveSlot::Count)]{};  // 与文件槽一一对应
+static std::atomic<uint8_t> s_mode[static_cast<size_t>(WallpaperActiveSlot::Count)]{};  // WallpaperDisplayMode
+static std::atomic<bool> s_info_todos{true};  // 資訊疊加清單卡開關（A 版預設開）
 
 static const char* NvsKeyFor(WallpaperActiveSlot slot) {
     if (slot == WallpaperActiveSlot::Reading) {
@@ -49,6 +50,13 @@ static const char* OverlayKey(WallpaperActiveSlot slot) {
     }
     return slot == WallpaperActiveSlot::Standby ? "stb_overlay" : "off_overlay";
 }
+
+// 89.12 起待機槽位另存模式列舉；關機槽位維持舊布林（模式由布林推導）。
+static const char* ModeKey(WallpaperActiveSlot slot) {
+    return slot == WallpaperActiveSlot::Standby ? "stb_mode" : nullptr;
+}
+
+static constexpr const char* kInfoTodosKey = "stb_info_todos";
 
 static bool FileExistsRegular(const char* path) {
     struct stat st{};
@@ -87,7 +95,7 @@ static void SetSlotCache(WallpaperActiveSlot slot, const char* name) {
     const size_t i = static_cast<size_t>(slot);
     if (name == nullptr || name[0] == '\0') {
         s_names[i][0] = '\0';
-        s_overlay[i].store(false);
+        s_mode[i].store(static_cast<uint8_t>(WallpaperDisplayMode::Fullscreen));
     } else {
         std::snprintf(s_names[i], sizeof(s_names[i]), "%s", name);
     }
@@ -105,19 +113,28 @@ static void MarkCacheReady() {
     s_cache_ready.store(true, std::memory_order_release);
 }
 
-static bool PersistSlotToNvs(WallpaperActiveSlot slot, const char* name, bool overlay = false) {
+static bool PersistSlotToNvs(WallpaperActiveSlot slot, const char* name,
+                             WallpaperDisplayMode mode = WallpaperDisplayMode::Fullscreen) {
     Settings settings(kNvsNs, true);
     const char* key = NvsKeyFor(slot);
     const char* overlay_key = OverlayKey(slot);
+    const char* mode_key = ModeKey(slot);
     if (name == nullptr || name[0] == '\0') {
         settings.EraseKey(key);
         if (overlay_key) {
             settings.EraseKey(overlay_key);
         }
+        if (mode_key) {
+            settings.EraseKey(mode_key);
+        }
     } else {
         settings.SetString(key, name);
         if (overlay_key) {
-            settings.SetBool(overlay_key, overlay);
+            // 同步寫舊布林：降版回舊韌體時資訊模式讀作全螢幕，選擇不遺失。
+            settings.SetBool(overlay_key, WallpaperModeLegacyOverlay(mode));
+        }
+        if (mode_key) {
+            settings.SetInt(mode_key, static_cast<int32_t>(mode));
         }
     }
     return settings.Commit();
@@ -144,11 +161,18 @@ static std::string ReadSlotNameFromNvs(Settings& settings, WallpaperActiveSlot s
 static void LoadAllFromNvsIntoCache() {
     // 先灌入所有槽；若 SD 未挂载则延迟标记缓存已就绪。
     bool defer_ready = false;
+    {
+        Settings settings(kNvsNs, false);
+        s_info_todos.store(settings.GetBool(kInfoTodosKey, true));
+    }
     for (uint8_t s = 0; s < static_cast<uint8_t>(WallpaperActiveSlot::Count); ++s) {
         const WallpaperActiveSlot slot = static_cast<WallpaperActiveSlot>(s);
         Settings settings(kNvsNs, false);
         const char* overlay_key = OverlayKey(slot);
-        s_overlay[s].store(overlay_key && settings.GetBool(overlay_key, false));
+        const char* mode_key = ModeKey(slot);
+        const bool legacy_overlay = overlay_key && settings.GetBool(overlay_key, false);
+        const int32_t stored_mode = mode_key ? settings.GetInt(mode_key, -1) : -1;
+        s_mode[s].store(static_cast<uint8_t>(WallpaperModeFromStored(stored_mode, legacy_overlay)));
         bool erase = false;
         const std::string name = ReadSlotNameFromNvs(settings, slot, &erase);
         if (erase) {
@@ -198,7 +222,8 @@ static std::string GetSlotFilename(WallpaperActiveSlot slot) {
     return name;
 }
 
-static bool SetSlotFromFile(WallpaperActiveSlot slot, const char* path_or_name, std::string& err_out, bool overlay) {
+static bool SetSlotFromFile(WallpaperActiveSlot slot, const char* path_or_name, std::string& err_out,
+                            WallpaperDisplayMode mode) {
     std::lock_guard<std::mutex> lock(s_operation_mutex);
     err_out.clear();
     const std::string name = BasenameOf(path_or_name);
@@ -222,12 +247,12 @@ static bool SetSlotFromFile(WallpaperActiveSlot slot, const char* path_or_name, 
     if (!s_cache_ready.load(std::memory_order_acquire)) {
         LoadAllFromNvsIntoCache();
     }
-    if (!PersistSlotToNvs(slot, name.c_str(), overlay)) {
+    if (!PersistSlotToNvs(slot, name.c_str(), mode)) {
         err_out = LangString_STORAGE_IO_ERROR;
         return false;
     }
     SetSlotCache(slot, name.c_str());
-    s_overlay[static_cast<size_t>(slot)].store(overlay);
+    s_mode[static_cast<size_t>(slot)].store(static_cast<uint8_t>(mode));
     MarkCacheReady();
     ESP_LOGI(kLogTag, "wallpaper selected slot=%s", SlotTag(slot));
     return true;
@@ -315,7 +340,7 @@ std::string Wallpaper_GetReadingFilename() {
 }
 
 bool Wallpaper_SetReadingFromFile(const char* path, std::string& err_out) {
-    return SetSlotFromFile(WallpaperActiveSlot::Reading, path, err_out, false);
+    return SetSlotFromFile(WallpaperActiveSlot::Reading, path, err_out, WallpaperDisplayMode::Fullscreen);
 }
 
 bool Wallpaper_ClearReadingWallpaper() {
@@ -331,8 +356,33 @@ bool Wallpaper_HasStandbySelection() {
 }
 
 bool Wallpaper_IsOverlay(bool for_standby) {
-    return s_overlay[static_cast<size_t>(for_standby ? WallpaperActiveSlot::Standby : WallpaperActiveSlot::Shutdown)]
-        .load();
+    return WallpaperModeIsOverlayAlpha(Wallpaper_GetDisplayMode(for_standby));
+}
+
+WallpaperDisplayMode Wallpaper_GetDisplayMode(bool for_standby) {
+    const size_t i = static_cast<size_t>(for_standby ? WallpaperActiveSlot::Standby : WallpaperActiveSlot::Shutdown);
+    return static_cast<WallpaperDisplayMode>(s_mode[i].load());
+}
+
+bool Wallpaper_StandbyInfoTodosEnabled() {
+    return s_info_todos.load();
+}
+
+bool Wallpaper_SetStandbyInfoTodosEnabled(bool enabled, std::string& err_out) {
+    std::lock_guard<std::mutex> lock(s_operation_mutex);
+    err_out.clear();
+    if (!s_cache_ready.load(std::memory_order_acquire)) {
+        LoadAllFromNvsIntoCache();
+    }
+    Settings settings(kNvsNs, true);
+    settings.SetBool(kInfoTodosKey, enabled);
+    if (!settings.Commit()) {
+        err_out = LangString_STORAGE_IO_ERROR;
+        return false;
+    }
+    s_info_todos.store(enabled);
+    ESP_LOGI(kLogTag, "standby info todos=%d", enabled ? 1 : 0);
+    return true;
 }
 
 bool Wallpaper_IsActiveFilename(const char* filename) {
@@ -352,11 +402,12 @@ bool Wallpaper_IsStandbyFilename(const char* filename) {
 }
 
 bool Wallpaper_SetActiveFromFile(const char* path_or_name, std::string& err_out, bool overlay) {
-    return SetSlotFromFile(WallpaperActiveSlot::Shutdown, path_or_name, err_out, overlay);
+    return SetSlotFromFile(WallpaperActiveSlot::Shutdown, path_or_name, err_out,
+                           overlay ? WallpaperDisplayMode::OverlayAlpha : WallpaperDisplayMode::Fullscreen);
 }
 
-bool Wallpaper_SetStandbyFromFile(const char* path_or_name, std::string& err_out, bool overlay) {
-    return SetSlotFromFile(WallpaperActiveSlot::Standby, path_or_name, err_out, overlay);
+bool Wallpaper_SetStandbyFromFile(const char* path_or_name, std::string& err_out, WallpaperDisplayMode mode) {
+    return SetSlotFromFile(WallpaperActiveSlot::Standby, path_or_name, err_out, mode);
 }
 
 bool Wallpaper_ClearShutdownWallpaper() {

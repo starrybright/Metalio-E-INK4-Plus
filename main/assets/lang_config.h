@@ -761,6 +761,8 @@ extern const char* LangString_STANDBY_DATE_FMT;
 extern const char* LangString_STANDBY_DATE_PLACEHOLDER;
 extern const char* LangString_STANDBY_DECODE_FAIL;
 extern const char* LangString_STANDBY_EMPTY_TODO;
+extern const char* LangString_STANDBY_INFO_TODAY;
+extern const char* LangString_STANDBY_INFO_LUNAR_FMT;
 extern const char* LangString_STANDBY_NO_DATA;
 extern const char* LangString_STANDBY_NO_NETWORK;
 extern const char* LangString_STANDBY_NO_TODO_CACHE;

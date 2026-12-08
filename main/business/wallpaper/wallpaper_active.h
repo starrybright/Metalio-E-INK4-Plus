@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include "business/wallpaper/wallpaper_mode.h"
 
 // 壁纸启用状态：NVS 保存文件名和显示方式，UI 读取内存缓存。
 // 不要在 LVGL 任务中访问 NVS；缓存由 hydrate / Set* 维护。
@@ -30,6 +31,15 @@ bool Wallpaper_HasStandbySelection();
 /** @brief 查询指定壁纸是否叠加当前界面；true 表示待机，false 表示关机。 */
 bool Wallpaper_IsOverlay(bool for_standby);
 
+/** @brief 查询指定槽位的顯示模式；true 表示待机，false 表示关机。 */
+WallpaperDisplayMode Wallpaper_GetDisplayMode(bool for_standby);
+
+/** @brief 待机資訊疊加模式下是否顯示清單卡（A 版）；false 為精簡版 B。 */
+bool Wallpaper_StandbyInfoTodosEnabled();
+
+/** @brief 設定待機資訊清單卡開關並持久化；仅在非 LVGL 任务中调用。 */
+bool Wallpaper_SetStandbyInfoTodosEnabled(bool enabled, std::string& err_out);
+
 /** @brief 是否为关机壁纸文件名 */
 bool Wallpaper_IsActiveFilename(const char* filename);
 
@@ -44,9 +54,10 @@ bool Wallpaper_SetActiveFromFile(const char* path_or_name, std::string& err_out,
 
 /**
  * @brief 设置待机壁纸；仅在非 LVGL 任务中调用
- * @param overlay 为 true 时叠加当前界面，否则显示全屏壁纸
+ * @param mode 顯示模式（全螢幕／透明疊加／全螢幕＋資訊）
  */
-bool Wallpaper_SetStandbyFromFile(const char* path_or_name, std::string& err_out, bool overlay = false);
+bool Wallpaper_SetStandbyFromFile(const char* path_or_name, std::string& err_out,
+                                  WallpaperDisplayMode mode = WallpaperDisplayMode::Fullscreen);
 
 /** @brief 清除关机壁纸启用状态，并恢复默认关机图。 */
 bool Wallpaper_ClearShutdownWallpaper();

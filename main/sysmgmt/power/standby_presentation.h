@@ -46,6 +46,18 @@ public:
 
     /** @brief BOOT 长按：满时长后摘掉 Overlay 并打开百问 */
     static bool HandleBootLongPress();
+
+    /** @brief 目前是否為資訊疊加待機變體（89.12） */
+    static bool InfoOverlayActive();
+
+    /** @brief 資訊卡聯集矩形（落墨裁剪用）；無卡片時回傳 false */
+    static bool InfoOverlayClipArea(int* x1, int* y1, int* x2, int* y2);
+
+    /** @brief 標記資訊卡區域待重畫（Park 落墨前呼叫） */
+    static void InfoOverlayInvalidateCards();
+
+    /** @brief 資訊模式桌布解碼失敗時重建經典待機；成功回傳 true（呼叫端再渲染送出） */
+    static bool InfoOverlayFallbackToClassic();
 };
 
 /** @brief 关机失败后恢复输入及首页，界面任务调用。 */

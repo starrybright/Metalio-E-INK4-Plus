@@ -31,6 +31,33 @@ const lv_font_t* StandbyClassic_TodoFont() {
     return UiFont();
 }
 
+// 資訊疊加副行：星期·農曆（中文）；天氣無資料時只顯示星期，日期無效時清空。
+static void StandbyInfoOverlay_RefreshSubLine() {
+    auto& st = StandbyClassic_State();
+    if (!st.info_mode || st.lunar_lbl == nullptr) {
+        return;
+    }
+    time_t now = time(nullptr);
+    struct tm tm_info = {};
+    if (localtime_r(&now, &tm_info) == nullptr || tm_info.tm_year < (2020 - 1900)) {
+        lv_label_set_text(st.lunar_lbl, "");
+        return;
+    }
+    const char* weekday = WeatherView_WeekdayShortName(tm_info.tm_wday);
+    char lunar[24] = {};
+    const WeatherSnap snap = WeatherCacheSnapshot();
+    if (snap.valid) {
+        WeatherView_FormatLunarOrWeekday(lunar, sizeof(lunar), snap.lunar);
+    }
+    char sub[64];
+    if (LangIsChinese() && lunar[0] != '\0') {
+        std::snprintf(sub, sizeof(sub), LangString_STANDBY_INFO_LUNAR_FMT, weekday, lunar);
+    } else {
+        std::snprintf(sub, sizeof(sub), "%s", weekday);
+    }
+    lv_label_set_text(st.lunar_lbl, sub);
+}
+
 void StandbyClassic_RefreshDateOnce() {
     if (StandbyClassic_State().date_lbl == nullptr) {
         return;
@@ -39,11 +66,13 @@ void StandbyClassic_RefreshDateOnce() {
     struct tm tm_info = {};
     if (localtime_r(&now, &tm_info) == nullptr || tm_info.tm_year < (2020 - 1900)) {
         lv_label_set_text(StandbyClassic_State().date_lbl, LangString_STANDBY_DATE_PLACEHOLDER);
+        StandbyInfoOverlay_RefreshSubLine();
         return;
     }
     char date_str[48];
     std::snprintf(date_str, sizeof(date_str), LangString_STANDBY_DATE_FMT, tm_info.tm_mon + 1, tm_info.tm_mday);
     lv_label_set_text(StandbyClassic_State().date_lbl, date_str);
+    StandbyInfoOverlay_RefreshSubLine();
 }
 
 void StandbyClassic_ApplyWeatherUi() {
@@ -59,6 +88,7 @@ void StandbyClassic_ApplyWeatherUi() {
         if (StandbyClassic_State().lunar_lbl != nullptr) {
             lv_label_set_text(StandbyClassic_State().lunar_lbl, "");
         }
+        StandbyInfoOverlay_RefreshSubLine();
         return;
     }
 
@@ -96,42 +126,11 @@ void StandbyClassic_ApplyWeatherUi() {
     if (StandbyClassic_State().meta_split != nullptr) {
         lv_obj_remove_flag(StandbyClassic_State().meta_split, LV_OBJ_FLAG_HIDDEN);
     }
+    StandbyInfoOverlay_RefreshSubLine();
 }
 
-void StandbyClassic_BuildUi(lv_obj_t* root) {
-    lv_obj_set_style_bg_color(root, UiColorBackground(), 0);
-    lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(root, 0, 0);
-    lv_obj_set_style_border_width(root, 0, 0);
-    lv_obj_clear_flag(root, LV_OBJ_FLAG_SCROLLABLE);
-
-    StandbyClassic_todos.clear();
-
-    const lv_coord_t content_w = LV_HOR_RES - 2 * kSidePad;
-    const lv_coord_t content_h = LV_VER_RES - kTopPad;
-
-    lv_obj_t* center = lv_obj_create(root);
-    lv_obj_remove_style_all(center);
-    lv_obj_set_size(center, content_w, content_h);
-    lv_obj_align(center, LV_ALIGN_TOP_MID, 0, kTopPad);
-    lv_obj_set_style_bg_opa(center, LV_OPA_TRANSP, 0);
-    lv_obj_set_flex_flow(center, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(center, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(center, 0, 0);
-    lv_obj_clear_flag(center, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_clear_flag(center, LV_OBJ_FLAG_CLICKABLE);
-    // 猫图宽=可绘区，略宽于 center 侧边距；允许溢出绘制
-    lv_obj_add_flag(center, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-
-    lv_obj_t* spacer = lv_obj_create(center);
-    lv_obj_remove_style_all(spacer);
-    lv_obj_set_width(spacer, lv_pct(100));
-    lv_obj_set_flex_grow(spacer, 1);
-    lv_obj_set_style_bg_opa(spacer, LV_OPA_TRANSP, 0);
-    lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(spacer, LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t* meta_row = lv_obj_create(center);
+static lv_obj_t* BuildMetaRow(lv_obj_t* parent, bool info_fonts) {
+    lv_obj_t* meta_row = lv_obj_create(parent);
     lv_obj_remove_style_all(meta_row);
     lv_obj_set_width(meta_row, lv_pct(100));
     lv_obj_set_height(meta_row, LV_SIZE_CONTENT);
@@ -139,7 +138,6 @@ void StandbyClassic_BuildUi(lv_obj_t* root) {
     lv_obj_set_flex_flow(meta_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(meta_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(meta_row, kMetaGap, 0);
-    lv_obj_set_style_margin_bottom(meta_row, kSectionGap, 0);
     lv_obj_clear_flag(meta_row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(meta_row, LV_OBJ_FLAG_CLICKABLE);
 
@@ -179,7 +177,7 @@ void StandbyClassic_BuildUi(lv_obj_t* root) {
 
     StandbyClassic_State().lunar_lbl = lv_label_create(date_col);
     lv_label_set_text(StandbyClassic_State().lunar_lbl, "");
-    lv_obj_set_style_text_font(StandbyClassic_State().lunar_lbl, wfont, 0);
+    lv_obj_set_style_text_font(StandbyClassic_State().lunar_lbl, info_fonts ? UiFont() : wfont, 0);
     lv_obj_set_style_text_color(StandbyClassic_State().lunar_lbl, UiColorForeground(), 0);
     lv_obj_set_style_text_align(StandbyClassic_State().lunar_lbl, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_clear_flag(StandbyClassic_State().lunar_lbl, LV_OBJ_FLAG_CLICKABLE);
@@ -227,9 +225,47 @@ void StandbyClassic_BuildUi(lv_obj_t* root) {
 
     StandbyClassic_State().weather_temp = lv_label_create(meta);
     lv_label_set_text(StandbyClassic_State().weather_temp, "");
-    lv_obj_set_style_text_font(StandbyClassic_State().weather_temp, wfont, 0);
+    lv_obj_set_style_text_font(StandbyClassic_State().weather_temp, info_fonts ? UiFont() : wfont, 0);
     lv_obj_set_style_text_color(StandbyClassic_State().weather_temp, UiColorForeground(), 0);
     lv_obj_clear_flag(StandbyClassic_State().weather_temp, LV_OBJ_FLAG_CLICKABLE);
+    return meta_row;
+}
+
+void StandbyClassic_BuildUi(lv_obj_t* root) {
+    lv_obj_set_style_bg_color(root, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(root, 0, 0);
+    lv_obj_set_style_border_width(root, 0, 0);
+    lv_obj_clear_flag(root, LV_OBJ_FLAG_SCROLLABLE);
+
+    StandbyClassic_todos.clear();
+
+    const lv_coord_t content_w = LV_HOR_RES - 2 * kSidePad;
+    const lv_coord_t content_h = LV_VER_RES - kTopPad;
+
+    lv_obj_t* center = lv_obj_create(root);
+    lv_obj_remove_style_all(center);
+    lv_obj_set_size(center, content_w, content_h);
+    lv_obj_align(center, LV_ALIGN_TOP_MID, 0, kTopPad);
+    lv_obj_set_style_bg_opa(center, LV_OPA_TRANSP, 0);
+    lv_obj_set_flex_flow(center, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(center, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(center, 0, 0);
+    lv_obj_clear_flag(center, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(center, LV_OBJ_FLAG_CLICKABLE);
+    // 猫图宽=可绘区，略宽于 center 侧边距；允许溢出绘制
+    lv_obj_add_flag(center, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+
+    lv_obj_t* spacer = lv_obj_create(center);
+    lv_obj_remove_style_all(spacer);
+    lv_obj_set_width(spacer, lv_pct(100));
+    lv_obj_set_flex_grow(spacer, 1);
+    lv_obj_set_style_bg_opa(spacer, LV_OPA_TRANSP, 0);
+    lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(spacer, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* meta_row = BuildMetaRow(center, false);
+    lv_obj_set_style_margin_bottom(meta_row, kSectionGap, 0);
 
     StandbyClassic_State().todo_host = lv_obj_create(center);
     lv_obj_remove_style_all(StandbyClassic_State().todo_host);
@@ -312,6 +348,108 @@ void StandbyClassic_Build(lv_obj_t* root, bool as_overlay) {
     StandbyClassic_alive = true;
     StandbyClassic_State() = StandbyClassicUiState{};
     StandbyClassic_BuildUi(root);
+}
+
+void StandbyInfoOverlay_Build(lv_obj_t* root, bool show_todos) {
+    if (root == nullptr) {
+        return;
+    }
+    StandbyClassic_as_overlay = true;  // 清單列不可點，喚醒語意與桌布待機一致
+    StandbyClassic_alive = true;
+    StandbyClassic_State() = StandbyClassicUiState{};
+    StandbyClassic_State().info_mode = true;
+    StandbyClassic_State().info_show_todos = show_todos;
+    StandbyClassic_todos.clear();
+
+    // 透明底：桌布由 Park 直接寫入緩衝，卡片以外像素不被 LVGL 觸碰。
+    lv_obj_set_style_bg_opa(root, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(root, 0, 0);
+    lv_obj_set_style_border_width(root, 0, 0);
+    lv_obj_clear_flag(root, LV_OBJ_FLAG_SCROLLABLE);
+
+    const lv_coord_t card_w = LV_HOR_RES - 2 * kInfoCardMarginX;
+    auto make_card = [&](lv_align_t align, lv_coord_t y_off) {
+        lv_obj_t* card = lv_obj_create(root);
+        lv_obj_remove_style_all(card);
+        lv_obj_set_size(card, card_w, LV_SIZE_CONTENT);
+        lv_obj_align(card, align, 0, y_off);
+        lv_obj_set_style_bg_color(card, UiColorBackground(), 0);
+        lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(card, UiColorForeground(), 0);
+        lv_obj_set_style_border_width(card, kBorderW, 0);
+        lv_obj_set_style_radius(card, kInfoCardRadius, 0);
+        lv_obj_set_style_pad_hor(card, kInfoCardPadX, 0);
+        lv_obj_set_style_pad_ver(card, kInfoCardPadY, 0);
+        lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        return card;
+    };
+
+    StandbyClassic_State().info_top_card = make_card(LV_ALIGN_TOP_MID, kInfoCardMarginTop);
+    BuildMetaRow(StandbyClassic_State().info_top_card, true);
+
+    if (!show_todos) {
+        return;
+    }
+    lv_obj_t* bottom = make_card(LV_ALIGN_BOTTOM_MID, -kInfoCardMarginBottom);
+    StandbyClassic_State().info_bottom_card = bottom;
+    lv_obj_set_style_pad_row(bottom, UiSy(10), 0);
+
+    lv_obj_t* header = lv_label_create(bottom);
+    lv_label_set_text(header, LangString_STANDBY_INFO_TODAY);
+    lv_obj_set_style_text_font(header, UiFont(UiFontRole::Large), 0);
+    lv_obj_set_style_text_color(header, UiColorForeground(), 0);
+    lv_obj_set_width(header, lv_pct(100));
+    lv_obj_clear_flag(header, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t* rows = lv_obj_create(bottom);
+    lv_obj_remove_style_all(rows);
+    lv_obj_set_width(rows, lv_pct(100));
+    lv_obj_set_height(rows, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(rows, LV_OPA_TRANSP, 0);
+    lv_obj_set_flex_flow(rows, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(rows, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(rows, kTodoGap, 0);
+    lv_obj_clear_flag(rows, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(rows, LV_OBJ_FLAG_CLICKABLE);
+    StandbyClassic_State().todo_host = rows;
+
+    // 資料套用前先隱藏，RebuildTodoList 依待辦有無決定顯示。
+    lv_obj_add_flag(bottom, LV_OBJ_FLAG_HIDDEN);
+}
+
+void StandbyInfoOverlay_InvalidateCards() {
+    auto& st = StandbyClassic_State();
+    if (!StandbyClassic_alive || !st.info_mode) {
+        return;
+    }
+    if (st.info_top_card != nullptr) {
+        lv_obj_invalidate(st.info_top_card);
+    }
+    if (st.info_bottom_card != nullptr && !lv_obj_has_flag(st.info_bottom_card, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_invalidate(st.info_bottom_card);
+    }
+}
+
+bool StandbyInfoOverlay_GetClipArea(lv_area_t* out) {
+    auto& st = StandbyClassic_State();
+    if (out == nullptr || !StandbyClassic_alive || !st.info_mode || st.info_top_card == nullptr) {
+        return false;
+    }
+    lv_obj_update_layout(st.info_top_card);
+    lv_obj_get_coords(st.info_top_card, out);
+    if (st.info_bottom_card != nullptr && !lv_obj_has_flag(st.info_bottom_card, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_update_layout(st.info_bottom_card);
+        lv_area_t b;
+        lv_obj_get_coords(st.info_bottom_card, &b);
+        out->x1 = out->x1 < b.x1 ? out->x1 : b.x1;
+        out->y1 = out->y1 < b.y1 ? out->y1 : b.y1;
+        out->x2 = out->x2 > b.x2 ? out->x2 : b.x2;
+        out->y2 = out->y2 > b.y2 ? out->y2 : b.y2;
+    }
+    return true;
 }
 
 void StandbyClassic_StartRuntime() {

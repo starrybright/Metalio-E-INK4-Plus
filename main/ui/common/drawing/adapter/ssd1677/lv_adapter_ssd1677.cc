@@ -1840,6 +1840,44 @@ static bool BlitStandbyL8FullScreen(EpdFlushCtx* ctx, const RasterImage& img) {
     return true;
 }
 
+// 資訊疊加（89.12）：桌布已寫入 last_fb 後，僅重畫資訊卡區域（比照 ShowWallpaperLoading 的 defer＋裁剪手法）。
+static bool RenderStandbyInfoCards(EpdFlushCtx* ctx) {
+    int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    if (!ctx || !StandbyPresentation::InfoOverlayClipArea(&x1, &y1, &x2, &y2)) {
+        return false;
+    }
+    lv_area_t clip{x1, y1, x2, y2};
+    const bool deferred = ctx->defer_standby_paint;
+    const bool frozen = ctx->freeze_updates;
+    ctx->defer_standby_paint = true;
+    ctx->freeze_updates = false;
+    s_wallpaper_notice_clip = &clip;
+    StandbyPresentation::InfoOverlayInvalidateCards();
+    lv_refr_now(ctx->disp);
+    s_wallpaper_notice_clip = nullptr;
+    ctx->defer_standby_paint = deferred;
+    ctx->freeze_updates = frozen;
+    return true;
+}
+
+// 資訊疊加解碼失敗退回經典待機後，整幀重畫進 last_fb（面板由 Park 統一全刷）。
+static bool RenderStandbyFullFrame(EpdFlushCtx* ctx) {
+    if (!ctx) {
+        return false;
+    }
+    const bool deferred = ctx->defer_standby_paint;
+    const bool frozen = ctx->freeze_updates;
+    ctx->defer_standby_paint = true;
+    ctx->freeze_updates = false;
+    if (lv_screen_active() != nullptr) {
+        lv_obj_invalidate(lv_screen_active());
+    }
+    lv_refr_now(ctx->disp);
+    ctx->defer_standby_paint = deferred;
+    ctx->freeze_updates = frozen;
+    return true;
+}
+
 static void ShowWallpaperLoading(EpdFlushCtx* ctx) {
     if (!ctx || DrainRefreshIfNeeded(ctx) != ESP_OK || !WallpaperFrame_Capture()) {
         ESP_LOGW(TAG, "wallpaper loading notice unavailable");
@@ -2328,7 +2366,19 @@ bool LvAdapterSsd1677::ParkEpdForStandby() {
 
     // 叠图仍从进入前的界面合成。普通壁纸先把 last_fb 填白再居中写入，避免露出设置页。
     const RasterImage* standby_image = StandbyWallpaper_DecodedImage();
-    if (standby_image != nullptr && ctx->last_fb != nullptr) {
+    const bool info_overlay = StandbyPresentation::InfoOverlayActive();
+    if (info_overlay) {
+        // 資訊疊加：先寫桌布，再重畫資訊卡區域；解碼失敗退回經典待機整幀重畫。
+        bool ok = standby_image != nullptr && ctx->last_fb != nullptr &&
+                  BlitStandbyL8FullScreen(ctx, *standby_image) && RenderStandbyInfoCards(ctx);
+        if (!ok) {
+            ok = StandbyPresentation::InfoOverlayFallbackToClassic() && RenderStandbyFullFrame(ctx);
+        }
+        if (!ok) {
+            return false;
+        }
+        ctx->coalesce_pending = false;
+    } else if (standby_image != nullptr && ctx->last_fb != nullptr) {
         const bool drawn = StandbyWallpaper_IsOverlay()
                                ? WallpaperFrame_Draw(*standby_image, StandbyWallpaper_DecodedAlpha())
                                : BlitStandbyL8FullScreen(ctx, *standby_image);
@@ -2339,7 +2389,7 @@ bool LvAdapterSsd1677::ParkEpdForStandby() {
         }
     }
 
-    if (!standby_image && s_wallpaper_loading_shown) {
+    if (!standby_image && s_wallpaper_loading_shown && !info_overlay) {
         WallpaperFrame_Restore();
     }
 
