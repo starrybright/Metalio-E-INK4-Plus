@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <cstring>
 #include <lvgl.h>
 #include <esp_log.h>
 #include <esp_random.h>
@@ -36,13 +37,67 @@ static constexpr int kFixedCount = 13;
 static lv_obj_t* s_scr = nullptr;
 static lv_obj_t* s_field = nullptr;
 static lv_obj_t* s_readout = nullptr;
+static lv_timer_t* s_raw_timer = nullptr;
 static int s_press_count = 0;
+static bool s_has_ui_point = false;
+static lv_point_t s_last_ui_point = {};
 static int s_remaining = 0;
 static bool s_random_mode = false;
 
-// 底部診斷讀數：按下時顯示按下計數、最近一次 raw 座標（FT6336U 統計）
+// 底部診斷讀數：顯示按下計數、最近一次 raw 座標（FT6336U 統計）
 // 與 UI 邏輯座標（indev 點）。計數遞增代表有採樣（座標偏），計數不變
-// 代表完全無採樣（邊緣感測衰減），供分辨底部觸控失效型態。
+// 代表完全無採樣（邊緣感測衰減），供分辨底部觸控失效型態。89.29 起
+// raw 由 200ms 計時器即時更新：被蓋板判定抑制或未達 UI 的按壓也能
+// 看到 raw（如 ≈1600 蓋板側），n 仍只計 UI PRESSED。
+static void RenderReadout() {
+    if (s_readout == nullptr || !lv_obj_is_valid(s_readout)) {
+        return;
+    }
+    char buf[96];
+#if TOUCH_TEST_HAS_RAW_STATS
+    const touch_input_stats_t stats = touch_input_stats();
+    const bool has_raw = stats.samples > 0;  // 尚無採樣時 raw 顯示 (-,-)
+#else
+    const bool has_raw = false;
+#endif
+    (void)has_raw;
+    if (s_has_ui_point) {
+#if TOUCH_TEST_HAS_RAW_STATS
+        if (has_raw) {
+            std::snprintf(buf, sizeof(buf), "n=%d raw=(%d,%d) ui=(%d,%d) cal=%d/%d", s_press_count, stats.raw_x,
+                          stats.raw_y, static_cast<int>(s_last_ui_point.x), static_cast<int>(s_last_ui_point.y),
+                          TouchCalYScalePermille(), TouchCalYOffset());
+        } else {
+            std::snprintf(buf, sizeof(buf), "n=%d raw=(-,-) ui=(%d,%d) cal=%d/%d", s_press_count,
+                          static_cast<int>(s_last_ui_point.x), static_cast<int>(s_last_ui_point.y),
+                          TouchCalYScalePermille(), TouchCalYOffset());
+        }
+#else
+        std::snprintf(buf, sizeof(buf), "n=%d raw=(-,-) ui=(%d,%d) cal=%d/%d", s_press_count,
+                      static_cast<int>(s_last_ui_point.x), static_cast<int>(s_last_ui_point.y),
+                      TouchCalYScalePermille(), TouchCalYOffset());
+#endif
+    } else {
+#if TOUCH_TEST_HAS_RAW_STATS
+        if (has_raw) {
+            std::snprintf(buf, sizeof(buf), "n=%d raw=(%d,%d) ui=(-,-) cal=%d/%d", s_press_count, stats.raw_x,
+                          stats.raw_y, TouchCalYScalePermille(), TouchCalYOffset());
+        } else {
+            std::snprintf(buf, sizeof(buf), "n=%d raw=(-,-) ui=(-,-) cal=%d/%d", s_press_count,
+                          TouchCalYScalePermille(), TouchCalYOffset());
+        }
+#else
+        std::snprintf(buf, sizeof(buf), "n=%d raw=(-,-) ui=(-,-) cal=%d/%d", s_press_count,
+                      TouchCalYScalePermille(), TouchCalYOffset());
+#endif
+    }
+    // 內容未變不重設文字，避免電子紙無謂刷新。
+    const char* current = lv_label_get_text(s_readout);
+    if (current == nullptr || std::strcmp(current, buf) != 0) {
+        lv_label_set_text(s_readout, buf);
+    }
+}
+
 static void UpdateReadout(lv_event_t* e) {
     if (s_readout == nullptr || !lv_obj_is_valid(s_readout)) {
         return;
@@ -52,21 +107,15 @@ static void UpdateReadout(lv_event_t* e) {
     if (indev == nullptr) {
         indev = lv_indev_active();
     }
-    lv_point_t pt = {};
-    const bool has_pt = indev != nullptr && lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER;
-    if (has_pt) {
-        lv_indev_get_point(indev, &pt);
+    if (indev != nullptr && lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+        lv_indev_get_point(indev, &s_last_ui_point);
+        s_has_ui_point = true;
     }
-    char buf[96];
-#if TOUCH_TEST_HAS_RAW_STATS
-    const touch_input_stats_t stats = touch_input_stats();
-    std::snprintf(buf, sizeof(buf), "n=%d raw=(%d,%d) ui=(%d,%d) cal=%d/%d", s_press_count, stats.raw_x, stats.raw_y,
-                  static_cast<int>(pt.x), static_cast<int>(pt.y), TouchCalYScalePermille(), TouchCalYOffset());
-#else
-    std::snprintf(buf, sizeof(buf), "n=%d raw=(-,-) ui=(%d,%d) cal=%d/%d", s_press_count, static_cast<int>(pt.x),
-                  static_cast<int>(pt.y), TouchCalYScalePermille(), TouchCalYOffset());
-#endif
-    lv_label_set_text(s_readout, buf);
+    RenderReadout();
+}
+
+static void OnRawTimer(lv_timer_t*) {
+    RenderReadout();
 }
 
 static void OnFieldPressed(lv_event_t* e) {
@@ -265,10 +314,15 @@ static void OnDeleted(lv_event_t* e) {
     if (lv_event_get_target(e) != s_scr) {
         return;
     }
+    if (s_raw_timer != nullptr) {
+        lv_timer_delete(s_raw_timer);
+        s_raw_timer = nullptr;
+    }
     s_scr = nullptr;
     s_field = nullptr;
     s_readout = nullptr;
     s_press_count = 0;
+    s_has_ui_point = false;
     s_remaining = 0;
     s_random_mode = false;
 }
@@ -280,7 +334,9 @@ lv_obj_t* SettingsTestTouchScreen::Create() {
 
     s_field = nullptr;
     s_readout = nullptr;
+    s_raw_timer = nullptr;
     s_press_count = 0;
+    s_has_ui_point = false;
     s_remaining = 0;
     s_random_mode = false;
 
@@ -320,6 +376,10 @@ lv_obj_t* SettingsTestTouchScreen::Create() {
                   TouchCalYOffset());
     lv_label_set_text(s_readout, init_buf);
     lv_obj_clear_flag(s_readout, LV_OBJ_FLAG_CLICKABLE);
+
+    // raw 即時更新計時器（89.29）：被抑制/無 UI 採樣的按壓也能看到
+    // raw 變化；畫面銷毀時於 OnDeleted 停止。
+    s_raw_timer = lv_timer_create(OnRawTimer, 200, nullptr);
 
     SpawnFixedSymmetric();
     lv_obj_add_event_cb(scr, OnDeleted, LV_EVENT_DELETE, nullptr);

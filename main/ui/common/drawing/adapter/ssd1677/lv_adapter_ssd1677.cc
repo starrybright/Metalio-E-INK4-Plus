@@ -58,6 +58,7 @@
 #include "ui/common/drawing/a2ui/a2ui_image.h"
 #include "ui/common/drawing/adapter/epd_refresh.h"
 #include "ui/common/drawing/display_orient.h"
+#include "ui/common/drawing/touch_edge_bridge.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/runtime/input/input_dispatch.h"
@@ -666,6 +667,9 @@ static void ReadTouchWithQuickPanel(lv_indev_t* indev, lv_indev_data_t* data) {
     static bool ignore_until_release = false;
     static lv_point_t origin = {};
     static lv_obj_t* start_screen = nullptr;
+    // 底緣採樣橋接狀態（89.29，與 epdiy 鏡像；未經 397 實機驗證）。
+    static int64_t last_pressed_ms = 0;
+    static lv_point_t last_pressed_point = {0, -1};
     s_adapter_touch_read(indev, data);
     const bool pressed = data->state == LV_INDEV_STATE_PRESSED;
     lv_point_t start;
@@ -686,6 +690,10 @@ static void ReadTouchWithQuickPanel(lv_indev_t* indev, lv_indev_data_t* data) {
         MapLogicalToUi(p.x, p.y, &swipe_x, &swipe_y, true) &&
         MapLogicalToUi(p.start_x, p.start_y, &swipe_start_x, &swipe_start_y, true);
     lv_point_t swipe_point = {swipe_x, swipe_y};
+    if (pressed && swipe_valid) {
+        last_pressed_ms = esp_timer_get_time() / 1000;
+        last_pressed_point = swipe_point;
+    }
     if (ScreenHandleHorizontalSwipe(indev, pressed, swipe_point,
                                     {swipe_start_x, swipe_start_y}, swipe_valid)) {
         tracking = false;
@@ -745,6 +753,20 @@ static void ReadTouchWithQuickPanel(lv_indev_t* indev, lv_indev_data_t* data) {
         if (distance >= UiSy(60) && distance > 2 * std::abs(ux - origin.x)) {
             consumed = true;
             lv_indev_wait_release(indev);
+        }
+    }
+    if (!pressed && tracking && !consumed && !blocked) {
+        // 底緣採樣橋接（89.29，與 epdiy 鏡像；未經 397 實機驗證）：
+        // 150ms 內維持 PRESSED 等採樣回來，不誤取消長按。
+        const long elapsed_ms = static_cast<long>(esp_timer_get_time() / 1000 - last_pressed_ms);
+        const TouchEdgeBridgeResult bridge =
+            TouchEdgeBridgeStep(tracking, pressed, last_pressed_point.y, DisplayUiLogH(), elapsed_ms);
+        if (bridge.report_pressed) {
+            data->state = LV_INDEV_STATE_PRESSED;
+            data->point = last_pressed_point;
+            // 不設 continue_reading：等下一個 indev 週期再讀，避免
+            // LVGL 在橋接窗內忙等重讀。
+            return;
         }
     }
     if (!pressed) {

@@ -14,6 +14,7 @@
 #include "boards/common/input/input.h"
 #include "boards/common/display/epdiy/epdiy.h"
 #include "touch_input.h"
+#include "touch_point_select.h"
 #include "config.h"
 #include "boards/common/display/epdiy/panel/epd_board_adapter.h"
 #include "boards/common/bus/i2c/shared_i2c_bus.h"
@@ -21,6 +22,11 @@
 #define TAG "touch_input"
 
 #define FT_REG_TD_STATUS 0x02
+#define FT_REG_TH_GROUP 0x80   // ID_G_THGROUP：觸控偵測閾值
+#define FT_REG_TH_DIFF 0x85    // ID_G_THDIFF：濾波係數
+// 自 TD_STATUS 連讀 11 bytes：buf[1..4]=P1、buf[5..6]=P1 weight/misc、
+// buf[7..10]=P2（暫存器 0x09..0x0C，FT6x36 datasheet 3.1.4-3.1.7）。
+#define FT_TOUCH_READ_LEN 11
 #define FT_REG_CHIP_ID 0xA3
 #define FT_REG_FW_VER 0xA6
 #define FT_REG_INT_MODE 0xA4
@@ -229,7 +235,7 @@ static void release_touch_sample(bool cancelled) {
 }
 
 static void feed_one_sample(void) {
-    uint8_t buf[6] = {0};
+    uint8_t buf[FT_TOUCH_READ_LEN] = {0};
     esp_err_t read_result = ft_read(FT_REG_TD_STATUS, buf, sizeof(buf));
     if (read_result == ESP_ERR_INVALID_STATE) {
         return;  // Paused intentionally, not a touch-chip read failure.
@@ -248,19 +254,38 @@ static void feed_one_sample(void) {
         return;
     }
     const int n = buf[0] & 0x0F;
-    if (n == 0 || n > 2) {
-        release_touch_sample(n > 2);
+    if (n == 0) {
+        release_touch_sample(false);
         return;
     }
 
-    const int ev = (buf[1] >> 6) & 0x03;
-    if (ev != FT_EVENT_DOWN && ev != FT_EVENT_CONTACT) {
-        release_touch_sample(ev != FT_EVENT_UP);
+    // 雙觸點解析（89.29）：拇指跨螢幕下緣與蓋板區時可能回報兩點，
+    // 優先取 UI 側觸點，避免第一觸點在蓋板側時整次按壓被抑制。
+    // n>2（晶片上限 2，異常值）不再整體 cancel，取前兩點同規則選擇。
+    touch_raw_point_t pts[2] = {};
+    const int ev1 = (buf[1] >> 6) & 0x03;
+    pts[0].valid = (ev1 == FT_EVENT_DOWN || ev1 == FT_EVENT_CONTACT);
+    pts[0].raw_x = ((buf[1] & 0x0F) << 8) | buf[2];
+    pts[0].raw_y = ((buf[3] & 0x0F) << 8) | buf[4];
+    int pt_count = 1;
+    if (n >= 2) {
+        const int ev2 = (buf[7] >> 6) & 0x03;
+        pts[1].valid = (ev2 == FT_EVENT_DOWN || ev2 == FT_EVENT_CONTACT);
+        pts[1].raw_x = ((buf[7] & 0x0F) << 8) | buf[8];
+        pts[1].raw_y = ((buf[9] & 0x0F) << 8) | buf[10];
+        pt_count = 2;
+    }
+    static const int kVkXs[] = {TOUCH_VK_HOME_X, TOUCH_VK_PREV_X, TOUCH_VK_NEXT_X};
+    const int sel = TouchSelectPointIndex(pts, pt_count, TOUCH_VK_Y, TOUCH_VK_TOL, kVkXs,
+                                          (int)(sizeof(kVkXs) / sizeof(kVkXs[0])));
+    if (sel < 0) {
+        // 無有效觸點：維持既有 release 路徑（以第一觸點事件碼判 cancel）。
+        release_touch_sample(ev1 != FT_EVENT_UP);
         return;
     }
 
-    const int raw_x = ((buf[1] & 0x0F) << 8) | buf[2];
-    const int raw_y = ((buf[3] & 0x0F) << 8) | buf[4];
+    const int raw_x = pts[sel].raw_x;
+    const int raw_y = pts[sel].raw_y;
     s_last_raw_x = raw_x;
     s_last_raw_y = raw_y;
     int lx = 0;
@@ -352,6 +377,15 @@ bool touch_input_init(void) {
     }
     // 0x00：按下期间 INT 保持低 → 下降沿起采，feed 续采至抬起
     ft_write(FT_REG_INT_MODE, 0x00);
+
+    // 閾值診斷（89.29）：驅動不寫 THGROUP/THDIFF，沿用面板專屬晶片
+    // 韌體預設；讀回實際值留日誌，供邊緣弱訊號是否被濾掉的後續評估
+    // （無實機讀值與 A/B 證據前不改閾值，避免誤觸風險）。
+    uint8_t th_group = 0;
+    uint8_t th_diff = 0;
+    const esp_err_t th_err = ft_read(FT_REG_TH_GROUP, &th_group, 1);
+    ft_read(FT_REG_TH_DIFF, &th_diff, 1);
+    ESP_LOGI(TAG, "threshold th_group=%u th_diff=%u read=%s", th_group, th_diff, esp_err_to_name(th_err));
 
     esp_err_t isr = gpio_install_isr_service(0);
     if (isr != ESP_OK && isr != ESP_ERR_INVALID_STATE) {
