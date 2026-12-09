@@ -42,6 +42,7 @@
 #include "ui/apps/book/reader/book_reader_overlay.h"
 #include "ui/apps/book/reader/book_toc_footer.h"
 #include "ui/apps/book/settings/book_bookmark_art.h"
+#include "ui/common/drawing/font/font_display_name.h"
 #include "ui/apps/book/settings/book_font_multi.h"
 #include "ui/apps/book/settings/book_sheet_icons.h"
 #include "ui/apps/book/settings/book_tap_ui.h"
@@ -444,7 +445,7 @@ struct BookSettingsSheetNumericRow {
     lv_obj_t* label = nullptr;                                                    // 数值显示，重建前清理
     bool active = false;                                                          // 按住期间不重建控件
     lv_obj_t *unit = nullptr, *decrease = nullptr, *increase = nullptr;           // 数值单位和调节按钮
-    bool adjustable = true;                                                       // EF 字体不允许改变字号
+    bool adjustable = true;                                                       // EF 步進同字族尺寸，向量 1px 連續步進
 };
 
 static std::vector<BookSettingsSheetNumericRow> s_numeric_rows;
@@ -568,8 +569,13 @@ static void CommitNumeric(BookSettingsSheetNumericRow& row) {
         return;
     }
     if (row.option == kAdjustFont) {
-        if (BookReaderPrefsFontSize() > 0 && PrepareBookFont(BookReaderPrefsFontFile(), row.value)) {
-            ScheduleLayoutApply(true);
+        if (BookReaderPrefsFontSize() > 0) {
+            if (PrepareBookFont(BookReaderPrefsFontFile(), row.value)) {
+                ScheduleLayoutApply(true);
+            }
+        } else {
+            // EF：row.value 為名義字號，套用同字族該尺寸檔（89.23）。
+            ApplyEfFontSize(row.value);
         }
     } else if (row.option == kAdjustShake) {
         BookReaderPrefsSetShakeLevel(row.value);
@@ -604,7 +610,15 @@ static void NumericEvent(lv_event_t* event) {
         EpdRequestBlackEqualization();
     }
     if (row.active && (code == LV_EVENT_PRESSED || code == LV_EVENT_LONG_PRESSED_REPEAT)) {
-        row.value = std::clamp(row.value + (encoded > 0 ? row.step : -row.step), row.minimum, row.maximum);
+        if (row.option == kAdjustFont && BookReaderPrefsFontSize() == 0) {
+            // EF：步進到同字族下一個可用名義字號（89.23）。
+            const int target = EfStepTargetSize(EfCurrentFamilySizes(), row.value, encoded > 0 ? 1 : -1);
+            if (target > 0) {
+                row.value = target;
+            }
+        } else {
+            row.value = std::clamp(row.value + (encoded > 0 ? row.step : -row.step), row.minimum, row.maximum);
+        }
         UpdateNumericValue(row);
     }
     if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
@@ -1492,7 +1506,20 @@ static void BuildSheetFonts(lv_obj_t* body) {
             auto* label = lv_obj_get_child(card, 0);
             char name[SD_FILE_NAME_CAPACITY];
             const std::string basename = entry.file.substr(entry.file.find_last_of('/') + 1);
-            FormatFontListName(basename, name, sizeof(name));
+            if (!entry.display_name.empty()) {
+                // 向量字型 name table 在地化家族名（89.23）。
+                const size_t bytes = SdUtf8PrefixLength(entry.display_name.c_str(), sizeof(name) - 1);
+                std::memcpy(name, entry.display_name.data(), bytes);
+                name[bytes] = '\0';
+            } else if (!IsTtfFileName(entry.file.c_str())) {
+                // EF：檔名基底（去 _{size}_2.ef 後綴），不做中文對映（89.23 定案）。
+                const std::string base = EfDisplayBaseName(basename);
+                const size_t bytes = SdUtf8PrefixLength(base.c_str(), sizeof(name) - 1);
+                std::memcpy(name, base.data(), bytes);
+                name[bytes] = '\0';
+            } else {
+                FormatFontListName(basename, name, sizeof(name));
+            }
             lv_label_set_text(label, name);
             lv_obj_set_width(label, card_w - UiSx(12));
             lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
@@ -1507,7 +1534,8 @@ static void BuildSheetFonts(lv_obj_t* body) {
                               strcasecmp(entry.file.c_str() + entry.file.size() - 4, ".otf") == 0 ? "OTF" : "TTF",
                               st.settings.font_multi && active ? " *" : "");
             } else {
-                std::snprintf(meta, sizeof(meta), "EF %dpx%s", entry.size_px,
+                // 名義字號（檔名 _NN_），不再以 line_height 冒充（89.23）。
+                std::snprintf(meta, sizeof(meta), "EF %dpx%s", EfNominalSize(entry.file, entry.size_px),
                               st.settings.font_multi && active ? " *" : "");
             }
             auto* info = SheetLabel(card, meta, Book_ItemFont());
@@ -1525,11 +1553,18 @@ static void BuildSheetFonts(lv_obj_t* body) {
     }
     if (!st.settings.font_multi) {
         const bool vector = BookReaderPrefsFontSize() > 0;
-        const int index = CurrentFontIndex();
-        const int size = vector       ? BookReaderPrefsFontSize()
-                         : index >= 0 ? st.settings.font_entries[index].size_px
-                                      : BookFont()->line_height;
-        AddNumericRow(body, "", kAdjustFont, size, 20, 80, 1, vector, 0, FontSizeAdjustHeight());
+        if (vector) {
+            AddNumericRow(body, "", kAdjustFont, BookReaderPrefsFontSize(), 20, 80, 1, true, 0,
+                          FontSizeAdjustHeight());
+        } else {
+            // EF：中央數值顯示名義字號，上下限為同字族可用尺寸（89.23）。
+            const std::vector<int> sizes = EfCurrentFamilySizes();
+            const int size = EfCurrentNominalSize();
+            const int minimum = sizes.empty() ? size : sizes.front();
+            const int maximum = sizes.empty() ? size : sizes.back();
+            AddNumericRow(body, "", kAdjustFont, size, minimum, maximum, 1, sizes.size() >= 2, 0,
+                          FontSizeAdjustHeight());
+        }
     }
 }
 
@@ -1559,11 +1594,19 @@ static bool RefreshSheetFontControls() {
         return true;
     }
     auto& row = s_numeric_rows.front();
-    row.adjustable = BookReaderPrefsFontSize() > 0;
-    const int index = CurrentFontIndex();
-    row.value = row.adjustable ? BookReaderPrefsFontSize()
-                : index >= 0 ? settings.font_entries[index].size_px
-                             : BookFont()->line_height;
+    if (BookReaderPrefsFontSize() > 0) {
+        row.adjustable = true;
+        row.minimum = 20;
+        row.maximum = 80;
+        row.value = BookReaderPrefsFontSize();
+    } else {
+        // EF：名義字號＋同字族尺寸上下限（89.23）。
+        const std::vector<int> sizes = EfCurrentFamilySizes();
+        row.value = EfCurrentNominalSize();
+        row.minimum = sizes.empty() ? row.value : sizes.front();
+        row.maximum = sizes.empty() ? row.value : sizes.back();
+        row.adjustable = sizes.size() >= 2;
+    }
     UpdateNumericValue(row);
     UpdateNumericBounds(row);
     return true;

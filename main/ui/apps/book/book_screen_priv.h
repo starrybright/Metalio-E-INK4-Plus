@@ -41,7 +41,8 @@ constexpr int64_t kLayoutHintDoneUs = 1500 * 1000;  // 「完成」显示时长
 
 struct ReadFontEntry {
     std::string file;
-    int size_px = 0;
+    int size_px = 0;              // EF 檔頭 line_height（僅作名義字號解析失敗時的備援）
+    std::string display_name;     // 向量字型 name table 在地化家族名（空值回退檔名）
 };
 
 constexpr lv_coord_t kDetailCoverMaxW = UiSx(152);

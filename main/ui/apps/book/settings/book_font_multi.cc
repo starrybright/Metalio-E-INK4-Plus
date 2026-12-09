@@ -5,12 +5,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <string>
 #include <utility>
 #include <dirent.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <freetype/ftsnames.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -30,7 +34,9 @@
 #include "ui/common/drawing/adapter/epd_refresh.h"
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
 #include "ui/common/drawing/font/epdfont.h"
+#include "ui/common/drawing/font/ttf_face.h"
 #include "ui/apps/book/book_font_runtime.h"
+#include "ui/common/drawing/font/font_display_name.h"
 #include "ui/apps/book/book_geom.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
@@ -62,9 +68,61 @@ static bool FontDirectoryFilter(const char* path, bool directory) {
     return source ? IsTtfFileName(relative) : extension && !strcasecmp(extension, ".ef");
 }
 
+// 向量字型在地化家族名（89.23）：以 FreeType 掃描 name table，挑選邏輯見
+// book_font_display_name.h。讀取失敗回空字串（呼叫端回退檔名），不影響清單載入。
+// 結果依路徑＋mtime＋大小快取，避免每次掃描重開 face。
+static std::string ExtractLocalizedFamilyNameForPath(const std::string& path, int64_t mtime, size_t bytes) {
+    static std::map<std::string, std::string> cache;
+    static std::mutex cache_mutex;
+    const std::string key = path + "|" + std::to_string(mtime) + "|" + std::to_string(bytes);
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        const auto found = cache.find(key);
+        if (found != cache.end()) {
+            return found->second;
+        }
+    }
+    std::string picked;
+    FT_Library library = nullptr;
+    if (FT_Init_FreeType(&library) == 0) {
+        FT_Face face = nullptr;
+        std::atomic<bool> io_failed{false};
+        if (TtfOpenFace(library, path.c_str(), &face, &io_failed, nullptr, true) && face) {
+            std::vector<SfntNameRecord> records;
+            const FT_UInt count = FT_Get_Sfnt_Name_Count(face);
+            for (FT_UInt i = 0; i < count; ++i) {
+                FT_SfntName name{};
+                if (FT_Get_Sfnt_Name(face, i, &name) != 0) {
+                    continue;
+                }
+                SfntNameRecord record;
+                if (DecodeSfntNameRecord(name.platform_id, name.encoding_id, name.language_id, name.name_id,
+                                         name.string, name.string_len, &record)) {
+                    records.push_back(std::move(record));
+                }
+            }
+            picked = PickLocalizedFamilyName(records, face->family_name ? face->family_name : "");
+            FT_Done_Face(face);
+        }
+        FT_Done_FreeType(library);
+    }
+    if (picked.empty()) {
+        ESP_LOGW(TAG, "vector font localized name unavailable, fallback to filename");
+    }
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        if (cache.size() >= 64) {
+            cache.clear();
+        }
+        cache[key] = picked;
+    }
+    return picked;
+}
+
 static void FontDirectoryMetadata(SdDirectoryPage::Entry& entry) {
     const char* name = std::strrchr(entry.path.c_str(), '/');
     if (IsTtfFileName(name ? name + 1 : entry.path.c_str())) {
+        entry.title = ExtractLocalizedFamilyNameForPath(entry.path, entry.mtime, entry.bytes);
         return;
     }
     FILE* fp = std::fopen(entry.path.c_str(), "rb");
@@ -117,6 +175,7 @@ static void ReadFontScanTick(lv_timer_t*) {
                 continue;
             }
             entry.size_px = item.metric;
+            entry.display_name = item.title;
             st.settings.font_entries.push_back(std::move(entry));
         }
         st.settings.font_scan_loading = false;
@@ -216,6 +275,84 @@ int CurrentFontIndex() {
 
 int FontListPageCount() {
     return s_font_directory.Pages();
+}
+
+// ---------- EF 名義字號步進（89.23） ----------
+// 字型清單分頁載入（每頁 9 項），同字族尺寸可能跨頁；步進改掃 SD 字型
+// 目錄檔名（僅 readdir，不讀檔頭），以純函式計算同族目標。
+
+static std::vector<std::string> ScanEfFontFileNames() {
+    std::vector<std::string> names;
+    SdAccessTransaction transaction;
+    if (!transaction) {
+        return names;
+    }
+    DIR* dir = opendir(SD_PATH_FONTS);
+    if (!dir) {
+        return names;
+    }
+    while (const dirent* item = readdir(dir)) {
+        if (item->d_name[0] == '.' || !SdIsValidFileName(item->d_name)) {
+            continue;
+        }
+        if (EfNameEndsWithEf(item->d_name)) {
+            names.emplace_back(item->d_name);
+        }
+    }
+    closedir(dir);
+    return names;
+}
+
+static int FindEfFileIndex(const std::vector<std::string>& names, const char* file) {
+    if (!file) {
+        return -1;
+    }
+    for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+        if (names[static_cast<size_t>(i)] == file) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int EfCurrentNominalSize() {
+    const char* file = BookReaderPrefsFontFile();
+    const int index = CurrentFontIndex();
+    auto& st = Book_State();
+    const int fallback = index >= 0 ? st.settings.font_entries[static_cast<size_t>(index)].size_px
+                                    : BookFont()->line_height;
+    return file ? EfNominalSize(file, fallback) : fallback;
+}
+
+std::vector<int> EfCurrentFamilySizes() {
+    std::vector<int> sizes;
+    const std::vector<std::string> names = ScanEfFontFileNames();
+    const int current = FindEfFileIndex(names, BookReaderPrefsFontFile());
+    for (const EfFamilyEntry& entry : EfFamilyEntries(names, current)) {
+        sizes.push_back(entry.size);
+    }
+    std::sort(sizes.begin(), sizes.end());
+    sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+    return sizes;
+}
+
+bool ApplyEfFontSize(int nominal_size) {
+    const std::vector<std::string> names = ScanEfFontFileNames();
+    const int current = FindEfFileIndex(names, BookReaderPrefsFontFile());
+    for (const EfFamilyEntry& entry : EfFamilyEntries(names, current)) {
+        if (entry.size != nominal_size) {
+            continue;
+        }
+        const std::string& file = names[static_cast<size_t>(entry.index)];
+        if (!PrepareBookFont(file.c_str(), 0)) {
+            return false;
+        }
+        RequestSettingsSheetPaint();
+        ScheduleLayoutApply(true);
+        StartReadFontScan(true);
+        return true;
+    }
+    return false;
 }
 
 // ---------- TTF 导入转换面板（覆盖设置卡；转换 worker 独立，UI 只轮询） ----------

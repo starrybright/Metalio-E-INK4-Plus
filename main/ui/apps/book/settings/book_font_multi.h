@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 #include <lvgl.h>
 
 /** @brief 异步刷新字体列表，可在打开时定位当前字体所在页 */
@@ -51,3 +52,12 @@ void OnSheetFontLongPressed(lv_event_t* e);
 
 /** @brief 设置卡点选字体 */
 void OnSheetFontSelect(lv_event_t* e);
+
+/** @brief 目前 EF 字型的名義字號（檔名 _NN_ 解析；失敗回退 line_height） */
+int EfCurrentNominalSize();
+
+/** @brief 目前 EF 字族在 SD 上可用的名義字號（升冪去重；非 EF 或掃描失敗回空） */
+std::vector<int> EfCurrentFamilySizes();
+
+/** @brief 套用同字族指定名義字號的 EF（PrepareBookFont＋重繪＋定位清單頁） */
+bool ApplyEfFontSize(int nominal_size);
