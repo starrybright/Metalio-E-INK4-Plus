@@ -37,6 +37,7 @@
 #include "ui/common/drawing/font/ttf_face.h"
 #include "ui/apps/book/book_font_runtime.h"
 #include "ui/common/drawing/font/font_display_name.h"
+#include "ui/common/drawing/font/font_list_cache.h"
 #include "ui/apps/book/book_geom.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
@@ -69,9 +70,123 @@ static bool FontDirectoryFilter(const char* path, bool directory) {
     return source ? IsTtfFileName(relative) : extension && !strcasecmp(extension, ".ef");
 }
 
-// 向量字型在地化家族名（89.23）：以 FreeType 掃描 name table，挑選邏輯見
-// book_font_display_name.h。讀取失敗回空字串（呼叫端回退檔名），不影響清單載入。
-// 結果依路徑＋mtime＋大小快取，避免每次掃描重開 face。
+// ---------- 字型清單中繼資料持久快取（89.27） ----------
+// 向量顯示名與 EF line_height 以檔名＋大小＋mtime 為鍵存於 SD 快取檔，
+// 跨開機命中免重掃；目錄頁快取離開設定即清、名稱 RAM 快取開機即失，
+// 持久快取使冷開清單只剩目錄列舉與 stat。快取損壞自動以可用部分重建。
+static constexpr const char* kFontListCachePath = SD_PATH_FONTS "/.fontlist-cache";
+static constexpr const char* kFontListCacheTmpPath = SD_PATH_FONTS "/.fontlist-cache.tmp";
+static std::mutex s_font_list_cache_mutex;
+static bool s_font_list_cache_loaded = false;
+static bool s_font_list_cache_dirty = false;
+static std::vector<FontListCacheEntry> s_font_list_cache;
+static std::vector<std::string> s_font_list_seen;
+static std::atomic<int> s_font_cache_hits{0};
+static std::atomic<int> s_font_cache_misses{0};
+static std::atomic<int64_t> s_font_extract_us{0};
+
+static void LoadFontListCacheLocked() {
+    if (s_font_list_cache_loaded) {
+        return;
+    }
+    s_font_list_cache_loaded = true;
+    FILE* fp = std::fopen(kFontListCachePath, "rb");
+    if (!fp) {
+        return;
+    }
+    std::string text;
+    char buffer[2048];
+    size_t got = 0;
+    while ((got = std::fread(buffer, 1, sizeof(buffer), fp)) > 0) {
+        text.append(buffer, got);
+        if (text.size() > 256 * 1024) {
+            break;
+        }
+    }
+    std::fclose(fp);
+    s_font_list_cache = ParseFontListCache(text);
+    ESP_LOGI(TAG, "font list cache loaded entries=%u", static_cast<unsigned>(s_font_list_cache.size()));
+}
+
+static void PersistFontListCacheIfDirty() {
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(s_font_list_cache_mutex);
+        if (!s_font_list_cache_dirty) {
+            return;
+        }
+        FontListCachePrune(&s_font_list_cache, s_font_list_seen);
+        text = SerializeFontListCache(s_font_list_cache);
+        s_font_list_cache_dirty = false;
+    }
+    SdAccessTransaction transaction;
+    if (!transaction) {
+        return;
+    }
+    FILE* fp = std::fopen(kFontListCacheTmpPath, "wb");
+    if (!fp) {
+        ESP_LOGW(TAG, "font list cache write unavailable");
+        return;
+    }
+    const bool written = text.empty() || std::fwrite(text.data(), 1, text.size(), fp) == text.size();
+    std::fclose(fp);
+    if (!written) {
+        ESP_LOGW(TAG, "font list cache write failed");
+        return;
+    }
+    unlink(kFontListCachePath);
+    if (rename(kFontListCacheTmpPath, kFontListCachePath) != 0) {
+        ESP_LOGW(TAG, "font list cache rename failed errno=%d", errno);
+        return;
+    }
+    ESP_LOGI(TAG, "font list cache saved bytes=%u", static_cast<unsigned>(text.size()));
+}
+
+// 手工解析 SFNT name table（89.27）：單一 FILE* 讀 offset table 與 name
+// table 兩段即可挑名，取代 transient FreeType stream 逐讀 fopen 的慢路徑。
+// 解析不出可用名稱時回空字串，呼叫端再走 FreeType 回退（行為不變）。
+static std::string ExtractLocalizedFamilyNameManual(const std::string& path) {
+    FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) {
+        return std::string();
+    }
+    std::string picked;
+    std::vector<uint8_t> header(16);
+    size_t header_read = std::fread(header.data(), 1, header.size(), fp);
+    if (header_read >= 12) {
+        size_t base = 0;
+        if (header[0] == 't' && header[1] == 't' && header[2] == 'c' && header[3] == 'f' && header_read >= 16) {
+            base = SfntReadU32(header.data() + 12);
+        }
+        if (base + 12 <= 64 * 1024) {
+            const size_t want = base + 12 + 16 * 256;
+            header.resize(want);
+            if (std::fseek(fp, 0, SEEK_SET) == 0) {
+                header_read = std::fread(header.data(), 1, want, fp);
+            }
+        }
+    }
+    uint32_t name_offset = 0;
+    uint32_t name_length = 0;
+    if (header_read >= 12 && SfntFindNameTable(header.data(), header_read, &name_offset, &name_length) &&
+        name_length <= 512 * 1024) {
+        std::vector<uint8_t> table(name_length);
+        if (std::fseek(fp, static_cast<long>(name_offset), SEEK_SET) == 0 &&
+            std::fread(table.data(), 1, table.size(), fp) == table.size()) {
+            std::vector<SfntNameRecord> records;
+            if (SfntParseNameTable(table.data(), table.size(), &records)) {
+                picked = PickLocalizedFamilyName(records, "");
+            }
+        }
+    }
+    std::fclose(fp);
+    return picked;
+}
+
+// 向量字型在地化家族名（89.23）：挑選邏輯見 font_display_name.h。
+// 89.27 改先手工解析 name table（快），解析不出名稱才走 FreeType 回退。
+// 讀取失敗回空字串（呼叫端回退檔名），不影響清單載入。
+// 結果依路徑＋mtime＋大小快取於 RAM，持久快取由 FontDirectoryMetadata 處理。
 static std::string ExtractLocalizedFamilyNameForPath(const std::string& path, int64_t mtime, size_t bytes) {
     static std::map<std::string, std::string> cache;
     static std::mutex cache_mutex;
@@ -83,30 +198,40 @@ static std::string ExtractLocalizedFamilyNameForPath(const std::string& path, in
             return found->second;
         }
     }
-    std::string picked;
-    FT_Library library = nullptr;
-    if (FT_Init_FreeType(&library) == 0) {
-        FT_Face face = nullptr;
-        std::atomic<bool> io_failed{false};
-        if (TtfOpenFace(library, path.c_str(), &face, &io_failed, nullptr, true) && face) {
-            std::vector<SfntNameRecord> records;
-            const FT_UInt count = FT_Get_Sfnt_Name_Count(face);
-            for (FT_UInt i = 0; i < count; ++i) {
-                FT_SfntName name{};
-                if (FT_Get_Sfnt_Name(face, i, &name) != 0) {
-                    continue;
+    const int64_t started_us = esp_timer_get_time();
+    std::string picked = ExtractLocalizedFamilyNameManual(path);
+    const char* via = "manual";
+    if (picked.empty()) {
+        via = "freetype";
+        FT_Library library = nullptr;
+        if (FT_Init_FreeType(&library) == 0) {
+            FT_Face face = nullptr;
+            std::atomic<bool> io_failed{false};
+            if (TtfOpenFace(library, path.c_str(), &face, &io_failed, nullptr, true) && face) {
+                std::vector<SfntNameRecord> records;
+                const FT_UInt count = FT_Get_Sfnt_Name_Count(face);
+                for (FT_UInt i = 0; i < count; ++i) {
+                    FT_SfntName name{};
+                    if (FT_Get_Sfnt_Name(face, i, &name) != 0) {
+                        continue;
+                    }
+                    SfntNameRecord record;
+                    if (DecodeSfntNameRecord(name.platform_id, name.encoding_id, name.language_id, name.name_id,
+                                             name.string, name.string_len, &record)) {
+                        records.push_back(std::move(record));
+                    }
                 }
-                SfntNameRecord record;
-                if (DecodeSfntNameRecord(name.platform_id, name.encoding_id, name.language_id, name.name_id,
-                                         name.string, name.string_len, &record)) {
-                    records.push_back(std::move(record));
-                }
+                picked = PickLocalizedFamilyName(records, face->family_name ? face->family_name : "");
+                FT_Done_Face(face);
             }
-            picked = PickLocalizedFamilyName(records, face->family_name ? face->family_name : "");
-            FT_Done_Face(face);
+            FT_Done_FreeType(library);
         }
-        FT_Done_FreeType(library);
     }
+    const int64_t elapsed_us = esp_timer_get_time() - started_us;
+    s_font_extract_us.fetch_add(elapsed_us);
+    const char* base_name = std::strrchr(path.c_str(), '/');
+    ESP_LOGI(TAG, "font name extract file=%s ms=%lld via=%s", base_name ? base_name + 1 : path.c_str(),
+             static_cast<long long>(elapsed_us / 1000), via);
     if (picked.empty()) {
         ESP_LOGW(TAG, "vector font localized name unavailable, fallback to filename");
     }
@@ -122,10 +247,42 @@ static std::string ExtractLocalizedFamilyNameForPath(const std::string& path, in
 
 static void FontDirectoryMetadata(SdDirectoryPage::Entry& entry) {
     const char* name = std::strrchr(entry.path.c_str(), '/');
-    if (IsTtfFileName(name ? name + 1 : entry.path.c_str())) {
+    const std::string file = name ? name + 1 : entry.path;
+    const bool vector = IsTtfFileName(file.c_str());
+    const char kind = vector ? 'V' : 'E';
+    const bool cacheable = !entry.error;
+    if (cacheable) {
+        std::lock_guard<std::mutex> lock(s_font_list_cache_mutex);
+        LoadFontListCacheLocked();
+        s_font_list_seen.push_back(FontListCacheSeenKey(kind, file));
+        const FontListCacheEntry* hit = FontListCacheFind(
+            s_font_list_cache, kind, file, static_cast<int64_t>(entry.bytes), entry.mtime);
+        if (hit) {
+            s_font_cache_hits.fetch_add(1);
+            if (vector) {
+                entry.title = hit->value;
+            } else {
+                int64_t metric = 0;
+                entry.metric = FontListCacheParseInt64(hit->value, &metric) && metric > 0
+                                   ? static_cast<int>(metric)
+                                   : 0;
+            }
+            return;
+        }
+        s_font_cache_misses.fetch_add(1);
+    }
+    if (vector) {
         entry.title = ExtractLocalizedFamilyNameForPath(entry.path, entry.mtime, entry.bytes);
+        if (cacheable) {
+            std::lock_guard<std::mutex> lock(s_font_list_cache_mutex);
+            FontListCacheUpsert(&s_font_list_cache,
+                                FontListCacheEntry{kind, file, static_cast<int64_t>(entry.bytes), entry.mtime,
+                                                   entry.title});
+            s_font_list_cache_dirty = true;
+        }
         return;
     }
+    const int64_t started_us = esp_timer_get_time();
     FILE* fp = std::fopen(entry.path.c_str(), "rb");
     epdfont_header_t header{};
     const bool valid = fp && std::fread(&header, 1, sizeof(header), fp) == sizeof(header) &&
@@ -133,9 +290,17 @@ static void FontDirectoryMetadata(SdDirectoryPage::Entry& entry) {
     if (fp) {
         std::fclose(fp);
     }
+    s_font_extract_us.fetch_add(esp_timer_get_time() - started_us);
     entry.metric = valid ? header.line_height : 0;
     if (!valid) {
         ESP_LOGW(TAG, "font page header unavailable");
+    }
+    if (cacheable) {
+        std::lock_guard<std::mutex> lock(s_font_list_cache_mutex);
+        FontListCacheUpsert(&s_font_list_cache,
+                            FontListCacheEntry{kind, file, static_cast<int64_t>(entry.bytes), entry.mtime,
+                                               std::to_string(valid ? header.line_height : -1)});
+        s_font_list_cache_dirty = true;
     }
 }
 
@@ -248,6 +413,13 @@ static void ReadFontScanTick(lv_timer_t*) {
         st.settings.font_scan_loading = false;
         st.settings.font_scan_failed = !result.ok;
         st.settings.font_scan_error = result.error;
+        if (result.ok) {
+            PersistFontListCacheIfDirty();
+        }
+        ESP_LOGI(TAG, "font scan done ms=%lld entries=%u cache_hits=%d cache_misses=%d extract_ms=%lld",
+                 static_cast<long long>((esp_timer_get_time() - st.settings.font_requested_us) / 1000),
+                 static_cast<unsigned>(result.entries.size()), s_font_cache_hits.load(),
+                 s_font_cache_misses.load(), static_cast<long long>(s_font_extract_us.load() / 1000));
         RequestSettingsSheetPaint();
         if (!result.ok) {
             lv_timer_del(s_font_scan_timer);
@@ -298,6 +470,13 @@ void StartReadFontScan(bool locate_current) {
     settings.font_scan_failed = false;
     // 一次取回全部字型檔再分組分頁（89.25）；定位目前字型改於分組後計算頁碼。
     s_locate_current = locate_current;
+    {
+        std::lock_guard<std::mutex> lock(s_font_list_cache_mutex);
+        s_font_list_seen.clear();
+    }
+    s_font_cache_hits.store(0);
+    s_font_cache_misses.store(0);
+    s_font_extract_us.store(0);
     if (locate_current) {
         settings.font_list_page = 0;
     }
