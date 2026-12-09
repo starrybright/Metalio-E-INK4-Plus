@@ -16,6 +16,17 @@
 #define DISPLAY_CONTENT_H (DISPLAY_HEIGHT - DISPLAY_CONTENT_TOP_INSET - DISPLAY_CONTENT_BOTTOM_INSET)
 #define DISPLAY_TOUCH_OFFSET_X 0  // 内缩后的触点 X 偏移
 #define DISPLAY_TOUCH_OFFSET_Y 0  // 内缩后的触点 Y 偏移，负值向上
+// 觸控 Y 軸雙參數校準（UI 座標系，在 MapLogicalToUi 方向轉換後、
+// 夾限與範圍檢查前套用；早震判定與 LVGL 交付共用）：
+//   ui_y = round(y * DISPLAY_TOUCH_Y_SCALE_PERMILLE / 1000) + DISPLAY_TOUCH_Y_OFFSET
+// SCALE 為千分比縮放（1000 中性；<1000 把座標往上拉、越靠底部修正
+// 越大），OFFSET 為 UI px 平移（0 中性；負值上移）。兩參數構成仿射
+// 校正，可同時擬合固定偏差與隨 Y 增長的偏差。定值方式：以觸控測試
+// 畫面在多個高度（上排/中排/底排/新底靶）按靶心讀 ui 值，對
+// (讀數 ui_y, 靶心 y) 做最小平方法擬合 SCALE 與 OFFSET（89.22 先留
+// 中性預設，待實機量測後填入）。
+#define DISPLAY_TOUCH_Y_SCALE_PERMILLE 1000
+#define DISPLAY_TOUCH_Y_OFFSET 0
 #define EPD_TPS_WAKEUP_DELAY_US 4000  // WAKEUP 到 I2C 访问的等待时间，单位 us；TPS65185 要求至少 1800us
 #define EPD_VCOM_MV 1200
 #define EPD_VCOM_MIN_MV 1000  // 屏幕校准电压绝对值下限，毫伏

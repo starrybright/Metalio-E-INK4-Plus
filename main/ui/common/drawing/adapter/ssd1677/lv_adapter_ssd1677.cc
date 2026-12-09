@@ -77,6 +77,13 @@
 
 
 
+#ifndef DISPLAY_TOUCH_Y_SCALE_PERMILLE
+#define DISPLAY_TOUCH_Y_SCALE_PERMILLE 1000
+#endif
+#ifndef DISPLAY_TOUCH_Y_OFFSET
+#define DISPLAY_TOUCH_Y_OFFSET 0
+#endif
+
 static const char* TAG = "LvAdapterSsd1677";
 static const lv_area_t* s_wallpaper_notice_clip = nullptr;
 static bool s_wallpaper_loading_shown = false;
@@ -375,6 +382,10 @@ static void TouchFeedHandleSample(uint8_t count, int x, int y) {
         int ui_y = y;
         if (early_hit == nullptr) {
             DisplayUiTouchToLogical(x, y, &ui_x, &ui_y);
+            // 與下方 live 座標同一校準＋夾限，早震判定一致（89.22）。
+            ui_y = (ui_y * DISPLAY_TOUCH_Y_SCALE_PERMILLE + (ui_y >= 0 ? 500 : -500)) / 1000 + DISPLAY_TOUCH_Y_OFFSET;
+            ui_x = std::clamp(ui_x, 0, DisplayUiLogW() - 1);
+            ui_y = std::clamp(ui_y, 0, DisplayUiLogH() - 1);
         }
         ESP_LOGD(TAG, "touch down x=%d y=%d %s", ui_x, ui_y, early_hit != nullptr ? early_hit->name : "ui");
         if (early_hit != nullptr) {
@@ -396,6 +407,11 @@ static void TouchFeedHandleSample(uint8_t count, int x, int y) {
         int ui_x = x;
         int ui_y = y;
         DisplayUiTouchToLogical(x, y, &ui_x, &ui_y);
+        // Y 校準＋邊緣夾限（與 epdiy 鏡像，89.22）：live 座標恆在邏輯
+        // 範圍內，早震與 LVGL 交付一致；未經 397 實機驗證。
+        ui_y = (ui_y * DISPLAY_TOUCH_Y_SCALE_PERMILLE + (ui_y >= 0 ? 500 : -500)) / 1000 + DISPLAY_TOUCH_Y_OFFSET;
+        ui_x = std::clamp(ui_x, 0, DisplayUiLogW() - 1);
+        ui_y = std::clamp(ui_y, 0, DisplayUiLogH() - 1);
         const uint16_t ux = static_cast<uint16_t>(ui_x);
         const uint16_t uy = static_cast<uint16_t>(ui_y);
         bool kick = false;
@@ -633,8 +649,15 @@ static esp_err_t CustomTouchRead(esp_lcd_touch_handle_t tp, esp_lcd_touch_point_
 }
 
 static bool MapLogicalToUi(int x, int y, int* ux, int* uy, bool clamp_border = false) {
-    (void)clamp_border;
     // 397 没有面板内容留白；适配器已将触点转换到当前逻辑方向。
+    // Y 軸雙參數校準（UI 座標系，預設中性）：ui_y = round(y * SCALE / 1000) + OFFSET，
+    // 與 epdiy 鏡像（89.22）。
+    y = (y * DISPLAY_TOUCH_Y_SCALE_PERMILLE + (y >= 0 ? 500 : -500)) / 1000 + DISPLAY_TOUCH_Y_OFFSET;
+    // clamp_border：追蹤中滑出邏輯範圍時夾限續追（與 epdiy 鏡像，89.22）。
+    if (clamp_border) {
+        x = std::clamp(x, 0, DisplayUiLogW() - 1);
+        y = std::clamp(y, 0, DisplayUiLogH() - 1);
+    }
     if (x < 0 || x >= DisplayUiLogW() || y < 0 || y >= DisplayUiLogH()) {
         return false;
     }
@@ -687,17 +710,23 @@ static void ReadTouchWithQuickPanel(lv_indev_t* indev, lv_indev_data_t* data) {
     int ux = 0;
     int uy = 0;
     if ((pressed || tracking) && !MapLogicalToUi(p.x, p.y, &ux, &uy)) {
-        // 从留白起滑时等待手指进入内容区，不将整次触摸标为无效。
-        if (pressed && !blocked && !tracking && !ignore_until_release && MapLogicalToUi(p.x, p.y, &ux, &uy, true)) {
+        // 追蹤中滑出邏輯範圍：以夾限座標繼續追蹤，不合成 RELEASED
+        // （與 epdiy 鏡像，89.22；未經 397 實機驗證）。
+        if (pressed && !blocked && tracking && MapLogicalToUi(p.x, p.y, &ux, &uy, true)) {
+            // 落入下方正常追蹤路徑（data->point 已是夾限後的 swipe_point）。
+        }
+        // 按下起始落在邏輯範圍外：以夾限座標直接開始追蹤，視為按在
+        // 內容邊緣（與 epdiy 鏡像，89.22；未經 397 實機驗證）。
+        else if (pressed && !blocked && !tracking && !ignore_until_release &&
+                 MapLogicalToUi(p.x, p.y, &ux, &uy, true)) {
+            // 落入下方追蹤起始路徑（origin 由 start 座標夾限映射）。
+        } else {
             data->state = LV_INDEV_STATE_RELEASED;
-            data->continue_reading = TouchUiHasPendingEdges();
+            tracking = false;
+            consumed = false;
+            ignore_until_release = pressed;
             return;
         }
-        data->state = LV_INDEV_STATE_RELEASED;
-        tracking = false;
-        consumed = false;
-        ignore_until_release = pressed;
-        return;
     }
     if (pressed && !blocked && !ignore_until_release && !tracking) {
         tracking = true;

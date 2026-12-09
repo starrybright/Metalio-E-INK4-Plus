@@ -26,10 +26,20 @@
 
 #define TAG "epdiy_touch"
 
+#ifndef DISPLAY_TOUCH_Y_SCALE_PERMILLE
+#define DISPLAY_TOUCH_Y_SCALE_PERMILLE 1000
+#endif
+#ifndef DISPLAY_TOUCH_Y_OFFSET
+#define DISPLAY_TOUCH_Y_OFFSET 0
+#endif
+
 /** @brief 逻辑坐标 → UI：扣 content inset 再加板级微调；越界返回 false */
 static bool MapLogicalToUi(int lx, int ly, int* ux, int* uy, bool clamp_border = false) {
     int x, y;
     DisplayUiTouchToLogical(lx + DISPLAY_TOUCH_OFFSET_X, ly + DISPLAY_TOUCH_OFFSET_Y, &x, &y);
+    // Y 軸雙參數校準（UI 座標系，預設中性）：ui_y = round(y * SCALE / 1000) + OFFSET。
+    // 在方向轉換後套用，早震判定與 LVGL 交付共用同一映射，校準一次全路徑一致。
+    y = (y * DISPLAY_TOUCH_Y_SCALE_PERMILLE + (y >= 0 ? 500 : -500)) / 1000 + DISPLAY_TOUCH_Y_OFFSET;
     // 仅手势起点接纳屏幕留白，普通点击仍限制在内容区域。
     if (clamp_border && lx >= 0 && lx < DISPLAY_WIDTH && ly >= 0 && ly < DISPLAY_HEIGHT) {
         x = std::clamp(x, 0, DisplayUiLogW() - 1);
@@ -154,7 +164,12 @@ static uint32_t OnTouchSample(touch_input_sample_state_t state, int raw_x, int r
     int ux = 0;
     int uy = 0;
     if (!MapLogicalToUi(lx, ly, &ux, &uy)) {
-        return s_ui_finger_down ? HapticCapturePress() : 0;
+        // 內容區外但面板範圍內（如底部 Y 偏差）：以夾限座標視為按在
+        // 內容邊緣，讓 s_ui_finger_down 與早震判定和 TouchReadCb 的
+        // 夾限追蹤一致（89.22）；面板外座標仍不接納。
+        if (!MapLogicalToUi(lx, ly, &ux, &uy, true)) {
+            return s_ui_finger_down ? HapticCapturePress() : 0;
+        }
     }
     if (!s_ui_finger_down) {
         s_ui_finger_down = true;
@@ -222,17 +237,26 @@ void LvAdapterEpdiy_TouchReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
     int ux = 0;
     int uy = 0;
     if ((pressed || tracking) && !MapLogicalToUi(p.x, p.y, &ux, &uy)) {
-        // 从留白起滑时等待手指进入内容区，不将整次触摸标为无效。
-        if (pressed && !blocked && !tracking && !ignore_until_release && MapLogicalToUi(p.x, p.y, &ux, &uy, true)) {
+        // 追蹤中滑出內容區（如底部 PTT 按住微漂移至 y>=1212）：以夾限
+        // 座標繼續追蹤，不合成 RELEASED/ignore_until_release，避免誤
+        // 取消長按（89.22）。
+        if (pressed && !blocked && tracking && MapLogicalToUi(p.x, p.y, &ux, &uy, true)) {
+            // 落入下方正常追蹤路徑（data->point 已是夾限後的 swipe_point）。
+        }
+        // 按下起始落在內容區外但面板範圍內（如底部 Y 偏差使回報 y>=1212）：
+        // 以夾限座標直接開始追蹤，視為按在內容邊緣，不再等待手指進入
+        // 內容區（89.22）。蓋板鍵樣本已在 sample_cb 抑制（pressed=false），
+        // 不會走到這裡；夾限映射失敗（面板外座標）仍走下方忽略路徑。
+        else if (pressed && !blocked && !tracking && !ignore_until_release &&
+                 MapLogicalToUi(p.x, p.y, &ux, &uy, true)) {
+            // 落入下方追蹤起始路徑（origin 由 start 座標夾限映射）。
+        } else {
             data->state = LV_INDEV_STATE_RELEASED;
-            data->continue_reading = touch_input_has_pending_edges();
+            tracking = false;
+            consumed = false;
+            ignore_until_release = pressed;
             return;
         }
-        data->state = LV_INDEV_STATE_RELEASED;
-        tracking = false;
-        consumed = false;
-        ignore_until_release = pressed;
-        return;
     }
     if (pressed && !blocked && !ignore_until_release && !tracking) {
         tracking = true;

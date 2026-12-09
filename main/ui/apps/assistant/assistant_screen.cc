@@ -357,9 +357,13 @@ lv_obj_t* AssistantScreen::Create() {
     HapticAttachClick(page_hit);
     lv_obj_add_event_cb(page_hit, OnTouchPageClicked, LV_EVENT_CLICKED, nullptr);
 
+    const lv_coord_t bar_w = LV_HOR_RES - kFooterInset * 2;
+    const lv_coord_t bar_h = kFooterH - UiSy(8);
+    const lv_coord_t bar_left = (LV_HOR_RES - bar_w) / 2;
+    const lv_coord_t bar_top = LV_VER_RES - UiSy(4) - bar_h;
     auto* bar = lv_obj_create(scr);
     lv_obj_remove_style_all(bar);
-    lv_obj_set_size(bar, LV_HOR_RES - kFooterInset * 2, kFooterH - UiSy(8));
+    lv_obj_set_size(bar, bar_w, bar_h);
     lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, -UiSy(4));
     lv_obj_set_style_pad_all(bar, 0, 0);
     lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, 0);
@@ -372,11 +376,17 @@ lv_obj_t* AssistantScreen::Create() {
     const bool camera_available = baiwen && Board::GetInstance().GetCamera() != nullptr;
     // 百问固定预留拍照入口，检测完成只显示图标，不移动录音区域。
     const lv_coord_t camera_w = baiwen ? kFooterActionW : 0;
-    lv_obj_t* touch_ptt_hit = Assistant_CreateTouchPttHitLayer(bar);
-    lv_obj_set_pos(touch_ptt_hit, camera_w + UiSx(4), 0);
-    lv_obj_set_size(touch_ptt_hit, LV_HOR_RES - kFooterInset * 2 - camera_w - kFooterActionW - UiSx(8),
-                    kFooterH - UiSy(8));
+    // PTT 熱區改為 scr 前景物件（89.22）：x 範圍同舊版（排除左側相機與
+    // 右側貓爪區），y 向下擴至螢幕底緣、上擴 12px，讓按住微漂移不再
+    // 掉出命中矩形；label 以偏移補償維持視覺置中於 bar 中心。
+    lv_obj_t* touch_ptt_hit = Assistant_CreateTouchPttHitLayer(scr);
+    const lv_coord_t hit_top = bar_top - UiSy(8);
+    const lv_coord_t hit_h = LV_VER_RES - hit_top;  // 下緣 = LV_VER_RES - 1
+    lv_obj_set_pos(touch_ptt_hit, bar_left + camera_w + UiSx(4), hit_top);
+    lv_obj_set_size(touch_ptt_hit, bar_w - camera_w - kFooterActionW - UiSx(8), hit_h);
     lv_obj_set_style_text_font(touch_ptt_hit, UiFont(), 0);
+    const lv_coord_t label_dy = static_cast<lv_coord_t>(((bar_top * 2 + bar_h) - (hit_top * 2 + hit_h)) / 2);
+    lv_obj_align(Assistant_State().ptt.touch_ptt_label, LV_ALIGN_CENTER, 0, label_dy);
     if (baiwen) {
         auto* camera = lv_button_create(bar);
         lv_obj_remove_style_all(camera);
@@ -473,6 +483,9 @@ lv_obj_t* AssistantScreen::Create() {
     lv_obj_set_style_text_font(footer, UiFont(), 0);
     lv_label_set_text(footer, "");
     lv_obj_add_flag(footer, LV_OBJ_FLAG_HIDDEN);
+    // 熱區上擴後與頁碼標籤下緣重疊數 px：把熱區移到頁碼標籤之前，
+    // 避免標籤吞掉熱區上緣的按下（照片覆蓋層稍後建立，仍在其上）。
+    lv_obj_move_foreground(touch_ptt_hit);
 
     Assistant_State().chrome.scr = scr;
     Assistant_State().chrome.content = content;

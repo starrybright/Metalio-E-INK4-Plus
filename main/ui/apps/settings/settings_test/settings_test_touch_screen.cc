@@ -2,6 +2,13 @@
 #include <lvgl.h>
 #include <esp_log.h>
 #include <esp_random.h>
+#include "sdkconfig.h"
+#if defined(CONFIG_BOARD_TYPE_METALIO_E_INK4_PLUS) || defined(CONFIG_BOARD_TYPE_METALIO_E_INK4_PLUS_GLOBAL)
+#include "boards/common/input/touch/ft6336u/touch_input.h"
+#define TOUCH_TEST_HAS_RAW_STATS 1
+#else
+#define TOUCH_TEST_HAS_RAW_STATS 0
+#endif
 #include "ui/apps/settings/settings_test/settings_test_touch_screen.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/runtime/haptic_feedback.h"
@@ -23,12 +30,47 @@ static constexpr lv_coord_t kCoreClear = UiSx(8) * 2;   // 中心留白
 static constexpr lv_coord_t kEdgeInset = UiSx(48);      // 左右/上边距
 static constexpr lv_coord_t kBottomInset = UiSy(96);    // 底排上移，序号不被挡住
 static constexpr lv_coord_t kCenterGap = UiSx(70);      // 中心两点左右间距的一半
-static constexpr int kFixedCount = 10;
+static constexpr int kFixedCount = 13;
 
 static lv_obj_t* s_scr = nullptr;
 static lv_obj_t* s_field = nullptr;
+static lv_obj_t* s_readout = nullptr;
+static int s_press_count = 0;
 static int s_remaining = 0;
 static bool s_random_mode = false;
+
+// 底部診斷讀數：按下時顯示按下計數、最近一次 raw 座標（FT6336U 統計）
+// 與 UI 邏輯座標（indev 點）。計數遞增代表有採樣（座標偏），計數不變
+// 代表完全無採樣（邊緣感測衰減），供分辨底部觸控失效型態。
+static void UpdateReadout(lv_event_t* e) {
+    if (s_readout == nullptr || !lv_obj_is_valid(s_readout)) {
+        return;
+    }
+    ++s_press_count;
+    lv_indev_t* indev = e != nullptr ? lv_event_get_indev(e) : nullptr;
+    if (indev == nullptr) {
+        indev = lv_indev_active();
+    }
+    lv_point_t pt = {};
+    const bool has_pt = indev != nullptr && lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER;
+    if (has_pt) {
+        lv_indev_get_point(indev, &pt);
+    }
+    char buf[72];
+#if TOUCH_TEST_HAS_RAW_STATS
+    const touch_input_stats_t stats = touch_input_stats();
+    std::snprintf(buf, sizeof(buf), "n=%d raw=(%d,%d) ui=(%d,%d)", s_press_count, stats.raw_x, stats.raw_y,
+                  static_cast<int>(pt.x), static_cast<int>(pt.y));
+#else
+    std::snprintf(buf, sizeof(buf), "n=%d raw=(-,-) ui=(%d,%d)", s_press_count, static_cast<int>(pt.x),
+                  static_cast<int>(pt.y));
+#endif
+    lv_label_set_text(s_readout, buf);
+}
+
+static void OnFieldPressed(lv_event_t* e) {
+    UpdateReadout(e);
+}
 
 // 全屏无顶栏：摘掉上一页状态栏指针，避免 UpdateStatusBar 写已释放对象
 static void ClearStatusBindings() {
@@ -60,7 +102,8 @@ static void SpawnRandomTarget() {
     const lv_coord_t min_x = half;
     const lv_coord_t max_x = fw > half ? (fw - half) : half;
     const lv_coord_t min_y = half;
-    const lv_coord_t max_y = fh > kBottomInset ? (fh - kBottomInset) : half;
+    // 隨機靶可探至螢幕底部（89.22 底部診斷），不再被 kBottomInset 截斷。
+    const lv_coord_t max_y = fh > half ? (fh - half) : half;
     const lv_coord_t span_x = (max_x > min_x) ? (max_x - min_x) : 0;
     const lv_coord_t span_y = (max_y > min_y) ? (max_y - min_y) : 0;
     const lv_coord_t rx = min_x + static_cast<lv_coord_t>(esp_random() % (span_x + 1));
@@ -160,13 +203,19 @@ static void SpawnTarget(lv_coord_t cx, lv_coord_t cy, int index) {
         lv_obj_set_style_text_color(lbl, UiColorForeground(), 0);
         lv_obj_set_style_text_font(lbl, UiFont(), 0);
         lv_obj_clear_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_pos(lbl, cx - 6, cy + kRingSize / 2 + 2);
+        // 底排靶序號改放靶上方，避免超出螢幕下緣被裁掉。
+        lv_coord_t lbl_y = cy + kRingSize / 2 + 2;
+        if (lbl_y + lv_font_get_line_height(UiFont()) > LV_VER_RES) {
+            lbl_y = cy - kRingSize / 2 - lv_font_get_line_height(UiFont()) - 2;
+        }
+        lv_obj_set_pos(lbl, cx - 6, lbl_y);
         lv_obj_set_user_data(t, lbl);
     } else {
         lv_obj_set_user_data(t, nullptr);
     }
 
     HapticAttachClick(t);
+    lv_obj_add_event_cb(t, OnFieldPressed, LV_EVENT_PRESSED, nullptr);
     lv_obj_add_event_cb(t, OnTargetClicked, LV_EVENT_CLICKED, nullptr);
 }
 
@@ -185,6 +234,8 @@ static void SpawnFixedSymmetric() {
     const lv_coord_t cx = w / 2;
     const lv_coord_t cy = h / 2;
 
+    // 底排診斷靶（89.22）：中心貼近螢幕底緣，驗證底部觸控可達性。
+    const lv_coord_t B2 = LV_VER_RES - 32;
     const lv_coord_t pts[kFixedCount][2] = {
         {L, T},
         {cx, T},
@@ -196,6 +247,9 @@ static void SpawnFixedSymmetric() {
         {R, B},
         {cx - kCenterGap, cy},
         {cx + kCenterGap, cy},
+        {L, B2},
+        {cx, B2},
+        {R, B2},
     };
 
     for (int i = 0; i < kFixedCount; ++i) {
@@ -212,6 +266,8 @@ static void OnDeleted(lv_event_t* e) {
     }
     s_scr = nullptr;
     s_field = nullptr;
+    s_readout = nullptr;
+    s_press_count = 0;
     s_remaining = 0;
     s_random_mode = false;
 }
@@ -222,6 +278,8 @@ lv_obj_t* SettingsTestTouchScreen::Create() {
     ClearStatusBindings();
 
     s_field = nullptr;
+    s_readout = nullptr;
+    s_press_count = 0;
     s_remaining = 0;
     s_random_mode = false;
 
@@ -242,7 +300,22 @@ lv_obj_t* SettingsTestTouchScreen::Create() {
     lv_obj_set_style_border_width(s_field, 0, 0);
     lv_obj_set_style_pad_all(s_field, 0, 0);
     lv_obj_clear_flag(s_field, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_clear_flag(s_field, LV_OBJ_FLAG_CLICKABLE);
+    // field 可點按但無點擊動作：僅供任何按下時更新診斷讀數（靶子仍
+    // 優先命中，field 只接靶外按下）。
+    lv_obj_add_flag(s_field, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_field, OnFieldPressed, LV_EVENT_PRESSED, nullptr);
+
+    // 上方診斷讀數（非 clickable，不擋靶）。
+    s_readout = lv_label_create(scr);
+    lv_obj_set_size(s_readout, LV_HOR_RES, lv_font_get_line_height(UiFont()));
+    lv_obj_align(s_readout, LV_ALIGN_TOP_MID, 0, 2);
+    lv_obj_set_style_text_align(s_readout, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(s_readout, UiFont(), 0);
+    lv_obj_set_style_text_color(s_readout, UiColorForeground(), 0);
+    // 單行裁切不換行：讀數恆為一行，拍照判讀不被重繪洗掉或折行。
+    lv_label_set_long_mode(s_readout, LV_LABEL_LONG_CLIP);
+    lv_label_set_text(s_readout, "n=0 raw=(-,-) ui=(-,-)");
+    lv_obj_clear_flag(s_readout, LV_OBJ_FLAG_CLICKABLE);
 
     SpawnFixedSymmetric();
     lv_obj_add_event_cb(scr, OnDeleted, LV_EVENT_DELETE, nullptr);

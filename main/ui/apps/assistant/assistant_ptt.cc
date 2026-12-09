@@ -8,6 +8,7 @@
 #include <cstring>
 #include <esp_log.h>
 #include "ui/apps/assistant/assistant_ptt.h"
+#include "ui/apps/assistant/assistant_ptt_press_lost.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
 #include "ui/common/drawing/adapter/epd_refresh.h"
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
@@ -90,8 +91,25 @@ void OnTouchPttEvent(lv_event_t* e) {
         OnTouchPttPressed();
         return;
     }
-    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        OnTouchPttReleased(code == LV_EVENT_PRESS_LOST ? "touch press-lost" : "touch press-up");
+    if (code == LV_EVENT_PRESS_LOST) {
+        // 容錯：手指仍按下且觸點在熱區上下擴展範圍內時，視為短暫命中
+        // 遺失，不取消臂聽（PRESS_LOCK 之外的第二道防線，見
+        // assistant_ptt_press_lost.h）；RELEASED 行為不變。
+        lv_area_t area;
+        lv_obj_get_coords(Assistant_State().ptt.touch_ptt_hit, &area);
+        lv_point_t pt = {};
+        const bool has_pt = TouchEventPoint(e, &pt);
+        if (AssistantPttPressLostTolerated(TouchUiFingerIsDown(), has_pt, pt.x, pt.y, area.x1, area.y1, area.x2,
+                                           area.y2, kAssistantPttPressLostMarginPx)) {
+            ESP_LOGD(TAG, "touch PTT press-lost tolerated (finger down, pt=%d,%d has_pt=%d)",
+                     static_cast<int>(pt.x), static_cast<int>(pt.y), has_pt ? 1 : 0);
+            return;
+        }
+        OnTouchPttReleased("touch press-lost");
+        return;
+    }
+    if (code == LV_EVENT_RELEASED) {
+        OnTouchPttReleased("touch press-up");
     }
 }
 
@@ -236,7 +254,8 @@ void Assistant_ResetTouchPttState() {
 }
 
 lv_obj_t* Assistant_CreateTouchPttHitLayer(lv_obj_t* scr) {
-    // 底栏独立录音热区，不拦截正文和图片点击。
+    // 底欄錄音熱區：scr 層級前景物件（由呼叫端在 bar 之後建立並定位，
+    // 向下擴至螢幕底緣），不攔截正文和圖片點擊。
     lv_obj_t* hit = lv_obj_create(scr);
     lv_obj_remove_style_all(hit);
     lv_obj_set_size(hit, LV_HOR_RES, kFooterH);
@@ -246,6 +265,9 @@ lv_obj_t* Assistant_CreateTouchPttHitLayer(lv_obj_t* scr) {
     lv_obj_set_style_pad_all(hit, 0, 0);
     lv_obj_set_style_radius(hit, 0, 0);
     lv_obj_add_flag(hit, LV_OBJ_FLAG_CLICKABLE);
+    // 按住期間鎖定命中：手指微漂移出熱區也不送 PRESS_LOST，RELEASED
+    // 仍送回本物件（89.22 底部觸控修復）。
+    lv_obj_add_flag(hit, LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_clear_flag(hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
     Assistant_DisableScroll(hit);
     // 按下早震，长按开听时不重复震动。
