@@ -185,15 +185,18 @@ void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h) {
     const int pad = x(25), gap = std::max(4, y(12));
     lv_obj_add_flag(host, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(host, LV_DIR_VER);
-    // 「長按對話」提示須對齊側邊硬體按鍵：以無人員列時的絕對位置錨定，
-    // 人員列使宿主下移/壓縮時換算回宿主座標（見 assistant_idle_anchor.h）。
-    auto y_ref = [height, person_strip_h](int value) {
-        return AssistantIdleRuleScaleY(value, height, person_strip_h, kReferenceHeight);
-    };
-    auto* talk = Label(host, LangString_ASSISTANT_HOLD_TO_TALK, 0,
-                       AssistantIdleTalkY(height, person_strip_h, kReferenceHeight, 135), LV_SIZE_CONTENT, regular);
+    // 「長按對話」提示須對齊側邊硬體按鍵：以原始全螢幕宿主版面為基準
+    // （talk 絕對 Y = 135 × LV_VER_RES / 800，見 assistant_idle_anchor.h）；
+    // 標籤 layout 後量測高度再換算宿主座標，人員列使宿主下移/壓縮時
+    // 絕對位置不變。
+    (void)person_strip_h;  // 宿主頂部由 LV_VER_RES − height 還原（= header_h + person_strip_h）
+    auto y_ref = [](int value) { return AssistantIdleRuleScaleY(value, LV_VER_RES, kReferenceHeight); };
+    auto* talk = Label(host, LangString_ASSISTANT_HOLD_TO_TALK, 0, 0, LV_SIZE_CONTENT, regular);
     lv_obj_set_style_text_align(talk, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_update_layout(talk);
+    const int host_top = LV_VER_RES - height;  // header_h + person_strip_h
+    lv_obj_set_y(talk, AssistantIdleTalkY(LV_VER_RES, host_top, height, lv_obj_get_height(talk),
+                                          kReferenceHeight, kAssistantIdleTalkRefY));
     const int short_line_x = width - kTalkRightMargin - kRuleWidth;
     const int long_line_x = short_line_x - 12;
     const int talk_left = long_line_x - 7 - lv_obj_get_width(talk);

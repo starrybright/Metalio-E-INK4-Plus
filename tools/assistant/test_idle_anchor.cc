@@ -29,74 +29,88 @@ static void CheckEq(const char* name, int actual, int expected) {
 
 int main() {
     constexpr int kRefH = 800;
-    constexpr int kTalkRefY = 135;
+    constexpr int kTalkRefY = kAssistantIdleTalkRefY;  // 135
+    constexpr int kVer = 1216;                         // 裝置螢幕高 LV_VER_RES
+    constexpr int kTalkH = 169;                        // 直式四字標籤約高（照片換算）
 
-    // 無人員列（strip=0）：與原計算 y(135) 完全一致（迴歸保證）。
-    CheckEq("strip 0 keeps original talk y (h=740)", AssistantIdleTalkY(740, 0, kRefH, kTalkRefY),
-            AssistantIdleScaleY(kTalkRefY, 740, kRefH));
-    CheckEq("strip 0 keeps original talk y (h=864)", AssistantIdleTalkY(864, 0, kRefH, kTalkRefY),
-            AssistantIdleScaleY(kTalkRefY, 864, kRefH));
-    CheckEq("strip 0 keeps original rule scale", AssistantIdleRuleScaleY(64, 864, 0, kRefH),
-            AssistantIdleScaleY(64, 864, kRefH));
+    // 迴歸斷言：絕對 Y 與原始全螢幕宿主（2742932）計算相等。
+    // 原始：宿主全螢幕、位置 (0,0)，talk Y = 135 × 1216 / 800 = 205。
+    CheckEq("talk ref constant is 135", kTalkRefY, 135);
+    CheckEq("absolute talk y equals original layout (205)",
+            AssistantIdleTalkAbsY(kVer, kRefH, kTalkRefY), 135 * kVer / kRefH);
+    CheckEq("absolute talk y is 205 at 1216", AssistantIdleTalkAbsY(kVer, kRefH, kTalkRefY), 205);
 
-    // 有人員列：絕對 Y 與無人員列時相同（header 56、strip 40、VER 960）。
+    // 中心比例：205 + 169/2 = 289 → 約螢幕 23.8%，與照片量測按鍵中心
+    // 24.4% 差距在量測誤差內（照片透視與 bbox 判讀約 ±1%）。
     {
-        const int header = 56, strip = 40, ver = 960;
-        const int host = ver - header - strip;          // 864
-        const int ref_host = ver - header;              // 904
-        const int abs_ref = header + AssistantIdleScaleY(kTalkRefY, ref_host, kRefH);
-        const int talk_y = AssistantIdleTalkY(host, strip, kRefH, kTalkRefY);
-        CheckEq("talk y in host coords", talk_y, 112);
-        CheckEq("absolute talk y unchanged by strip", header + strip + talk_y, abs_ref);
-        // 舊算法（宿主壓縮縮放）會下移，修復後不得等於舊值。
-        const int buggy_abs = header + strip + AssistantIdleScaleY(kTalkRefY, host, kRefH);
-        Check("fixed absolute y differs from buggy shifted y", header + strip + talk_y != buggy_abs);
-        Check("buggy y was below reference (shifted down)", buggy_abs > abs_ref);
+        const int center = AssistantIdleTalkAbsY(kVer, kRefH, kTalkRefY) + kTalkH / 2;
+        const int pct_x10 = center * 1000 / kVer;  // 237 → 23.7%
+        Check("center ratio approx 23.6-24.4% (photo measurement tolerance)",
+              pct_x10 >= 236 && pct_x10 <= 244);
     }
 
-    // talk 中心與指示線絕對位置同樣不隨人員列移動（線長不被壓縮）。
+    // 多 header/strip 組合：絕對 Y 恆定（宿主座標 = 205 − host_top）。
     {
-        const int header = 56, strip = 40, ver = 960;
-        const int host = ver - header - strip;
-        const int ref_host = ver - header;
-        const int talk_h = 120;  // 直式四字約高，僅驗證相對不變性
-        const int center_ref = header + AssistantIdleScaleY(kTalkRefY, ref_host, kRefH) + talk_h / 2;
-        const int center_new = header + strip + AssistantIdleTalkY(host, strip, kRefH, kTalkRefY) + talk_h / 2;
-        CheckEq("talk center absolute unchanged", center_new, center_ref);
-        const int long_top_ref = center_ref - AssistantIdleScaleY(32, ref_host, kRefH);
-        const int long_top_new = center_new - AssistantIdleRuleScaleY(32, host, strip, kRefH);
-        CheckEq("long rule top absolute unchanged", long_top_new, long_top_ref);
-        CheckEq("long rule length uncompressed", AssistantIdleRuleScaleY(64, host, strip, kRefH),
-                AssistantIdleScaleY(64, ref_host, kRefH));
-        CheckEq("short rule length uncompressed", AssistantIdleRuleScaleY(36, host, strip, kRefH),
-                AssistantIdleScaleY(36, ref_host, kRefH));
-    }
-
-    // 不同 strip 高度下絕對 Y 恆定。
-    {
-        const int header = 56, ver = 960;
-        const int abs_ref = header + AssistantIdleScaleY(kTalkRefY, ver - header, kRefH);
         bool all_same = true;
-        for (int strip : {0, 20, 40, 64}) {
-            const int host = ver - header - strip;
-            all_same = all_same && (header + strip + AssistantIdleTalkY(host, strip, kRefH, kTalkRefY) == abs_ref);
+        for (int header : {56, 64, 73}) {
+            for (int strip : {0, 40, 61, 100}) {
+                const int host_top = header + strip;
+                const int host = kVer - host_top;
+                const int talk_y =
+                    AssistantIdleTalkY(kVer, host_top, host, kTalkH, kRefH, kTalkRefY);
+                all_same = all_same && (host_top + talk_y == 205);
+            }
         }
-        Check("absolute y invariant across strip heights", all_same);
+        Check("absolute y invariant across header/strip combos", all_same);
     }
 
-    // 極端 strip：夾取不為負。
-    CheckEq("oversized strip clamps to 0", AssistantIdleTalkY(200, 400, kRefH, kTalkRefY), 0);
+    // 現行情境（header 64、strip 61）：宿主座標 80。
+    CheckEq("talk y in host coords (header 64, strip 61)",
+            AssistantIdleTalkY(kVer, 125, kVer - 125, kTalkH, kRefH, kTalkRefY), 80);
 
-    // 版面健全性：talk 上移後仍在宿主內，且 prompt 取 max 後不與 talk 重疊。
+    // 與 89.18 錯誤基準的對照：舊算法絕對 Y = header + 135×(VER−header)/800，
+    // 比原始低（header 64 時 266 vs 205，低 61px）；新算法不得等於舊值。
     {
-        const int header = 56, strip = 40, ver = 960;
-        const int host = ver - header - strip;
-        const int talk_y = AssistantIdleTalkY(host, strip, kRefH, kTalkRefY);
-        const int talk_h = 120;
-        Check("talk fully inside host", talk_y >= 0 && talk_y + talk_h <= host);
-        const int greeting_bottom = AssistantIdleScaleY(65, host, kRefH) + 90;  // 標題+問候約高
-        const int prompt_top = (greeting_bottom > talk_y + talk_h ? greeting_bottom : talk_y + talk_h) + 12;
-        Check("prompt starts below talk bottom", prompt_top >= talk_y + talk_h);
+        const int header = 64;
+        const int buggy_abs = header + AssistantIdleScaleY(kTalkRefY, kVer - header, kRefH);
+        CheckEq("89.18 buggy absolute y (header 64)", buggy_abs, 258);
+        Check("fixed absolute y differs from buggy", AssistantIdleTalkAbsY(kVer, kRefH, kTalkRefY) != buggy_abs);
+        Check("fixed is above buggy by >= 50px", buggy_abs - AssistantIdleTalkAbsY(kVer, kRefH, kTalkRefY) >= 50);
+    }
+
+    // 指示線：以 LV_VER_RES 基準縮放，與原始全螢幕計算相等，中心衍生。
+    {
+        const int center = AssistantIdleTalkAbsY(kVer, kRefH, kTalkRefY) + kTalkH / 2;
+        CheckEq("long rule length equals original scale", AssistantIdleRuleScaleY(64, kVer, kRefH),
+                64 * kVer / kRefH);
+        CheckEq("short rule length equals original scale", AssistantIdleRuleScaleY(36, kVer, kRefH),
+                36 * kVer / kRefH);
+        CheckEq("long rule top from center", center - AssistantIdleRuleScaleY(32, kVer, kRefH),
+                center - 32 * kVer / kRefH);
+        // 舊 y_ref（host+strip 基準）線長較短，修復後不得相等。
+        Check("rule length differs from 89.18 compressed scale",
+              AssistantIdleRuleScaleY(64, kVer, kRefH) != AssistantIdleScaleY(64, kVer - 64, kRefH));
+    }
+
+    // 夾取：中心不超出宿主範圍（標籤完整落在宿主內）。
+    CheckEq("host top below target clamps to 0",
+            AssistantIdleTalkY(kVer, 400, 800, kTalkH, kRefH, kTalkRefY), 0);
+    CheckEq("short host clamps to bottom",
+            AssistantIdleTalkY(kVer, 100, 200, kTalkH, kRefH, kTalkRefY), 200 - kTalkH);
+    CheckEq("talk taller than host returns 0",
+            AssistantIdleTalkY(kVer, 100, 100, kTalkH, kRefH, kTalkRefY), 0);
+
+    // 版面健全性：talk 在宿主內；prompt 取 max 後不與 talk 重疊；
+    // heading 水平避讓（heading_width 依 talk_left）不受縱向錨點影響。
+    {
+        const int host_top = 125;
+        const int host = kVer - host_top;
+        const int talk_y = AssistantIdleTalkY(kVer, host_top, host, kTalkH, kRefH, kTalkRefY);
+        Check("talk fully inside host", talk_y >= 0 && talk_y + kTalkH <= host);
+        const int greeting_bottom = AssistantIdleScaleY(65, host, kRefH) + 140;  // 標題+問候約高
+        const int prompt_top = (greeting_bottom > talk_y + kTalkH ? greeting_bottom : talk_y + kTalkH) + 18;
+        Check("prompt starts below talk bottom", prompt_top >= talk_y + kTalkH);
+        Check("talk top above greeting bottom (side-by-side heading)", talk_y < greeting_bottom);
     }
 
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
