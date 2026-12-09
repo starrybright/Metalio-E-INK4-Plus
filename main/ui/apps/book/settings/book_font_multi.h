@@ -53,6 +53,9 @@ void OnSheetFontLongPressed(lv_event_t* e);
 /** @brief 设置卡点选字体 */
 void OnSheetFontSelect(lv_event_t* e);
 
+/** @brief 字型清單項是否為目前使用字型（字族卡以成員判定，89.25） */
+bool FontEntryIsCurrent(const struct ReadFontEntry& entry);
+
 /** @brief 目前 EF 字型的名義字號（檔名 _NN_ 解析；失敗回退 line_height） */
 int EfCurrentNominalSize();
 

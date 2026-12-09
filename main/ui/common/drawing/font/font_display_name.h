@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -220,6 +221,208 @@ inline int EfStepTargetSize(std::vector<int> sizes, int current_size, int direct
         }
     }
     return best;
+}
+
+// ---------- EF 字族分組（89.25：清單一字族一張卡） ----------
+//
+// 字型清單把同字族的 EF 尺寸檔收成一張卡，字號改用加減鍵步進（比照
+// 向量字型體驗）。分組規則：檔名解析成功且字號為 20–50 的 5 倍數者
+// 才算尺寸檔；字族鍵為 family（大小寫不敏感）＋bpp。原廠備用檔
+// font_misans_regular_25_2.ef 併入 misans 字族的 25px；misans_25_2.ef
+// 同時存在時步進與代表檔優先用統一命名，原廠長名僅保留在成員清單
+// （供多選刪除與目前字型判定），不重複計入尺寸。非尺寸檔的 .ef
+// （解析失敗或字號非 5 倍數）不分組，維持逐檔列出。
+
+inline bool EfIsGroupedSize(int size) {
+    return size >= 20 && size <= 50 && size % 5 == 0;
+}
+
+inline bool EfIsFactoryAltName(const std::string& file) {
+    const size_t slash = file.find_last_of('/');
+    const std::string name = slash == std::string::npos ? file : file.substr(slash + 1);
+    return EfNameLower(name) == "font_misans_regular_25_2.ef";
+}
+
+// 分組字族鍵；不可分組回空字串。
+inline std::string EfGroupedFamilyKey(const std::string& file) {
+    const EfNameParts parts = ParseEfFileName(file);
+    if (!parts.valid || !EfIsGroupedSize(parts.size)) {
+        return std::string();
+    }
+    const std::string family = EfIsFactoryAltName(file) ? "misans" : EfNameLower(parts.family);
+    return family + "|" + std::to_string(parts.bpp);
+}
+
+struct EfGroupMember {
+    int index = -1;          // 在 files 中的下标
+    int size = 0;            // 名義字號
+    bool factory_alt = false;  // 原廠備用長名檔
+};
+
+// 字族尺寸成員（去重後）：同字號優先非原廠長名、再依下标；依字號升冪。
+inline std::vector<EfGroupMember> EfGroupMembers(const std::vector<std::string>& files, const std::string& key) {
+    std::vector<EfGroupMember> members;
+    if (key.empty()) {
+        return members;
+    }
+    for (int i = 0; i < static_cast<int>(files.size()); ++i) {
+        if (EfGroupedFamilyKey(files[static_cast<size_t>(i)]) != key) {
+            continue;
+        }
+        const EfNameParts parts = ParseEfFileName(files[static_cast<size_t>(i)]);
+        members.push_back({i, parts.size, EfIsFactoryAltName(files[static_cast<size_t>(i)])});
+    }
+    std::sort(members.begin(), members.end(), [](const EfGroupMember& a, const EfGroupMember& b) {
+        if (a.size != b.size) {
+            return a.size < b.size;
+        }
+        if (a.factory_alt != b.factory_alt) {
+            return !a.factory_alt;
+        }
+        return a.index < b.index;
+    });
+    members.erase(std::unique(members.begin(), members.end(),
+                              [](const EfGroupMember& a, const EfGroupMember& b) { return a.size == b.size; }),
+                  members.end());
+    return members;
+}
+
+// 字族全部成員下标（含去重掉的原廠長名），供多選刪除與目前字型判定。
+inline std::vector<int> EfGroupMemberIndices(const std::vector<std::string>& files, const std::string& key) {
+    std::vector<int> indices;
+    if (key.empty()) {
+        return indices;
+    }
+    for (int i = 0; i < static_cast<int>(files.size()); ++i) {
+        if (EfGroupedFamilyKey(files[static_cast<size_t>(i)]) == key) {
+            indices.push_back(i);
+        }
+    }
+    return indices;
+}
+
+inline std::vector<int> EfGroupSizes(const std::vector<EfGroupMember>& members) {
+    std::vector<int> sizes;
+    for (const EfGroupMember& member : members) {
+        sizes.push_back(member.size);
+    }
+    return sizes;
+}
+
+// 代表字號：取最接近 reference 者，平手取較大；reference<=0 視為 40。
+// sizes 為空回 -1。
+inline int EfRepresentativeSize(const std::vector<int>& sizes, int reference) {
+    if (sizes.empty()) {
+        return -1;
+    }
+    const int ref = reference > 0 ? reference : 40;
+    int best = -1;
+    int best_diff = 0;
+    for (int size : sizes) {
+        if (size <= 0) {
+            continue;
+        }
+        const int diff = size > ref ? size - ref : ref - size;
+        if (best < 0 || diff < best_diff || (diff == best_diff && size > best)) {
+            best = size;
+            best_diff = diff;
+        }
+    }
+    return best;
+}
+
+// 代表成員在 files 中的下标；無成員回 -1。
+inline int EfRepresentativeMemberIndex(const std::vector<EfGroupMember>& members, int reference) {
+    const int size = EfRepresentativeSize(EfGroupSizes(members), reference);
+    for (const EfGroupMember& member : members) {
+        if (member.size == size) {
+            return member.index;
+        }
+    }
+    return -1;
+}
+
+inline bool FontFileIsVectorName(const std::string& file) {
+    const size_t slash = file.find_last_of('/');
+    const std::string name = slash == std::string::npos ? file : file.substr(slash + 1);
+    const size_t dot = name.rfind('.');
+    if (dot == std::string::npos) {
+        return false;
+    }
+    const std::string ext = EfNameLower(name.substr(dot));
+    return ext == ".ttf" || ext == ".otf";
+}
+
+struct FontDisplayItem {
+    bool ef_group = false;
+    int first_index = -1;           // 掃描順序位置（排序鍵）
+    int representative_index = -1;  // 代表檔在 files 中的下标
+    int representative_size = 0;    // 代表字號（字族卡副標）
+    std::vector<EfGroupMember> members;   // 去重後尺寸成員（步進用）
+    std::vector<int> member_indices;      // 全部成員下标（含原廠長名）
+};
+
+// 建立顯示清單：EF 尺寸檔依字族收成一項，向量字型與非尺寸 .ef 逐檔一項；
+// 順序沿掃描順序（字族以首次出現位置排序）。代表字號：目前字型屬該字族
+// 時用目前字號，否則取最接近目前字號者（向量目前字型用其字號，無目前
+// 字型用 40）。
+inline std::vector<FontDisplayItem> BuildFontDisplayList(const std::vector<std::string>& files,
+                                                         const std::string& current_file,
+                                                         int current_vector_size) {
+    int reference = 40;
+    if (current_vector_size > 0) {
+        reference = current_vector_size;
+    } else {
+        const EfNameParts current = ParseEfFileName(current_file);
+        if (current.valid) {
+            reference = current.size;
+        }
+    }
+    const std::string current_key = EfGroupedFamilyKey(current_file);
+    std::vector<FontDisplayItem> items;
+    std::map<std::string, size_t> group_pos;
+    for (int i = 0; i < static_cast<int>(files.size()); ++i) {
+        const std::string& file = files[static_cast<size_t>(i)];
+        const std::string key = FontFileIsVectorName(file) ? std::string() : EfGroupedFamilyKey(file);
+        if (key.empty()) {
+            FontDisplayItem item;
+            item.first_index = i;
+            item.representative_index = i;
+            item.member_indices = {i};
+            items.push_back(std::move(item));
+            continue;
+        }
+        const auto found = group_pos.find(key);
+        if (found == group_pos.end()) {
+            FontDisplayItem item;
+            item.ef_group = true;
+            item.first_index = i;
+            group_pos[key] = items.size();
+            items.push_back(std::move(item));
+        }
+    }
+    for (FontDisplayItem& item : items) {
+        if (!item.ef_group) {
+            continue;
+        }
+        const std::string key = EfGroupedFamilyKey(files[static_cast<size_t>(item.first_index)]);
+        item.members = EfGroupMembers(files, key);
+        item.member_indices = EfGroupMemberIndices(files, key);
+        int size_reference = reference;
+        if (!current_key.empty() && current_key == key) {
+            const EfNameParts current = ParseEfFileName(current_file);
+            if (current.valid) {
+                size_reference = current.size;
+            }
+        }
+        item.representative_size = EfRepresentativeSize(EfGroupSizes(item.members), size_reference);
+        item.representative_index = EfRepresentativeMemberIndex(item.members, size_reference);
+        if (item.representative_index < 0) {
+            item.representative_index = item.first_index;
+            item.representative_size = ParseEfFileName(files[static_cast<size_t>(item.first_index)]).size;
+        }
+    }
+    return items;
 }
 
 // ---------- SFNT name table 名稱挑選 ----------

@@ -229,6 +229,85 @@ int main() {
     Check("misans25 itself not duplicate", !IsFactoryAltDuplicate("misans_25_2.ef", true));
     Check("other size not duplicate", !IsFactoryAltDuplicate("font_misans_regular_40_2.ef", true));
 
+    // ---- EF 字族分組（89.25）----
+    Check("grouped size 20", EfIsGroupedSize(20));
+    Check("grouped size 50", EfIsGroupedSize(50));
+    Check("grouped size rejects 21", !EfIsGroupedSize(21));
+    Check("grouped size rejects 55", !EfIsGroupedSize(55));
+    Check("grouped size rejects 15", !EfIsGroupedSize(15));
+    Check("group key basic", EfGroupedFamilyKey("iansui_40_2.ef") == "iansui|2");
+    Check("group key case-insensitive", EfGroupedFamilyKey("IANSUI_40_2.EF") == "iansui|2");
+    Check("group key factory alt maps to misans",
+          EfGroupedFamilyKey("font_misans_regular_25_2.ef") == EfGroupedFamilyKey("misans_25_2.ef"));
+    Check("group key rejects non-step5", EfGroupedFamilyKey("misans_21_2.ef").empty());
+    Check("group key rejects unparseable", EfGroupedFamilyKey("plain.ef").empty());
+    Check("group key rejects vector", EfGroupedFamilyKey("iansui_40_2.ttf").empty());
+    Check("representative closest", EfRepresentativeSize({20, 25, 30, 35, 40, 45, 50}, 42) == 40);
+    Check("representative tie picks larger", EfRepresentativeSize({35, 45}, 40) == 45);
+    Check("representative default ref 40", EfRepresentativeSize({20, 50}, 0) == 50);
+    Check("representative empty", EfRepresentativeSize({}, 40) == -1);
+    Check("representative below range", EfRepresentativeSize({35, 40}, 20) == 35);
+    Check("representative above range", EfRepresentativeSize({35, 40}, 80) == 40);
+    {
+        // 四字族分組：每族一項，向量與非標準檔逐檔列出，順序沿掃描。
+        const std::vector<std::string> files = {
+            "genwanmin2_20_2.ef", "genwanmin2_40_2.ef", "genwanmin2_50_2.ef",
+            "iansui_25_2.ef",     "iansui_40_2.ef",
+            "misans_25_2.ef",     "font_misans_regular_25_2.ef", "misans_40_2.ef",
+            "ibmplexsanstc_30_2.ef", "ibmplexsanstc_45_2.ef",
+            "TaipeiSansTCBeta-Regular.ttf", "plain.ef", "misans_21_2.ef",
+        };
+        const auto items = BuildFontDisplayList(files, "iansui_40_2.ef", 0);
+        Check("display list item count", items.size() == 7);
+        Check("display list genwanmin group", items[0].ef_group && items[0].members.size() == 3);
+        Check("display list iansui group", items[1].ef_group && items[1].members.size() == 2);
+        Check("display list misans group dedupes alt",
+              items[2].ef_group && items[2].members.size() == 2 && items[2].member_indices.size() == 3);
+        Check("display list plex group", items[3].ef_group && items[3].members.size() == 2);
+        Check("display list vector single", !items[4].ef_group && files[items[4].representative_index].find(".ttf") != std::string::npos);
+        Check("display list unparseable single", !items[5].ef_group);
+        Check("display list non-step5 single", !items[6].ef_group);
+        // 目前字型屬 iansui：代表字號＝目前字號 40。
+        Check("representative current family uses current size", items[1].representative_size == 40);
+        Check("representative current family file", files[items[1].representative_index] == "iansui_40_2.ef");
+        // 跨族：以目前字號 40 取最接近者。
+        Check("representative cross family closest", items[0].representative_size == 40);
+        Check("representative cross family plex closest", items[3].representative_size == 45);
+        // misans 25 代表檔優先統一命名（以 25 為參照時）。
+        const auto at25 = BuildFontDisplayList(files, "misans_25_2.ef", 0);
+        Check("representative misans25 prefers unified name",
+              files[at25[2].representative_index] == "misans_25_2.ef" && at25[2].representative_size == 25);
+    }
+    {
+        // 僅原廠備用檔時，25px 代表檔用原廠長名。
+        const std::vector<std::string> files = {"font_misans_regular_25_2.ef", "misans_40_2.ef"};
+        const auto items = BuildFontDisplayList(files, "font_misans_regular_25_2.ef", 0);
+        Check("factory alt only group", items.size() == 1 && items[0].ef_group && items[0].members.size() == 2);
+        Check("factory alt representative file", files[items[0].representative_index] == "font_misans_regular_25_2.ef");
+        Check("factory alt representative size", items[0].representative_size == 25);
+    }
+    {
+        // 目前為向量字型：代表字號以向量字號為參照。
+        const std::vector<std::string> files = {"iansui_20_2.ef", "iansui_35_2.ef", "iansui_50_2.ef", "X.ttf"};
+        const auto items = BuildFontDisplayList(files, "X.ttf", 33);
+        Check("representative vector reference", items[0].representative_size == 35);
+    }
+    {
+        // 無目前字型：參照 40。
+        const std::vector<std::string> files = {"iansui_20_2.ef", "iansui_45_2.ef"};
+        const auto items = BuildFontDisplayList(files, "", 0);
+        Check("representative no current uses 40", items[0].representative_size == 45);
+    }
+    {
+        // 分組步進：邊界停用（回 -1）。
+        const std::vector<int> sizes = EfGroupSizes(EfGroupMembers(
+            {"iansui_20_2.ef", "iansui_40_2.ef", "iansui_50_2.ef"}, EfGroupedFamilyKey("iansui_40_2.ef")));
+        Check("group step up", EfStepTargetSize(sizes, 40, 1) == 50);
+        Check("group step down", EfStepTargetSize(sizes, 40, -1) == 20);
+        Check("group step upper boundary disabled", EfStepTargetSize(sizes, 50, 1) == -1);
+        Check("group step lower boundary disabled", EfStepTargetSize(sizes, 20, -1) == -1);
+    }
+
     std::printf("TOTAL: %d pass, %d fail\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -1493,7 +1493,7 @@ static void BuildSheetFonts(lv_obj_t* body) {
     } else {
         for (int i = 0; i < static_cast<int>(st.settings.font_entries.size()); ++i) {
             const auto& entry = st.settings.font_entries[i];
-            const bool active = st.settings.font_multi ? FontItemSelected(i) : entry.file == BookReaderPrefsFontFile();
+            const bool active = st.settings.font_multi ? FontItemSelected(i) : FontEntryIsCurrent(entry);
             auto* card = SheetButton(list, "", card_w, card_h, OnSheetFontSelect, 0, active, UiSx(7));
             lv_obj_set_user_data(card, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
             lv_obj_add_event_cb(card, OnSheetFontLongPressed, LV_EVENT_LONG_PRESSED, nullptr);
@@ -1532,6 +1532,10 @@ static void BuildSheetFonts(lv_obj_t* body) {
             if (IsTtfFileName(entry.file.c_str())) {
                 std::snprintf(meta, sizeof(meta), "%s%s",
                               strcasecmp(entry.file.c_str() + entry.file.size() - 4, ".otf") == 0 ? "OTF" : "TTF",
+                              st.settings.font_multi && active ? " *" : "");
+            } else if (entry.ef_group) {
+                // 字族卡副標：代表字號（89.25），加減鍵步進後即時更新。
+                std::snprintf(meta, sizeof(meta), "EF %dpx%s", entry.representative_size,
                               st.settings.font_multi && active ? " *" : "");
             } else {
                 // 名義字號（檔名 _NN_），不再以 line_height 冒充（89.23）。
@@ -1580,13 +1584,22 @@ static bool RefreshSheetFontControls() {
     }
     for (size_t i = 0; i < settings.font_entries.size(); ++i) {
         auto* card = lv_obj_get_child(s_font_pages.list, i);
-        const bool selected = settings.font_entries[i].file == BookReaderPrefsFontFile();
+        const bool selected = FontEntryIsCurrent(settings.font_entries[i]);
         const auto background = selected ? UiColorForeground() : UiColorBackground();
         if (!lv_color_eq(lv_obj_get_style_bg_color(card, LV_PART_MAIN), background)) {
             lv_obj_set_style_bg_color(card, background, 0);
             for (uint32_t child = 0; child < lv_obj_get_child_count(card); ++child) {
                 lv_obj_set_style_text_color(lv_obj_get_child(card, child),
                                              selected ? UiColorBackground() : UiColorForeground(), 0);
+            }
+        }
+        // 字族卡副標代表字號同步（89.25；卡片子物件：0 主標、1 副標）。
+        if (settings.font_entries[i].ef_group && lv_obj_get_child_count(card) > 1) {
+            char meta[32];
+            std::snprintf(meta, sizeof(meta), "EF %dpx", settings.font_entries[i].representative_size);
+            auto* info = lv_obj_get_child(card, 1);
+            if (std::strcmp(lv_label_get_text(info), meta) != 0) {
+                lv_label_set_text(info, meta);
             }
         }
     }

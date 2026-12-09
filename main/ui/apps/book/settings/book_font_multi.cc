@@ -64,13 +64,7 @@ static bool FontDirectoryFilter(const char* path, bool directory) {
     if (directory || !SdIsValidFileName(relative)) {
         return false;
     }
-    if (!source && IsFactoryAltDuplicate(relative, true)) {
-        // 原廠備用長名與統一命名 misans_25 同內容；misans_25 在卡上時隱藏長名卡。
-        struct stat st {};
-        if (::stat(SD_PATH_FONTS "/misans_25_2.ef", &st) == 0) {
-            return false;
-        }
-    }
+    // 原廠備用長名不再於過濾層隱藏：89.25 分組時併入 misans 字族並去重。
     const char* extension = std::strrchr(relative, '.');
     return source ? IsTtfFileName(relative) : extension && !strcasecmp(extension, ".ef");
 }
@@ -145,6 +139,45 @@ static void FontDirectoryMetadata(SdDirectoryPage::Entry& entry) {
     }
 }
 
+// ---------- 字族分組清單（89.25） ----------
+// 目錄掃描一次取回全部字型檔（上限 kFontScanCap），分組後在本地以
+// kReadFontPageSize 分頁；font_entries 只放目前頁的顯示項。
+
+static constexpr int kFontScanCap = 256;
+static std::vector<ReadFontEntry> s_all_display_entries;
+static bool s_locate_current = false;
+
+static bool FontEntryContainsFile(const ReadFontEntry& entry, const char* file) {
+    if (!file || !*file) {
+        return false;
+    }
+    if (entry.file == file) {
+        return true;
+    }
+    return std::find(entry.member_files.begin(), entry.member_files.end(), file) != entry.member_files.end();
+}
+
+bool FontEntryIsCurrent(const ReadFontEntry& entry) {
+    return FontEntryContainsFile(entry, BookReaderPrefsFontFile());
+}
+
+static int GroupedFontPageCount() {
+    const int count = static_cast<int>(s_all_display_entries.size());
+    return std::max(1, (count + kReadFontPageSize - 1) / kReadFontPageSize);
+}
+
+static void SliceFontPage() {
+    auto& st = Book_State();
+    const int pages = GroupedFontPageCount();
+    st.settings.font_list_page = std::clamp(st.settings.font_list_page, 0, pages - 1);
+    const int begin = st.settings.font_list_page * kReadFontPageSize;
+    const int end = std::min<int>(begin + kReadFontPageSize, static_cast<int>(s_all_display_entries.size()));
+    st.settings.font_entries.clear();
+    for (int i = begin; i < end; ++i) {
+        st.settings.font_entries.push_back(s_all_display_entries[static_cast<size_t>(i)]);
+    }
+}
+
 static void ReadFontScanTick(lv_timer_t*) {
     auto& st = Book_State();
     if (st.reader.standby_paused || !st.reader.read_scr ||
@@ -164,27 +197,54 @@ static void ReadFontScanTick(lv_timer_t*) {
         RequestSettingsSheetPaint();
     }
     if (received) {
-        st.settings.font_list_page = result.page;
         ++st.settings.font_list_revision;
-        if (result.ok && result.entries.empty() && result.page > 0) {
-            --st.settings.font_list_page;
-            StartReadFontScan();
-            return;
-        }
-        st.settings.font_entries.clear();
+        // 一次取回全部字型檔，分組為顯示清單後本地分頁（89.25）。
+        std::vector<std::string> files;
+        std::vector<int> metrics;
+        std::vector<std::string> titles;
         for (const auto& item : result.entries) {
-            ReadFontEntry entry;
             const char* root = item.path.compare(0, std::strlen(SD_PATH_FONT_SRC) + 1, SD_PATH_FONT_SRC "/") == 0
                                    ? SD_PATH_FONT_SRC
                                    : SD_PATH_FONTS;
-            entry.file = item.path.substr(std::strlen(root) + 1);
-            if (!SdIsValidFileName(entry.file.c_str())) {
+            const std::string file = item.path.substr(std::strlen(root) + 1);
+            if (!SdIsValidFileName(file.c_str())) {
                 continue;
             }
-            entry.size_px = item.metric;
-            entry.display_name = item.title;
-            st.settings.font_entries.push_back(std::move(entry));
+            files.push_back(file);
+            metrics.push_back(item.metric);
+            titles.push_back(item.title);
         }
+        if (result.more) {
+            ESP_LOGW(TAG, "font scan truncated at cap");
+        }
+        const char* current_file = BookReaderPrefsFontFile();
+        const int vector_size = BookReaderPrefsFontSize();
+        const std::vector<FontDisplayItem> display = BuildFontDisplayList(
+            files, current_file ? current_file : "", vector_size > 0 ? vector_size : 0);
+        s_all_display_entries.clear();
+        for (const FontDisplayItem& item : display) {
+            ReadFontEntry entry;
+            const int rep = item.representative_index;
+            entry.file = files[static_cast<size_t>(rep)];
+            entry.size_px = metrics[static_cast<size_t>(rep)];
+            entry.display_name = titles[static_cast<size_t>(rep)];
+            entry.ef_group = item.ef_group;
+            entry.representative_size = item.representative_size;
+            for (int member : item.member_indices) {
+                entry.member_files.push_back(files[static_cast<size_t>(member)]);
+            }
+            s_all_display_entries.push_back(std::move(entry));
+        }
+        if (s_locate_current) {
+            s_locate_current = false;
+            for (int i = 0; i < static_cast<int>(s_all_display_entries.size()); ++i) {
+                if (FontEntryContainsFile(s_all_display_entries[static_cast<size_t>(i)], current_file)) {
+                    st.settings.font_list_page = i / kReadFontPageSize;
+                    break;
+                }
+            }
+        }
+        SliceFontPage();
         st.settings.font_scan_loading = false;
         st.settings.font_scan_failed = !result.ok;
         st.settings.font_scan_error = result.error;
@@ -236,20 +296,17 @@ void StartReadFontScan(bool locate_current) {
     settings.font_loading_shown = false;
     settings.font_scan_loading = true;
     settings.font_scan_failed = false;
-    std::string locate_path;
+    // 一次取回全部字型檔再分組分頁（89.25）；定位目前字型改於分組後計算頁碼。
+    s_locate_current = locate_current;
     if (locate_current) {
         settings.font_list_page = 0;
-        const char* file = BookReaderPrefsFontFile();
-        if (file && SdIsValidFileName(file)) {
-            locate_path = std::string(IsTtfFileName(file) ? SD_PATH_FONT_SRC : SD_PATH_FONTS) + "/" + file;
-        }
     }
-    s_font_directory.Request({SD_PATH_FONTS, SD_PATH_FONT_SRC}, FontDirectoryFilter, settings.font_list_page,
-                             kReadFontPageSize, false, FontDirectoryMetadata, false, {}, false, locate_path);
+    s_font_directory.Request({SD_PATH_FONTS, SD_PATH_FONT_SRC}, FontDirectoryFilter, 0, kFontScanCap, false,
+                             FontDirectoryMetadata, false, {}, false, {});
     if (!s_font_scan_timer) {
         s_font_scan_timer = lv_timer_create(ReadFontScanTick, 100, nullptr);
     }
-    if (locate_path.empty() && s_font_directory.Cached(settings.font_list_page)) {
+    if (s_font_directory.Cached(0)) {
         ReadFontScanTick(nullptr);
     }
     if (!s_font_scan_timer && settings.font_scan_loading) {
@@ -273,7 +330,7 @@ int CurrentFontIndex() {
     auto& st = Book_State();
     const char* cur = BookReaderPrefsFontFile();
     for (int i = 0; i < static_cast<int>(st.settings.font_entries.size()); ++i) {
-        if (st.settings.font_entries[static_cast<size_t>(i)].file == cur) {
+        if (FontEntryContainsFile(st.settings.font_entries[static_cast<size_t>(i)], cur)) {
             return i;
         }
     }
@@ -281,7 +338,7 @@ int CurrentFontIndex() {
 }
 
 int FontListPageCount() {
-    return s_font_directory.Pages();
+    return GroupedFontPageCount();
 }
 
 // ---------- EF 名義字號步進（89.23） ----------
@@ -332,9 +389,15 @@ int EfCurrentNominalSize() {
 }
 
 std::vector<int> EfCurrentFamilySizes() {
-    std::vector<int> sizes;
     const std::vector<std::string> names = ScanEfFontFileNames();
-    const int current = FindEfFileIndex(names, BookReaderPrefsFontFile());
+    const char* current_file = BookReaderPrefsFontFile();
+    // 分組字族（89.25）：尺寸來自去重後成員（misans 25 優先統一命名）。
+    const std::string key = EfGroupedFamilyKey(current_file ? current_file : "");
+    if (!key.empty()) {
+        return EfGroupSizes(EfGroupMembers(names, key));
+    }
+    std::vector<int> sizes;
+    const int current = FindEfFileIndex(names, current_file);
     for (const EfFamilyEntry& entry : EfFamilyEntries(names, current)) {
         sizes.push_back(entry.size);
     }
@@ -345,21 +408,32 @@ std::vector<int> EfCurrentFamilySizes() {
 
 bool ApplyEfFontSize(int nominal_size) {
     const std::vector<std::string> names = ScanEfFontFileNames();
-    const int current = FindEfFileIndex(names, BookReaderPrefsFontFile());
-    for (const EfFamilyEntry& entry : EfFamilyEntries(names, current)) {
-        if (entry.size != nominal_size) {
-            continue;
+    const char* current_file = BookReaderPrefsFontFile();
+    std::string target_file;
+    const std::string key = EfGroupedFamilyKey(current_file ? current_file : "");
+    if (!key.empty()) {
+        for (const EfGroupMember& member : EfGroupMembers(names, key)) {
+            if (member.size == nominal_size) {
+                target_file = names[static_cast<size_t>(member.index)];
+                break;
+            }
         }
-        const std::string& file = names[static_cast<size_t>(entry.index)];
-        if (!PrepareBookFont(file.c_str(), 0)) {
-            return false;
+    } else {
+        const int current = FindEfFileIndex(names, current_file);
+        for (const EfFamilyEntry& entry : EfFamilyEntries(names, current)) {
+            if (entry.size == nominal_size) {
+                target_file = names[static_cast<size_t>(entry.index)];
+                break;
+            }
         }
-        RequestSettingsSheetPaint();
-        ScheduleLayoutApply(true);
-        StartReadFontScan(true);
-        return true;
     }
-    return false;
+    if (target_file.empty() || !PrepareBookFont(target_file.c_str(), 0)) {
+        return false;
+    }
+    RequestSettingsSheetPaint();
+    ScheduleLayoutApply(true);
+    StartReadFontScan(true);
+    return true;
 }
 
 // ---------- TTF 导入转换面板（覆盖设置卡；转换 worker 独立，UI 只轮询） ----------
@@ -426,14 +500,31 @@ void RefreshFontMultiFooter() {
     }
 }
 
+static const std::vector<std::string>& FontEntryMembers(const ReadFontEntry& entry) {
+    // member_files 為空時以代表檔為唯一成員（防禦性回退）。
+    static const std::vector<std::string> kEmpty;
+    return entry.member_files.empty() ? kEmpty : entry.member_files;
+}
+
 bool FontItemSelected(int idx) {
     const auto& settings = Book_State().settings;
     if (idx < 0 || idx >= static_cast<int>(settings.font_entries.size())) {
         return false;
     }
-    const auto& file = settings.font_entries[idx].file;
-    return std::find(settings.font_selected.begin(), settings.font_selected.end(), file) !=
-           settings.font_selected.end();
+    const auto& entry = settings.font_entries[idx];
+    const auto& members = FontEntryMembers(entry);
+    if (members.empty()) {
+        return std::find(settings.font_selected.begin(), settings.font_selected.end(), entry.file) !=
+               settings.font_selected.end();
+    }
+    // 字族卡：全部成員皆已選才算選取（89.25）。
+    for (const std::string& file : members) {
+        if (std::find(settings.font_selected.begin(), settings.font_selected.end(), file) ==
+            settings.font_selected.end()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 int FontSelectedCount() {
@@ -445,12 +536,20 @@ void ToggleFontItemSelected(int idx) try {
     if (settings.font_scan_loading || idx < 0 || idx >= static_cast<int>(settings.font_entries.size())) {
         return;
     }
-    const auto& file = settings.font_entries[idx].file;
-    const auto found = std::find(settings.font_selected.begin(), settings.font_selected.end(), file);
-    if (found == settings.font_selected.end()) {
-        settings.font_selected.push_back(file);
-    } else {
-        settings.font_selected.erase(found);
+    // 字族卡一次切換全部成員（刪除即刪整個字族，89.25）。
+    const auto& entry = settings.font_entries[idx];
+    const auto& members = FontEntryMembers(entry);
+    const std::vector<std::string> targets = members.empty() ? std::vector<std::string>{entry.file} : members;
+    const bool all_selected = FontItemSelected(idx);
+    for (const std::string& file : targets) {
+        const auto found = std::find(settings.font_selected.begin(), settings.font_selected.end(), file);
+        if (all_selected) {
+            if (found != settings.font_selected.end()) {
+                settings.font_selected.erase(found);
+            }
+        } else if (found == settings.font_selected.end()) {
+            settings.font_selected.push_back(file);
+        }
     }
 } catch (const std::bad_alloc&) {
     ESP_LOGW(TAG, "font selection allocation failed; selection unchanged");

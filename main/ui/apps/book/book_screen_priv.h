@@ -39,9 +39,12 @@ constexpr uint32_t kLayoutHintTickMs = 2000;        // 分阶段编排结果发�
 constexpr int64_t kLayoutHintDoneUs = 1500 * 1000;  // 「完成」显示时长
 
 struct ReadFontEntry {
-    std::string file;
+    std::string file;             // 代表檔（字族卡為代表字號檔；點選即套用此檔）
     int size_px = 0;              // EF 檔頭 line_height（僅作名義字號解析失敗時的備援）
     std::string display_name;     // 向量字型 name table 在地化家族名（空值回退檔名）
+    bool ef_group = false;        // EF 字族卡（一字族一張卡，89.25）
+    int representative_size = 0;  // 字族卡代表字號（副標顯示；步進後更新）
+    std::vector<std::string> member_files;  // 字族全部成員檔（含原廠備用長名；多選/判定用）
 };
 
 constexpr lv_coord_t kDetailCoverMaxW = UiSx(152);
