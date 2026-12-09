@@ -4,7 +4,9 @@ FT_USE_MODULE(FT_Module_Class, autofit_module_class)
 FT_USE_MODULE(FT_Driver_ClassRec, tt_driver_class)
 FT_USE_MODULE(FT_Driver_ClassRec, cff_driver_class)
 FT_USE_MODULE(FT_Module_Class, psaux_module_class)
-FT_USE_MODULE(FT_Module_Class, psnames_module_class)
+// zh-TW fork 決策（89.20）：停用 psnames 回收約 63.5KB app 空間。裝置未呼叫字形名稱 API，
+// 思源宋/黑等 CID-keyed CFF 字型走 cmap 不受影響；僅非 CID 純 CFF 字型無法開啟。
+// 還原方式：補回 FT_USE_MODULE(FT_Module_Class, psnames_module_class) 一行。
 FT_USE_MODULE(FT_Module_Class, pshinter_module_class)
 FT_USE_MODULE(FT_Module_Class, sfnt_module_class)
 FT_USE_MODULE(FT_Renderer_Class, ft_smooth_renderer_class)
