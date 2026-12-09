@@ -64,6 +64,13 @@ static bool FontDirectoryFilter(const char* path, bool directory) {
     if (directory || !SdIsValidFileName(relative)) {
         return false;
     }
+    if (!source && IsFactoryAltDuplicate(relative, true)) {
+        // 原廠備用長名與統一命名 misans_25 同內容；misans_25 在卡上時隱藏長名卡。
+        struct stat st {};
+        if (::stat(SD_PATH_FONTS "/misans_25_2.ef", &st) == 0) {
+            return false;
+        }
+    }
     const char* extension = std::strrchr(relative, '.');
     return source ? IsTtfFileName(relative) : extension && !strcasecmp(extension, ".ef");
 }

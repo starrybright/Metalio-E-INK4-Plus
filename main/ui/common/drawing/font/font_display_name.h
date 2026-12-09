@@ -33,6 +33,27 @@ inline bool EfNameEndsWithEf(const std::string& name) {
            (name[n - 1] == 'f' || name[n - 1] == 'F');
 }
 
+// 原廠備用檔名 font_misans_regular_25_2.ef 與統一命名 misans_25_2.ef
+// 內容相同（89.24 字型包兩者皆附）；清單同時存在兩檔時隱藏原廠長名卡，
+// 避免同字型同字號出現兩張卡。備用回退走路徑常數，不受清單隱藏影響。
+inline bool IsFactoryAltDuplicate(const std::string& file, bool misans25_present) {
+    if (!misans25_present) {
+        return false;
+    }
+    const size_t slash = file.find_last_of('/');
+    const std::string name = slash == std::string::npos ? file : file.substr(slash + 1);
+    const char* kFactoryAlt = "font_misans_regular_25_2.ef";
+    if (name.size() != std::string(kFactoryAlt).size()) {
+        return false;
+    }
+    for (size_t i = 0; i < name.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(name[i])) != kFactoryAlt[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 inline bool EfNameParseUint(const std::string& text, int* out) {
     if (text.empty() || text.size() > 4) {
         return false;

@@ -217,6 +217,18 @@ int main() {
     Check("fallback empty when face invalid", PickLocalizedFamilyName({}, std::string("\x01")).empty());
     Check("fallback empty when nothing", PickLocalizedFamilyName({}, "").empty());
 
+    // ---- 原廠備用長名去重（89.24）----
+    Check("factory alt duplicate hidden when misans25 present",
+          IsFactoryAltDuplicate("font_misans_regular_25_2.ef", true));
+    Check("factory alt kept when misans25 absent",
+          !IsFactoryAltDuplicate("font_misans_regular_25_2.ef", false));
+    Check("factory alt duplicate case-insensitive",
+          IsFactoryAltDuplicate("FONT_MISANS_REGULAR_25_2.EF", true));
+    Check("factory alt duplicate with path",
+          IsFactoryAltDuplicate("/sd/metalio/e-ink/fonts/font_misans_regular_25_2.ef", true));
+    Check("misans25 itself not duplicate", !IsFactoryAltDuplicate("misans_25_2.ef", true));
+    Check("other size not duplicate", !IsFactoryAltDuplicate("font_misans_regular_40_2.ef", true));
+
     std::printf("TOTAL: %d pass, %d fail\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

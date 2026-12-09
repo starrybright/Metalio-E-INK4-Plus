@@ -159,7 +159,7 @@
 #define BOARD_READER_FONT_SIZE 40                          // 默认阅读字号
 #define BOARD_READER_FONT_MIN 20 // 阅读矢量字号下限，像素
 #define BOARD_READER_FONT_MAX 80                           // 阅读矢量字号上限
-#define BOARD_READER_FONT_FILE "shseriftc-medium_40_2.ef"  // 默认阅读位图字体（思源宋體 TC Medium）
+#define BOARD_READER_FONT_FILE "misans_40_2.ef"            // 默认阅读位图字体
 #define BOARD_READER_MARGIN_DEFAULT {24, 24, 24, 16}  // 默认左、右、上、下边距，像素
 #define BOARD_READER_MARGIN_MIN 0                     // 阅读边距下限，像素
 #define BOARD_READER_MARGIN_MAX 128                   // 阅读边距上限，像素
