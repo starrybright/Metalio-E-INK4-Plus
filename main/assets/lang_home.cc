@@ -646,6 +646,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_SCREEN_MARGIN_BOTTOM, "下移", "Down", "下移") \
     X(SETTINGS_SCREEN_MARGIN_LEFT, "左移", "Left", "左移") \
     X(SETTINGS_SCREEN_MARGIN_RIGHT, "右移", "Right", "右移") \
+    X(SETTINGS_TOUCH_CAL_TITLE, "触摸校准", "Touch calibration", "觸控校準") \
+    X(SETTINGS_TOUCH_CAL_Y_OFFSET, "触摸 Y 偏移", "Touch Y offset", "觸控 Y 偏移") \
+    X(SETTINGS_TOUCH_CAL_Y_SCALE, "触摸 Y 缩放", "Touch Y scale", "觸控 Y 縮放") \
+    X(SETTINGS_TOUCH_CAL_RESET, "重设校准", "Reset calibration", "重設校準") \
     X(SETTINGS_SCREEN_FULL_REFRESH_COUNT, "全刷间隔", "Full refresh interval", "全螢幕更新間隔") \
     X(SETTINGS_SCREEN_FULL_REFRESH_HINT, "每隔指定次数刷新触发一次全刷", "Trigger a full refresh after the selected number of refreshes.", "每隔指定次數刷新觸發一次全螢幕更新") \
     X(SETTINGS_SCREEN_PAGE_EFFECT, "翻页效果", "Page transition", "翻頁效果") \

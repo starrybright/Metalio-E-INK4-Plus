@@ -13,6 +13,7 @@
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
+#include "ui/common/drawing/display_orient.h"
 #include "ui/common/drawing/ui_scale.h"
 #include "ui/common/runtime/input/vk_key_handler.h"
 #include "ui/common/drawing/ui_theme.h"
@@ -56,14 +57,14 @@ static void UpdateReadout(lv_event_t* e) {
     if (has_pt) {
         lv_indev_get_point(indev, &pt);
     }
-    char buf[72];
+    char buf[96];
 #if TOUCH_TEST_HAS_RAW_STATS
     const touch_input_stats_t stats = touch_input_stats();
-    std::snprintf(buf, sizeof(buf), "n=%d raw=(%d,%d) ui=(%d,%d)", s_press_count, stats.raw_x, stats.raw_y,
-                  static_cast<int>(pt.x), static_cast<int>(pt.y));
+    std::snprintf(buf, sizeof(buf), "n=%d raw=(%d,%d) ui=(%d,%d) cal=%d/%d", s_press_count, stats.raw_x, stats.raw_y,
+                  static_cast<int>(pt.x), static_cast<int>(pt.y), TouchCalYScalePermille(), TouchCalYOffset());
 #else
-    std::snprintf(buf, sizeof(buf), "n=%d raw=(-,-) ui=(%d,%d)", s_press_count, static_cast<int>(pt.x),
-                  static_cast<int>(pt.y));
+    std::snprintf(buf, sizeof(buf), "n=%d raw=(-,-) ui=(%d,%d) cal=%d/%d", s_press_count, static_cast<int>(pt.x),
+                  static_cast<int>(pt.y), TouchCalYScalePermille(), TouchCalYOffset());
 #endif
     lv_label_set_text(s_readout, buf);
 }
@@ -314,7 +315,10 @@ lv_obj_t* SettingsTestTouchScreen::Create() {
     lv_obj_set_style_text_color(s_readout, UiColorForeground(), 0);
     // 單行裁切不換行：讀數恆為一行，拍照判讀不被重繪洗掉或折行。
     lv_label_set_long_mode(s_readout, LV_LABEL_LONG_CLIP);
-    lv_label_set_text(s_readout, "n=0 raw=(-,-) ui=(-,-)");
+    char init_buf[96];
+    std::snprintf(init_buf, sizeof(init_buf), "n=0 raw=(-,-) ui=(-,-) cal=%d/%d", TouchCalYScalePermille(),
+                  TouchCalYOffset());
+    lv_label_set_text(s_readout, init_buf);
     lv_obj_clear_flag(s_readout, LV_OBJ_FLAG_CLICKABLE);
 
     SpawnFixedSymmetric();

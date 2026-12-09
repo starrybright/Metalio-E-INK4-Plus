@@ -26,20 +26,14 @@
 
 #define TAG "epdiy_touch"
 
-#ifndef DISPLAY_TOUCH_Y_SCALE_PERMILLE
-#define DISPLAY_TOUCH_Y_SCALE_PERMILLE 1000
-#endif
-#ifndef DISPLAY_TOUCH_Y_OFFSET
-#define DISPLAY_TOUCH_Y_OFFSET 0
-#endif
-
 /** @brief 逻辑坐标 → UI：扣 content inset 再加板级微调；越界返回 false */
 static bool MapLogicalToUi(int lx, int ly, int* ux, int* uy, bool clamp_border = false) {
     int x, y;
     DisplayUiTouchToLogical(lx + DISPLAY_TOUCH_OFFSET_X, ly + DISPLAY_TOUCH_OFFSET_Y, &x, &y);
-    // Y 軸雙參數校準（UI 座標系，預設中性）：ui_y = round(y * SCALE / 1000) + OFFSET。
+    // Y 軸雙參數校準（UI 座標系）：ui_y = round(y * SCALE / 1000) + OFFSET。
+    // 89.26 起改讀 runtime 值（裝置上可調，見 display_orient TouchCal*），
     // 在方向轉換後套用，早震判定與 LVGL 交付共用同一映射，校準一次全路徑一致。
-    y = (y * DISPLAY_TOUCH_Y_SCALE_PERMILLE + (y >= 0 ? 500 : -500)) / 1000 + DISPLAY_TOUCH_Y_OFFSET;
+    y = TouchCalApplyY(y);
     // 仅手势起点接纳屏幕留白，普通点击仍限制在内容区域。
     if (clamp_border && lx >= 0 && lx < DISPLAY_WIDTH && ly >= 0 && ly < DISPLAY_HEIGHT) {
         x = std::clamp(x, 0, DisplayUiLogW() - 1);

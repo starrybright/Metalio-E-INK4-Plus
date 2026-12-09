@@ -13,6 +13,7 @@
 #include "ui/common/drawing/adapter/epd_refresh.h"
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
 #include "ui/common/drawing/display_orient.h"
+#include "ui/common/drawing/touch_cal_y.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/widgets/screen_common.h"
@@ -29,6 +30,13 @@ static lv_obj_t* s_screen = nullptr;
 static lv_obj_t* s_values[kDisplayUiOffsetCount] = {};   // 四个方向的当前平移量
 static lv_obj_t* s_sliders[kDisplayUiOffsetCount] = {};  // 四个方向的独立滑条
 static uint8_t s_dirty = 0;                              // 尚未提交保存的方向位图
+// 觸控 Y 校準（89.26）：索引 0 = 偏移、1 = 縮放千分比。
+static constexpr int kCalOffset = 0;
+static constexpr int kCalScale = 1;
+static constexpr int kCalCount = 2;
+static lv_obj_t* s_cal_values[kCalCount] = {};
+static lv_obj_t* s_cal_sliders[kCalCount] = {};
+static bool s_cal_dirty = false;  // 校準值尚未提交保存
 static bool s_standby = false;                           // 待机及其底图捕获期间暂停预览
 static lv_obj_t* s_background = nullptr;                 // 仅覆盖逻辑可绘制区域的校准底图
 
@@ -110,10 +118,38 @@ static void SaveMargins(MarginNotice notice = MarginNotice::None) {
     }
 }
 
+// 觸控校準持久化：比照 SaveMargins，經 TaskExecutor 寫 Settings("touch")。
+// runtime 值在調整當下已即時生效，此處只負責存檔與結果提示。
+static void SaveTouchCal(MarginNotice notice = MarginNotice::None) {
+    if (!s_cal_dirty) {
+        return;
+    }
+    const uint32_t epoch = VkKey_InputEpoch();
+    const int scale = TouchCalYScalePermille();
+    const int offset = TouchCalYOffset();
+    if (TaskExecutor::Schedule(
+            [scale, offset, epoch, notice] {
+                Settings settings("touch", true);
+                bool success = settings.SetInt("cal_y_scale", scale);
+                success = settings.SetInt("cal_y_offset", offset) && success;
+                success = settings.Commit() && success;
+                PostSaveResult(epoch, notice, success);
+            },
+            TaskDomain::Storage)) {
+        s_cal_dirty = false;
+    } else {
+        ESP_LOGE(TAG, "touch cal save scheduling failed");
+        if (notice != MarginNotice::None) {
+            ScreenShowToast(LangString_SETTINGS_SCREEN_MARGIN_SAVE_FAILED);
+        }
+    }
+}
+
 static void OnScreenEvent(lv_event_t* event) {
     auto* screen = static_cast<lv_obj_t*>(lv_event_get_target(event));
     if (s_screen == screen) {
         SaveMargins();
+        SaveTouchCal();
     }
     if (lv_event_get_code(event) == LV_EVENT_SCREEN_UNLOAD_START) {
         if (auto* frame = EpdRenderBuffer()) {
@@ -126,6 +162,8 @@ static void OnScreenEvent(lv_event_t* event) {
             s_background = nullptr;
             std::fill_n(s_values, kDisplayUiOffsetCount, nullptr);
             std::fill_n(s_sliders, kDisplayUiOffsetCount, nullptr);
+            std::fill_n(s_cal_values, kCalCount, nullptr);
+            std::fill_n(s_cal_sliders, kCalCount, nullptr);
         }
     }
 }
@@ -200,6 +238,55 @@ static void OnSlider(lv_event_t* event) {
     }
 }
 
+static int CalValue(int index) {
+    return index == kCalScale ? TouchCalYScalePermille() : TouchCalYOffset();
+}
+
+static void RefreshCalValue(int index) {
+    lv_label_set_text_fmt(s_cal_values[index], "%d", CalValue(index));
+    lv_slider_set_value(s_cal_sliders[index], CalValue(index), LV_ANIM_OFF);
+}
+
+// 調整當下即寫入 runtime 值（下一個觸點即套用），存檔在放開/離頁時做。
+static void ApplyCal(int index, int value) {
+    if (index == kCalScale) {
+        TouchCalSetYScale(value);
+    } else {
+        TouchCalSetYOffset(value);
+    }
+    s_cal_dirty = true;
+    RefreshCalValue(index);
+}
+
+static void OnCalStep(lv_event_t* event) {
+    const int action = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    const int index = action / 2;
+    const auto code = lv_event_get_code(event);
+    if (code == LV_EVENT_PRESSED || code == LV_EVENT_LONG_PRESSED_REPEAT) {
+        ApplyCal(index, CalValue(index) + (action % 2 ? 1 : -1));
+    } else {
+        SaveTouchCal();
+    }
+}
+
+static void OnCalSlider(lv_event_t* event) {
+    const int index = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    if (lv_event_get_code(event) == LV_EVENT_VALUE_CHANGED) {
+        ApplyCal(index, lv_slider_get_value(s_cal_sliders[index]));
+    } else {
+        SaveTouchCal();
+    }
+}
+
+static void OnCalResetClicked(lv_event_t*) {
+    TouchCalResetY();
+    for (int index = 0; index < kCalCount; ++index) {
+        RefreshCalValue(index);
+    }
+    s_cal_dirty = true;
+    SaveTouchCal(MarginNotice::Reset);
+}
+
 static lv_obj_t* Container(lv_obj_t* parent, lv_flex_flow_t flow) {
     auto* object = lv_obj_create(parent);
     lv_obj_remove_style_all(object);
@@ -256,6 +343,48 @@ static void BuildEdge(lv_obj_t* parent, int side, const char* name) {
     RefreshValue(side);
 }
 
+// 觸控校準列：名稱＋步進鍵＋滑桿＋數值同一列（高 kScreenOptionH），
+// 與四邊列同寬同節奏；數值只顯示數字（偏移為 px、縮放為千分比）。
+static void BuildCalRow(lv_obj_t* parent, int index, const char* name, int range_min, int range_max) {
+    auto* row = Container(parent, LV_FLEX_FLOW_ROW);
+    lv_obj_set_height(row, kScreenOptionH);
+    lv_obj_set_style_pad_column(row, UiSx(8), 0);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    auto* title = lv_label_create(row);
+    lv_label_set_text(title, name);
+    lv_obj_set_width(title, UiSx(88));
+    for (int step = 0; step < 2; ++step) {
+        auto* button = lv_button_create(row);
+        auto* label = lv_label_create(button);
+        lv_label_set_text(label, step == 0 ? LangString_SETTINGS_FRONTLIGHT_BRIGHTNESS_DEC
+                                           : LangString_SETTINGS_FRONTLIGHT_BRIGHTNESS_INC);
+        SettingsStyleBrightnessButton(button);
+        lv_obj_clear_flag(button, LV_OBJ_FLAG_SCROLLABLE);
+        HapticAttachClick(button);
+        for (auto code : {LV_EVENT_PRESSED, LV_EVENT_LONG_PRESSED_REPEAT, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST}) {
+            lv_obj_add_event_cb(button, OnCalStep, code,
+                                reinterpret_cast<void*>(static_cast<intptr_t>(index * 2 + step)));
+        }
+        if (step != 0) {
+            continue;
+        }
+        auto* slider = lv_slider_create(row);
+        s_cal_sliders[index] = slider;
+        lv_obj_set_width(slider, 0);
+        lv_obj_set_flex_grow(slider, 1);
+        lv_obj_set_height(slider, UiSy(16));
+        lv_obj_clear_flag(slider, LV_OBJ_FLAG_SCROLLABLE);
+        lv_slider_set_range(slider, range_min, range_max);
+        for (auto code : {LV_EVENT_VALUE_CHANGED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST}) {
+            lv_obj_add_event_cb(slider, OnCalSlider, code, reinterpret_cast<void*>(static_cast<intptr_t>(index)));
+        }
+    }
+    s_cal_values[index] = lv_label_create(row);
+    lv_obj_set_width(s_cal_values[index], UiSx(44));
+    lv_obj_set_style_text_align(s_cal_values[index], LV_TEXT_ALIGN_RIGHT, 0);
+    RefreshCalValue(index);
+}
+
 lv_obj_t* SettingsTestMarginScreen::Create() {
     if (auto* display = LVAdapterDisplay::Instance()) {
         display->BindStatusBar(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
@@ -264,6 +393,7 @@ lv_obj_t* SettingsTestMarginScreen::Create() {
     auto* screen = lv_obj_create(nullptr);
     s_screen = screen;
     s_dirty = 0;
+    s_cal_dirty = false;
     s_standby = false;
     lv_obj_set_style_radius(screen, 0, 0);
     lv_obj_set_style_border_width(screen, 0, 0);
@@ -283,7 +413,9 @@ lv_obj_t* SettingsTestMarginScreen::Create() {
     lv_obj_set_width(controls, lv_pct(82));
     lv_obj_set_style_pad_row(controls, UiSy(6), 0);
     lv_obj_set_flex_align(controls, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_center(controls);
+    // 89.26 加觸控校準區段後控制欄變高：改靠上對齊，底部的還原/設為預設
+    // 列維持原位，兩者不重疊（控制欄底約 y986、按鈕列頂約 y1024，470 計）。
+    lv_obj_align(controls, LV_ALIGN_TOP_MID, 0, UiSy(16));
     auto* title = lv_label_create(controls);
     lv_label_set_text(title, LangString_SETTINGS_TEST_MARGIN);
     auto* note = lv_label_create(controls);
@@ -293,6 +425,14 @@ lv_obj_t* SettingsTestMarginScreen::Create() {
     for (int side = 0; side < kDisplayUiOffsetCount; ++side) {
         BuildEdge(controls, side, names[side]);
     }
+    auto* cal_title = lv_label_create(controls);
+    lv_label_set_text(cal_title, LangString_SETTINGS_TOUCH_CAL_TITLE);
+    BuildCalRow(controls, kCalOffset, LangString_SETTINGS_TOUCH_CAL_Y_OFFSET, kTouchCalYOffsetMin,
+                kTouchCalYOffsetMax);
+    BuildCalRow(controls, kCalScale, LangString_SETTINGS_TOUCH_CAL_Y_SCALE, kTouchCalYScaleMin, kTouchCalYScaleMax);
+    auto* cal_reset =
+        ScreenCreateSelectableOption(controls, LangString_SETTINGS_TOUCH_CAL_RESET, OnCalResetClicked, 0);
+    lv_obj_set_width(cal_reset, lv_pct(100));
     lv_obj_update_layout(controls);
     ScreenFitLabel(note, lv_obj_get_content_width(controls), UiFont()->line_height);
     auto* defaults = Container(screen, LV_FLEX_FLOW_ROW);
@@ -326,6 +466,7 @@ void SettingsTestMarginScreen::SetStandby(bool standby) {
     s_standby = standby;
     if (standby) {
         SaveMargins();
+        SaveTouchCal();
     }
     if (standby) {
         lv_obj_add_flag(s_background, LV_OBJ_FLAG_HIDDEN);

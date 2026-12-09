@@ -6,6 +6,14 @@
 #include "display_orient.h"
 #include "config.h"
 #include "infra/storage/settings.h"
+#include "ui/common/drawing/touch_cal_y.h"
+
+#ifndef DISPLAY_TOUCH_Y_SCALE_PERMILLE
+#define DISPLAY_TOUCH_Y_SCALE_PERMILLE kTouchCalYScaleNeutral
+#endif
+#ifndef DISPLAY_TOUCH_Y_OFFSET
+#define DISPLAY_TOUCH_Y_OFFSET kTouchCalYOffsetNeutral
+#endif
 
 static constexpr const char* TAG = "DispOrient";
 
@@ -105,6 +113,11 @@ static void SelfCheck() {
 static int s_default_offsets[kDisplayUiOffsetCount] = {};
 static std::atomic<int> s_offsets[kDisplayUiOffsetCount] = {};
 
+// 觸控 Y 校準 runtime 值（89.26）：取樣路徑即時讀取，設定畫面即時寫入；
+// DisplayUiBind 時自 Settings("touch") 載入，缺值用板級常數預設。
+static std::atomic<int> s_touch_cal_y_scale{TouchCalClampYScale(DISPLAY_TOUCH_Y_SCALE_PERMILLE)};
+static std::atomic<int> s_touch_cal_y_offset{TouchCalClampYOffset(DISPLAY_TOUCH_Y_OFFSET)};
+
 int DisplayUiOffset(int side) {
     return side >= 0 && side < kDisplayUiOffsetCount ? s_offsets[side].load() : 0;
 }
@@ -173,6 +186,9 @@ void DisplayUiBind(lv_display_t* disp, int panel_w, int panel_h) {
         s_offsets[i] =
             std::clamp<int>(settings.GetInt(keys[i], s_default_offsets[i]), kDisplayUiOffsetMin, kDisplayUiOffsetMax);
     }
+    Settings touch_settings("touch");
+    s_touch_cal_y_scale = TouchCalClampYScale(touch_settings.GetInt("cal_y_scale", DISPLAY_TOUCH_Y_SCALE_PERMILLE));
+    s_touch_cal_y_offset = TouchCalClampYOffset(touch_settings.GetInt("cal_y_offset", DISPLAY_TOUCH_Y_OFFSET));
     SelfCheck();
     DisplayUiSetOrient(s_orient);
 }
@@ -235,4 +251,29 @@ void DisplayUiTouchToLogical(int tx, int ty, int* lx, int* ly) {
         return;
     }
     TouchToLogicalAt(s_orient, tx, ty, lx, ly);
+}
+
+int TouchCalYScalePermille(void) {
+    return s_touch_cal_y_scale.load();
+}
+
+int TouchCalYOffset(void) {
+    return s_touch_cal_y_offset.load();
+}
+
+void TouchCalSetYScale(int permille) {
+    s_touch_cal_y_scale = TouchCalClampYScale(permille);
+}
+
+void TouchCalSetYOffset(int offset) {
+    s_touch_cal_y_offset = TouchCalClampYOffset(offset);
+}
+
+void TouchCalResetY(void) {
+    s_touch_cal_y_scale = kTouchCalYScaleNeutral;
+    s_touch_cal_y_offset = kTouchCalYOffsetNeutral;
+}
+
+int TouchCalApplyY(int y) {
+    return TouchCalApplyYParams(y, s_touch_cal_y_scale.load(), s_touch_cal_y_offset.load());
 }

@@ -96,6 +96,30 @@ void DisplayUiLogicalToPanel(int lx, int ly, int* px, int* py);
  */
 void DisplayUiTouchToLogical(int tx, int ty, int* lx, int* ly);
 
+/** @brief 觸控 Y 校準縮放千分比（1000 = 不縮放；範圍見 touch_cal_y.h） */
+int TouchCalYScalePermille(void);
+
+/** @brief 觸控 Y 校準偏移，UI px（正值向下） */
+int TouchCalYOffset(void);
+
+/**
+ * @brief 即時設定觸控 Y 校準縮放（夾限後立即生效，不負責持久化）
+ * @note 觸控映射在取樣路徑即時讀取，變更後下一個觸點即套用新值
+ */
+void TouchCalSetYScale(int permille);
+
+/** @brief 即時設定觸控 Y 校準偏移（夾限後立即生效，不負責持久化） */
+void TouchCalSetYOffset(int offset);
+
+/** @brief 觸控 Y 校準回復中性值（縮放 1000、偏移 0；不負責持久化） */
+void TouchCalResetY(void);
+
+/**
+ * @brief 以目前 runtime 校準值套用 Y 校準：round(y * SCALE / 1000) + OFFSET
+ * @param y 方向轉換後的 UI Y
+ */
+int TouchCalApplyY(int y);
+
 #ifdef __cplusplus
 }
 #endif

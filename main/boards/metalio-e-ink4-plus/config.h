@@ -21,12 +21,15 @@
 //   ui_y = round(y * DISPLAY_TOUCH_Y_SCALE_PERMILLE / 1000) + DISPLAY_TOUCH_Y_OFFSET
 // SCALE 為千分比縮放（1000 中性；<1000 把座標往上拉、越靠底部修正
 // 越大），OFFSET 為 UI px 平移（0 中性；負值上移）。兩參數構成仿射
-// 校正，可同時擬合固定偏差與隨 Y 增長的偏差。定值方式：以觸控測試
-// 畫面在多個高度（上排/中排/底排/新底靶）按靶心讀 ui 值，對
-// (讀數 ui_y, 靶心 y) 做最小平方法擬合 SCALE 與 OFFSET（89.22 先留
-// 中性預設，待實機量測後填入）。
-#define DISPLAY_TOUCH_Y_SCALE_PERMILLE 1000
-#define DISPLAY_TOUCH_Y_OFFSET 0
+// 校正，可同時擬合固定偏差與隨 Y 增長的偏差。89.26 起兩參數改為
+// 裝置上可調的 runtime 值（測試＞UI調節「觸控校準」區段，存
+// Settings("touch") 的 cal_y_scale/cal_y_offset，範圍 SCALE
+// 900..1100、OFFSET -80..+80）；此處常數僅作無存檔時的預設值。
+// 預設值為 2026-12-09 實機四靶讀數（靶心→ui y：68→80、606→614、
+// 1067→1066、1180→1191）的最小平方法擬合起始值（殘差 0/0/-7/+6），
+// 裝置上再依鍵盤底排實測微調；「重設校準」回復中性 1000/0。
+#define DISPLAY_TOUCH_Y_SCALE_PERMILLE 1006
+#define DISPLAY_TOUCH_Y_OFFSET -12
 #define EPD_TPS_WAKEUP_DELAY_US 4000  // WAKEUP 到 I2C 访问的等待时间，单位 us；TPS65185 要求至少 1800us
 #define EPD_VCOM_MV 1200
 #define EPD_VCOM_MIN_MV 1000  // 屏幕校准电压绝对值下限，毫伏
