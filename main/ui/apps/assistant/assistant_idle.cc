@@ -186,33 +186,40 @@ void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h) {
     lv_obj_add_flag(host, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(host, LV_DIR_VER);
     // 「長按對話」提示須對齊側邊硬體按鍵：以原始全螢幕宿主版面為基準
-    // （talk 絕對 Y = 135 × LV_VER_RES / 800，見 assistant_idle_anchor.h）；
-    // 標籤 layout 後量測高度再換算宿主座標，人員列使宿主下移/壓縮時
-    // 絕對位置不變。
+    // （talk 絕對 Y = 126 × LV_VER_RES / 800 ≈ 191，89.28 依實機照片
+    // 量測校準，見 assistant_idle_anchor.h）；標籤 layout 後量測高度再
+    // 換算宿主座標，人員列使宿主下移/壓縮時絕對位置不變。
     (void)person_strip_h;  // 宿主頂部由 LV_VER_RES − height 還原（= header_h + person_strip_h）
     auto y_ref = [](int value) { return AssistantIdleRuleScaleY(value, LV_VER_RES, kReferenceHeight); };
     auto* talk = Label(host, LangString_ASSISTANT_HOLD_TO_TALK, 0, 0, LV_SIZE_CONTENT, regular);
     lv_obj_set_style_text_align(talk, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_update_layout(talk);
+    // 量測最終 layout 尺寸後，以算術計算位置與中心。不可在 set_y 後讀
+    // lv_obj_get_y：LVGL9 的 set_y 只寫 style，coords 下一次 layout 才
+    // 刷新，立刻讀會拿到移動前的舊值（89.21 指示線偏高的根因）。
+    const int talk_h = lv_obj_get_height(talk);
+    const int talk_w = lv_obj_get_width(talk);
     const int host_top = LV_VER_RES - height;  // header_h + person_strip_h
-    lv_obj_set_y(talk, AssistantIdleTalkY(LV_VER_RES, host_top, height, lv_obj_get_height(talk),
-                                          kReferenceHeight, kAssistantIdleTalkRefY));
+    const int talk_y = AssistantIdleTalkY(LV_VER_RES, host_top, height, talk_h, kReferenceHeight,
+                                          kAssistantIdleTalkRefY);
+    lv_obj_set_y(talk, talk_y);
     const int short_line_x = width - kTalkRightMargin - kRuleWidth;
     const int long_line_x = short_line_x - 12;
-    const int talk_left = long_line_x - 7 - lv_obj_get_width(talk);
+    const int talk_left = long_line_x - 7 - talk_w;
     lv_obj_set_x(talk, talk_left);
-    const int talk_center = lv_obj_get_y(talk) + lv_obj_get_height(talk) / 2;
-    Rule(host, long_line_x, talk_center - y_ref(32), kRuleWidth, y_ref(64));
-    Rule(host, short_line_x, talk_center - y_ref(18), kRuleWidth, y_ref(36));
+    const int talk_center = AssistantIdleTalkCenterY(talk_y, talk_h);
+    Rule(host, long_line_x, AssistantIdleRuleTopY(talk_center, 32, LV_VER_RES, kReferenceHeight),
+         kRuleWidth, y_ref(64));
+    Rule(host, short_line_x, AssistantIdleRuleTopY(talk_center, 18, LV_VER_RES, kReferenceHeight),
+         kRuleWidth, y_ref(36));
     const int heading_width = std::max(1, talk_left - 2 * pad);
     auto* name = Label(host, AssistantScreen::DisplayName(), pad, y(65), heading_width, bold);
     lv_obj_update_layout(name);
     auto* greeting = Label(host, LangString_ASSISTANT_HELLO_I_M_YOUR_AI_ASSISTANT, pad,
                            lv_obj_get_y(name) + lv_obj_get_height(name) + gap, heading_width, bold);
     lv_obj_update_layout(greeting);
-    const int prompt_top = std::max<int>(lv_obj_get_y(greeting) + lv_obj_get_height(greeting),
-                                         lv_obj_get_y(talk) + lv_obj_get_height(talk)) +
-                           gap;
+    const int prompt_top =
+        std::max<int>(lv_obj_get_y(greeting) + lv_obj_get_height(greeting), talk_y + talk_h) + gap;
     auto* prompt =
         Label(host, LangString_ASSISTANT_HOW_CAN_I_HELP_YOU, pad, prompt_top, width - 2 * pad, regular);
     lv_obj_update_layout(prompt);
