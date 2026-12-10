@@ -1,0 +1,528 @@
+#include "ui/apps/book/reader/book_reading_ai.h"
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <vector>
+#include <lvgl.h>
+#include "assets/lang_reader.h"
+#include "business/conversation/person_store.h"
+#include "business/conversation/reading_ai.h"
+#include "business/reader/reader_types.h"
+#include "ui/apps/book/book_font_runtime.h"
+#include "ui/apps/book/book_nav.h"
+#include "ui/apps/book/book_screen_priv.h"
+#include "ui/apps/book/reader/book_reader_overlay.h"
+#include "ui/common/drawing/font/ui_fonts.h"
+#include "ui/common/drawing/ui_theme.h"
+#include "ui/common/runtime/haptic_feedback.h"
+#include "ui/common/widgets/ime/zh_CN/screen_pinyin_input.h"
+#include "ui/common/widgets/screen_common.h"
+
+static constexpr size_t kParaPreviewBytes = 42;  // 段落按鈕顯示的前綴長度
+static constexpr size_t kMaxParagraphs = 12;     // 問這段清單上限
+
+static lv_obj_t* s_panel = nullptr;      // 問答覆蓋頁（問題頁與答案頁共用）
+static lv_obj_t* s_scroll = nullptr;     // 答案頁可捲動正文容器
+static lv_obj_t* s_answer_label = nullptr;
+static lv_obj_t* s_textarea = nullptr;
+static lv_obj_t* s_status = nullptr;
+static lv_obj_t* s_para_list = nullptr;  // 段落清單容器（問這段時顯示）
+static lv_obj_t* s_page_btn = nullptr;
+static lv_obj_t* s_para_btn = nullptr;
+static lv_timer_t* s_poll_timer = nullptr;  // 輪詢背景請求完成（比照記憶服務）
+static ReadingAiRequest s_pending_request;
+static bool s_pending_voice = false;
+static bool s_busy = false;        // 已有進行中的請求
+static bool s_scope_is_page = true;
+static std::string s_scope_text;   // 目前範圍文字（整頁或一段）
+static std::string s_book_title;
+static std::string s_person_id;
+
+static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
+    if (text.size() <= max_bytes) {
+        return text;
+    }
+    size_t end = max_bytes;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
+        --end;
+    }
+    return text.substr(0, end);
+}
+
+static void StopPoll() {
+    if (s_poll_timer != nullptr) {
+        lv_timer_delete(s_poll_timer);
+        s_poll_timer = nullptr;
+    }
+    s_pending_request.reset();
+}
+
+static void ClosePanel() {
+    s_busy = false;
+    StopPoll();
+    if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
+        lv_obj_delete(s_panel);
+    }
+    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn = nullptr;
+    s_scope_text.clear();
+    s_book_title.clear();
+    s_person_id.clear();
+    RequestRenderReaderPage();  // 回到原頁，頁面位置不變
+}
+
+static lv_obj_t* AiButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, void* user_data = nullptr) {
+    auto* button = lv_button_create(parent);
+    lv_obj_remove_style_all(button);
+    lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_height(button, UiSy(52));
+    lv_obj_set_style_bg_color(button, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(button, UiSx(8), 0);
+    lv_obj_set_style_border_color(button, UiColorForeground(), 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_set_style_shadow_width(button, 0, 0);
+    lv_obj_set_style_pad_all(button, 0, 0);
+    lv_obj_set_style_text_color(button, UiColorForeground(), 0);
+    lv_obj_set_style_text_font(button, UiFont(), 0);
+    auto* label = lv_label_create(button);
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+    HapticAttachClick(button);
+    lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, user_data);
+    return button;
+}
+
+static void SetSelected(lv_obj_t* button, bool selected) {
+    if (button == nullptr || !lv_obj_is_valid(button)) {
+        return;
+    }
+    lv_obj_set_style_bg_color(button, selected ? UiColorForeground() : UiColorBackground(), 0);
+    lv_obj_set_style_text_color(button, selected ? UiColorBackground() : UiColorForeground(), 0);
+    if (auto* label = lv_obj_get_child(button, 0)) {
+        lv_obj_set_style_text_color(label, selected ? UiColorBackground() : UiColorForeground(), 0);
+    }
+}
+
+static const char* ErrorText(ReadingAiError error) {
+    switch (error) {
+        case ReadingAiError::kNotConfigured:
+            return LangString_BOOK_AI_NOT_CONFIGURED;
+        case ReadingAiError::kBusy:
+            return LangString_BOOK_AI_BUSY;
+        case ReadingAiError::kEmpty:
+            return LangString_BOOK_AI_NO_ANSWER;
+        case ReadingAiError::kNetwork:
+        case ReadingAiError::kServer:
+        case ReadingAiError::kNone:
+        default:
+            return LangString_BOOK_AI_OFFLINE;
+    }
+}
+
+static void SetBusy(bool busy, const char* status) {
+    s_busy = busy;
+    if (s_status != nullptr && lv_obj_is_valid(s_status)) {
+        lv_label_set_text(s_status, status != nullptr ? status : "");
+    }
+}
+
+static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
+    if (s_panel == nullptr || !lv_obj_is_valid(s_panel)) {
+        return;
+    }
+    const bool ok = request && request->completed.load() && request->ok;
+    if (voice) {
+        SetBusy(false, "");
+        if (!ok) {
+            ScreenShowToast(request ? ErrorText(request->error) : LangString_BOOK_AI_OFFLINE);
+            return;
+        }
+        // 上下文已暫存：關閉問答頁，沿用長按 AI 鍵的現成路徑開語音會話。
+        ClosePanel();
+        RequestOpenAssistantFromReader();
+        return;
+    }
+    if (!ok) {
+        SetBusy(false, "");
+        ScreenShowToast(request ? ErrorText(request->error) : LangString_BOOK_AI_OFFLINE);
+        return;
+    }
+    // 文字問答成功：換成答案覆蓋頁。
+    const std::string answer = request->answer;
+    SetBusy(false, "");
+    if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
+        lv_obj_delete(s_panel);
+    }
+    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn = nullptr;
+    auto& st = Book_State();
+    if (st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
+        return;
+    }
+    auto* panel = lv_obj_create(st.reader.read_scr);
+    s_panel = panel;
+    lv_obj_remove_style_all(panel);
+    lv_obj_set_size(panel, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_pos(panel, 0, 0);
+    lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(panel, UiSx(16), 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(panel, UiSy(10), 0);
+    auto* title = lv_label_create(panel);
+    lv_label_set_text(title, LangString_BOOK_AI_ASK);
+    lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
+    lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    auto* scroll = lv_obj_create(panel);
+    s_scroll = scroll;
+    lv_obj_remove_style_all(scroll);
+    lv_obj_set_width(scroll, lv_pct(100));
+    lv_obj_set_flex_grow(scroll, 1);
+    lv_obj_set_style_bg_opa(scroll, LV_OPA_TRANSP, 0);
+    auto* label = lv_label_create(scroll);
+    s_answer_label = label;
+    lv_label_set_text(label, answer.c_str());
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(label, lv_pct(100));
+    lv_obj_set_style_text_font(label, UiFont(), 0);
+    lv_obj_set_style_text_color(label, UiColorForeground(), 0);
+    lv_obj_set_style_text_line_space(label, UiSy(6), 0);
+    auto* row = lv_obj_create(panel);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_width(row, lv_pct(100));
+    lv_obj_set_height(row, UiSy(52));
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, UiSx(8), 0);
+    auto* prev = AiButton(row, LangString_BOOK_AI_PREV, [](lv_event_t*) {
+        if (s_scroll != nullptr && lv_obj_is_valid(s_scroll)) {
+            lv_obj_scroll_by(s_scroll, 0, lv_obj_get_height(s_scroll), LV_ANIM_OFF);
+        }
+    });
+    auto* next = AiButton(row, LangString_BOOK_AI_NEXT, [](lv_event_t*) {
+        if (s_scroll != nullptr && lv_obj_is_valid(s_scroll)) {
+            lv_obj_scroll_by(s_scroll, 0, -lv_obj_get_height(s_scroll), LV_ANIM_OFF);
+        }
+    });
+    auto* close = AiButton(row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { ClosePanel(); });
+    lv_obj_set_flex_grow(prev, 1);
+    lv_obj_set_flex_grow(next, 1);
+    lv_obj_set_flex_grow(close, 1);
+}
+
+static void OnAskPoll(lv_timer_t*) {
+    if (s_pending_request == nullptr || s_panel == nullptr || !lv_obj_is_valid(s_panel)) {
+        StopPoll();
+        return;
+    }
+    if (!s_pending_request->completed.load(std::memory_order_acquire)) {
+        return;
+    }
+    const auto request = s_pending_request;
+    const bool voice = s_pending_voice;
+    StopPoll();
+    ApplyAskResult(request, voice);
+}
+
+static bool SubmitJob(ReadingAiRequest request, bool voice) {
+    if (!request) {
+        ScreenShowToast(LangString_BOOK_AI_BUSY);
+        return false;
+    }
+    s_pending_request = std::move(request);
+    s_pending_voice = voice;
+    s_poll_timer = lv_timer_create(OnAskPoll, 200, nullptr);
+    if (s_poll_timer == nullptr) {
+        s_pending_request.reset();
+        ScreenShowToast(LangString_BOOK_AI_OFFLINE);
+        return false;
+    }
+    return true;
+}
+
+static void SubmitTextAsk(const std::string& question) {
+    if (s_busy || s_scope_text.empty()) {
+        return;
+    }
+    if (!ReadingAiConfigured()) {
+        ScreenShowToast(LangString_BOOK_AI_NOT_CONFIGURED);
+        return;
+    }
+    auto request = ReadingAiAskSubmit(question, s_scope_text, s_book_title, s_person_id);
+    if (!SubmitJob(std::move(request), false)) {
+        return;
+    }
+    SetBusy(true, LangString_BOOK_AI_ASKING);
+}
+
+static void SubmitVoiceAsk() {
+    if (s_busy || s_scope_text.empty()) {
+        return;
+    }
+    if (!ReadingAiConfigured()) {
+        ScreenShowToast(LangString_BOOK_AI_NOT_CONFIGURED);
+        return;
+    }
+    auto request = ReadingAiContextSubmit(s_scope_text, s_book_title, s_person_id);
+    if (!SubmitJob(std::move(request), true)) {
+        return;
+    }
+    SetBusy(true, LangString_BOOK_AI_SENDING);
+}
+
+static void OnCustomQuestion() {
+    if (s_textarea == nullptr || !lv_obj_is_valid(s_textarea)) {
+        return;
+    }
+    const char* text = lv_textarea_get_text(s_textarea);
+    if (text == nullptr || text[0] == '\0') {
+        ScreenShowToast(LangString_BOOK_AI_EMPTY_QUESTION);
+        return;
+    }
+    SubmitTextAsk(text);
+}
+
+static void OnScopePage(lv_event_t*) {
+    s_scope_is_page = true;
+    SetSelected(s_page_btn, true);
+    SetSelected(s_para_btn, false);
+    if (s_para_list != nullptr && lv_obj_is_valid(s_para_list)) {
+        lv_obj_add_flag(s_para_list, LV_OBJ_FLAG_HIDDEN);
+    }
+    auto& st = Book_State();
+    if (st.reader.session == nullptr) {
+        return;
+    }
+    const Page* page = st.reader.session->CurrentPageData();
+    if (page == nullptr) {
+        return;
+    }
+    std::string text;
+    for (const auto& item : page->items) {
+        if (item.kind != ContentKind::kText || item.text.empty()) {
+            continue;
+        }
+        if (!text.empty()) {
+            text += "\n";
+        }
+        text += item.text;
+    }
+    s_scope_text = std::move(text);
+}
+
+static void OnScopePara(lv_event_t*) {
+    s_scope_is_page = false;
+    SetSelected(s_page_btn, false);
+    SetSelected(s_para_btn, true);
+    if (s_para_list != nullptr && lv_obj_is_valid(s_para_list)) {
+        lv_obj_remove_flag(s_para_list, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void OnParaPicked(lv_event_t* event) {
+    auto* button = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    if (button == nullptr) {
+        return;
+    }
+    const auto index = static_cast<size_t>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(button)));
+    auto& st = Book_State();
+    if (st.reader.session == nullptr) {
+        return;
+    }
+    const Page* page = st.reader.session->CurrentPageData();
+    if (page == nullptr) {
+        return;
+    }
+    // 段落以 source_block 分組，與清單按鈕同一順序取第 index 段。
+    std::string current;
+    uint32_t current_block = UINT32_MAX;
+    size_t para_index = 0;
+    bool found = false;
+    for (const auto& item : page->items) {
+        if (item.kind != ContentKind::kText || item.text.empty()) {
+            continue;
+        }
+        if (item.source_block != current_block) {
+            if (!current.empty() && para_index == index) {
+                found = true;
+                break;
+            }
+            if (!current.empty()) {
+                ++para_index;
+            }
+            current.clear();
+            current_block = item.source_block;
+        }
+        current += item.text;
+    }
+    if (!found && !current.empty() && para_index == index) {
+        found = true;
+    }
+    if (found) {
+        s_scope_text = std::move(current);
+    }
+    if (s_para_list != nullptr && lv_obj_is_valid(s_para_list)) {
+        lv_obj_add_flag(s_para_list, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void BookReadingAiOpen() {
+    auto& st = Book_State();
+    if (s_panel != nullptr || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
+        st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
+        return;
+    }
+    const Page* page = st.reader.session->CurrentPageData();
+    if (page == nullptr) {
+        ScreenShowToast(LangString_BOOK_AI_NO_TEXT);
+        return;
+    }
+    std::string page_text;
+    struct ParaPreview {
+        std::string preview;
+    };
+    std::vector<ParaPreview> paras;
+    {
+        std::string current;
+        uint32_t current_block = UINT32_MAX;
+        for (const auto& item : page->items) {
+            if (item.kind != ContentKind::kText || item.text.empty()) {
+                continue;
+            }
+            if (!page_text.empty()) {
+                page_text += "\n";
+            }
+            page_text += item.text;
+            if (item.source_block != current_block) {
+                if (!current.empty() && paras.size() < kMaxParagraphs) {
+                    paras.push_back(ParaPreview{TruncateUtf8(current, kParaPreviewBytes)});
+                }
+                current.clear();
+                current_block = item.source_block;
+            }
+            current += item.text;
+        }
+        if (!current.empty() && paras.size() < kMaxParagraphs) {
+            paras.push_back(ParaPreview{TruncateUtf8(current, kParaPreviewBytes)});
+        }
+    }
+    if (page_text.empty()) {
+        ScreenShowToast(LangString_BOOK_AI_NO_TEXT);
+        return;
+    }
+    if (!ReadingAiConfigured()) {
+        ScreenShowToast(LangString_BOOK_AI_NOT_CONFIGURED);
+        return;
+    }
+    HideReadChrome();
+    s_busy = false;
+    s_scope_is_page = true;
+    s_scope_text = page_text;
+    s_book_title = st.reader.session->Info().title;
+    s_person_id = PersonStore::GetInstance().CurrentPersonId();
+
+    auto* panel = lv_obj_create(st.reader.read_scr);
+    s_panel = panel;
+    lv_obj_remove_style_all(panel);
+    lv_obj_set_size(panel, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_pos(panel, 0, 0);
+    lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(panel, UiSx(16), 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(panel, UiSy(10), 0);
+    auto* title = lv_label_create(panel);
+    lv_label_set_text(title, LangString_BOOK_AI_ASK);
+    lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
+    lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+
+    auto* scope_row = lv_obj_create(panel);
+    lv_obj_remove_style_all(scope_row);
+    lv_obj_set_width(scope_row, lv_pct(100));
+    lv_obj_set_height(scope_row, UiSy(52));
+    lv_obj_set_flex_flow(scope_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(scope_row, UiSx(8), 0);
+    s_page_btn = AiButton(scope_row, LangString_BOOK_AI_ASK_PAGE, OnScopePage);
+    s_para_btn = AiButton(scope_row, LangString_BOOK_AI_ASK_PARA, OnScopePara);
+    lv_obj_set_flex_grow(s_page_btn, 1);
+    lv_obj_set_flex_grow(s_para_btn, 1);
+    SetSelected(s_page_btn, true);
+
+    auto* para_list = lv_obj_create(panel);
+    s_para_list = para_list;
+    lv_obj_remove_style_all(para_list);
+    lv_obj_set_width(para_list, lv_pct(100));
+    lv_obj_set_height(para_list, UiSy(52 * 4));
+    lv_obj_set_flex_flow(para_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(para_list, UiSy(6), 0);
+    lv_obj_add_flag(para_list, LV_OBJ_FLAG_HIDDEN);
+    for (size_t i = 0; i < paras.size(); ++i) {
+        auto* button = AiButton(para_list, paras[i].preview.c_str(), OnParaPicked);
+        lv_obj_set_width(button, lv_pct(100));
+        lv_obj_set_height(button, UiSy(48));
+        lv_obj_set_user_data(button, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+        if (auto* label = lv_obj_get_child(button, 0)) {
+            lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+            lv_obj_set_width(label, lv_pct(92));
+            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+        }
+    }
+
+    auto* quick_row = lv_obj_create(panel);
+    lv_obj_remove_style_all(quick_row);
+    lv_obj_set_width(quick_row, lv_pct(100));
+    lv_obj_set_height(quick_row, UiSy(52));
+    lv_obj_set_flex_flow(quick_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(quick_row, UiSx(8), 0);
+    const char* quick_texts[] = {LangString_BOOK_AI_EXPLAIN, LangString_BOOK_AI_TRANSLATE_EN,
+                                 LangString_BOOK_AI_SUMMARY};
+    for (const char* text : quick_texts) {
+        auto* button = AiButton(quick_row, text, [](lv_event_t* event) {
+            auto* label = lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(event)), 0);
+            if (label != nullptr) {
+                SubmitTextAsk(lv_label_get_text(label));
+            }
+        });
+        lv_obj_set_flex_grow(button, 1);
+    }
+
+    auto* textarea = lv_textarea_create(panel);
+    s_textarea = textarea;
+    lv_obj_set_width(textarea, lv_pct(100));
+    lv_obj_set_height(textarea, UiSy(110));
+    lv_textarea_set_max_length(textarea, 200);
+    lv_textarea_set_placeholder_text(textarea, LangString_BOOK_AI_CUSTOM_QUESTION);
+    lv_obj_set_style_text_font(textarea, UiFont(), 0);
+    lv_obj_set_style_text_color(textarea, UiColorForeground(), 0);
+    lv_obj_set_style_bg_color(textarea, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(textarea, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(textarea, UiColorForeground(), 0);
+    lv_obj_set_style_border_width(textarea, 1, 0);
+    lv_obj_set_style_radius(textarea, UiSx(8), 0);
+
+    auto* action_row = lv_obj_create(panel);
+    lv_obj_remove_style_all(action_row);
+    lv_obj_set_width(action_row, lv_pct(100));
+    lv_obj_set_height(action_row, UiSy(52));
+    lv_obj_set_flex_flow(action_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(action_row, UiSx(8), 0);
+    auto* send = AiButton(action_row, LangString_BOOK_AI_SEND, [](lv_event_t*) { OnCustomQuestion(); });
+    auto* voice = AiButton(action_row, LangString_BOOK_AI_VOICE_ASK, [](lv_event_t*) { SubmitVoiceAsk(); });
+    auto* close = AiButton(action_row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { ClosePanel(); });
+    lv_obj_set_flex_grow(send, 1);
+    lv_obj_set_flex_grow(voice, 1);
+    lv_obj_set_flex_grow(close, 1);
+
+    auto* status = lv_label_create(panel);
+    s_status = status;
+    lv_label_set_text(status, "");
+    lv_obj_set_style_text_font(status, UiFont(), 0);
+    lv_obj_set_style_text_color(status, UiColorForeground(), 0);
+
+    auto* keyboard = ScreenPinyinInputCreate(panel, textarea, OnCustomQuestion);
+    if (keyboard == nullptr) {
+        ScreenShowToast(LangString_BOOK_AI_OFFLINE);
+        ClosePanel();
+        return;
+    }
+    lv_obj_add_state(textarea, LV_STATE_FOCUSED);
+}

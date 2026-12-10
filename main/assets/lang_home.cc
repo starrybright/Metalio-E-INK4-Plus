@@ -211,6 +211,26 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_LAYOUT_WAIT, "正文正在编排，请稍后操作", "Laying out text. Try again shortly.", "正文正在編排，請稍後操作") \
     X(COMMON_MEMORY_RETRY, "内存不足，请稍后操作", "Not enough memory. Try again shortly.", "記憶體不足，請稍後操作") \
     X(BOOK_BOOKMARKS_EMPTY, "暂无书签", "No bookmarks", "尚無書籤") \
+    X(BOOK_AI_ASK, "问 AI", "Ask AI", "問 AI") \
+    X(BOOK_AI_ASK_PAGE, "问这页", "Ask about this page", "問這頁") \
+    X(BOOK_AI_ASK_PARA, "问这段", "Ask about this paragraph", "問這段") \
+    X(BOOK_AI_EXPLAIN, "解释", "Explain", "解釋") \
+    X(BOOK_AI_TRANSLATE_EN, "翻译成英文", "Translate to English", "翻譯成英文") \
+    X(BOOK_AI_SUMMARY, "摘要", "Summarize", "摘要") \
+    X(BOOK_AI_CUSTOM_QUESTION, "自订问题", "Your question", "自訂問題") \
+    X(BOOK_AI_VOICE_ASK, "语音问", "Ask by voice", "語音問") \
+    X(BOOK_AI_ASKING, "询问中…", "Asking...", "詢問中…") \
+    X(BOOK_AI_SENDING, "正在传送内容…", "Sending text...", "正在傳送內容…") \
+    X(BOOK_AI_NO_TEXT, "这页没有文字", "No text on this page", "這頁沒有文字") \
+    X(BOOK_AI_OFFLINE, "无法连接，请检查网络", "Cannot connect. Check the network.", "無法連線，請檢查網路") \
+    X(BOOK_AI_NOT_CONFIGURED, "尚未设定伺服器", "Server not set up", "尚未設定伺服器") \
+    X(BOOK_AI_NO_ANSWER, "没有收到回答，请重试", "No answer received. Try again.", "沒有收到回答，請重試") \
+    X(BOOK_AI_EMPTY_QUESTION, "请先输入问题", "Type a question first", "請先輸入問題") \
+    X(BOOK_AI_SEND, "送出", "Send", "送出") \
+    X(BOOK_AI_CLOSE, "关闭", "Close", "關閉") \
+    X(BOOK_AI_PREV, "上一页", "Prev page", "上一頁") \
+    X(BOOK_AI_NEXT, "下一页", "Next page", "下一頁") \
+    X(BOOK_AI_BUSY, "正在处理，请稍候", "Busy. Try again shortly.", "正在處理，請稍候") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \

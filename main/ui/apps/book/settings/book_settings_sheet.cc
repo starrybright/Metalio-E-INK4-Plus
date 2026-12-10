@@ -38,6 +38,7 @@
 #include "ui/apps/book/reader/book_layout_debounce.h"
 #include "ui/apps/book/reader/book_layout_worker.h"
 #include "ui/apps/book/reader/book_reader_body.h"
+#include "ui/apps/book/reader/book_reading_ai.h"
 #include "ui/apps/book/reader/book_reader_orient.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
 #include "ui/apps/book/reader/book_toc_footer.h"
@@ -143,6 +144,15 @@ static int ReadingSummaryHeight() {
 
 static int ReadingProgressControlsHeight() {
     return std::max<int>(UiSy(44), Book_ItemFont()->line_height + UiSy(16));
+}
+
+static int ReadingAskAiRowHeight() {
+    return std::max<int>(UiSy(52), Book_ItemFont()->line_height + UiSy(16));
+}
+
+// 閱讀選單〔問 AI〕：遞延開問答頁，避免在選單事件中拆卡片。
+static void OnAskAi(lv_event_t*) {
+    BookLvAsync([](void*) { BookReadingAiOpen(); });
 }
 
 static lv_obj_t* SheetLabel(lv_obj_t* parent, const char* text, const lv_font_t* font = nullptr) {
@@ -2274,6 +2284,10 @@ static void BuildSheetDuration(lv_obj_t* body) {
     if (!ready) {
         lv_obj_add_state(slider, LV_STATE_DISABLED);
     }
+    // 問 AI：整頁／整段問答入口（P1）。
+    auto* ask_ai = SheetButton(body, LangString_BOOK_AI_ASK, width, ReadingAskAiRowHeight(), OnAskAi, 0, false,
+                               UiSx(8));
+    lv_obj_set_style_text_font(lv_obj_get_child(ask_ai, 0), Book_ItemFont(), 0);
 }
 
 static void SetLiveSheetButton(lv_obj_t* button, bool active) {
@@ -2523,8 +2537,8 @@ void ResizeReadingBottomSheet() {
     const bool full = st.settings.reader_tab == 0 || st.settings.reader_tab == 2;
     const int header_h = ReadingSheetTabHeaderHeight();
     const int nav_h = ReadingSheetNavReserve();
-    int desired = compact ? ReadingSummaryHeight() + ReadingProgressControlsHeight() + 2 * ReadingSheetBodyPadding() +
-                                nav_h + 2 * kReadingCardBorderWidth
+    int desired = compact ? ReadingSummaryHeight() + ReadingProgressControlsHeight() + ReadingAskAiRowHeight() +
+                                2 * ReadingSheetBodyPadding() + nav_h + 2 * kReadingCardBorderWidth
                   : full  ? LV_VER_RES
                   : st.settings.reader_tab == 3
                       ? header_h + (s_settings_body_height > 0 ? s_settings_body_height : LV_VER_RES) + nav_h +
