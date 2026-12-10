@@ -12,6 +12,7 @@
 #include "ui/apps/book/book_font_runtime.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
+#include "ui/apps/book/reader/book_note_editor.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
@@ -38,6 +39,9 @@ static bool s_scope_is_page = true;
 static std::string s_scope_text;   // 目前範圍文字（整頁或一段）
 static std::string s_book_title;
 static std::string s_person_id;
+static BookSourceRange s_sel_range;  // P3：選區問答的選取範圍（答案存成備註寫回此處）
+static bool s_has_sel_range = false;
+static std::string s_last_answer;  // P3：目前答案頁的答案文字（〔存成備註〕用）
 
 struct ReadingAiParaPreview {
     std::string preview;
@@ -74,7 +78,22 @@ static void ClosePanel() {
     s_scope_text.clear();
     s_book_title.clear();
     s_person_id.clear();
+    s_sel_range = BookSourceRange{};
+    s_has_sel_range = false;
+    s_last_answer.clear();
     RequestRenderReaderPage();  // 回到原頁，頁面位置不變
+}
+
+/** @brief P3：答案〔存成備註〕：答案寫入該選取的 note（source=ai），寫盤後關閉答案頁 */
+static void OnSaveAnswerAsNote() {
+    if (!s_has_sel_range || s_last_answer.empty()) {
+        return;
+    }
+    const BookSourceRange range = s_sel_range;
+    const std::string excerpt = s_scope_text;
+    const std::string answer = s_last_answer;
+    BookNoteEditorSaveAiAnswer(range, excerpt, answer);
+    ClosePanel();
 }
 
 static lv_obj_t* AiButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, void* user_data = nullptr) {
@@ -156,6 +175,7 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     }
     // 文字問答成功：換成答案覆蓋頁。
     const std::string answer = request->answer;
+    s_last_answer = answer;
     SetBusy(false, "");
     if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
         lv_obj_delete(s_panel);
@@ -209,6 +229,12 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
             lv_obj_scroll_by(s_scroll, 0, -lv_obj_get_height(s_scroll), LV_ANIM_OFF);
         }
     });
+    // P3：選區問答才有〔存成備註〕（整頁／整段問答沒有固定選取範圍可寫回）。
+    lv_obj_t* save_note = nullptr;
+    if (s_has_sel_range) {
+        save_note = AiButton(row, LangString_BOOK_AI_SAVE_NOTE, [](lv_event_t*) { OnSaveAnswerAsNote(); });
+        lv_obj_set_flex_grow(save_note, 1);
+    }
     auto* close = AiButton(row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { ClosePanel(); });
     lv_obj_set_flex_grow(prev, 1);
     lv_obj_set_flex_grow(next, 1);
@@ -426,7 +452,7 @@ void BookReadingAiOpen() {
 }
 
 /** @brief P2：以选区文字为范围开问答页（范围固定，不显示问这页／问这段） */
-void BookReadingAiOpenWithSelection(const std::string& text) {
+void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRange& range) {
     auto& st = Book_State();
     if (s_panel != nullptr || text.empty() || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
         st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
@@ -442,6 +468,9 @@ void BookReadingAiOpenWithSelection(const std::string& text) {
     s_scope_text = text;
     s_book_title = st.reader.session->Info().title;
     s_person_id = PersonStore::GetInstance().CurrentPersonId();
+    // P3：記住選取範圍，答案頁〔存成備註〕寫回同一段選取。
+    s_sel_range = range;
+    s_has_sel_range = SourceBefore(range.start, range.end);
     static const std::vector<ReadingAiParaPreview> kEmptyParas;
     OpenPanel(kEmptyParas, false);
 }

@@ -1,0 +1,31 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include "business/reader/book_bookmarks.h"
+
+/**
+ * @brief P3 备註編輯器（2.0.89.33）：注音鍵盤 v3 輸入備註，看／改／刪已存畫線備註。
+ *
+ * 儲存沿用 .bmk v2：備註即畫線＋note（type=kNote），不另起格式；
+ * person_id 只記錄、不過濾（不分人，所有人可見）；預設不寫入對話記憶。
+ * 備註清空後存回畫線（type 回 kHighlight）；AI 答案存成備註時
+ * source=kAi，同範圍已有畫線／備註就 Update，否則 Add。
+ * 寫盤走 BookBookmarkSubmit／BookBookmarkUpdateSubmit 背景任務，
+ * 完成後在 UI 執行緒接回（沿用 P2 選取儲存的模式）。
+ */
+
+/** @brief 儲存／刪除完成回呼（ok 為寫盤是否成功） */
+using BookNoteSavedCallback = std::function<void(bool ok)>;
+
+/** @brief 從選取範圍新增一則手寫備註（編輯器覆蓋頁，儲存後呼叫 on_saved） */
+void BookNoteEditorOpenForRange(const BookSourceRange& range, const std::string& excerpt,
+                                BookNoteSavedCallback on_saved = {});
+
+/** @brief 看／改／刪已存的一則畫線或備註（由書籤清單或點正文畫線進入） */
+void BookNoteEditorOpenForEntry(uint32_t id);
+
+/** @brief 問 AI 答案存成備註（無編輯器，直接寫盤；同範圍已有則 Update，否則 Add） */
+void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string& excerpt,
+                                const std::string& answer, BookNoteSavedCallback on_saved = {});

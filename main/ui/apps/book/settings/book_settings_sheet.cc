@@ -37,6 +37,7 @@
 #include "ui/apps/book/reader/book_auto_turn.h"
 #include "ui/apps/book/reader/book_layout_debounce.h"
 #include "ui/apps/book/reader/book_layout_worker.h"
+#include "ui/apps/book/reader/book_note_editor.h"
 #include "ui/apps/book/reader/book_reader_body.h"
 #include "ui/apps/book/reader/book_reading_ai.h"
 #include "ui/apps/book/reader/book_reader_orient.h"
@@ -1976,6 +1977,20 @@ static void BookmarkRequestAsync(void* data) {
                 SaveBookmarkChange(*session, selected);
                 return;
             } else if (request->action == kBookmarkClick) {
+                // P3：点画线／备注开备注编辑器（看／改／删），编辑器内有〔前往该页〕；
+                // 普通书签照旧直接跳到该页。
+                const BookBookmark* found = nullptr;
+                for (const auto& entry : session->BookmarkStore().Entries()) {
+                    if (entry.id == request->id) {
+                        found = &entry;
+                        break;
+                    }
+                }
+                if (found != nullptr && (found->type == BookBookmarkType::kHighlight ||
+                                         found->type == BookBookmarkType::kNote)) {
+                    BookNoteEditorOpenForEntry(request->id);
+                    return;
+                }
                 if (!RequestReaderNavigation(BookSession::NavigationKind::kBookmark, request->id)) {
                     BookmarkMessage(LangString_BOOK_BOOKMARK_LOCATE_FAILED);
                     return;
@@ -2160,11 +2175,14 @@ static void BuildSheetBookmarks(lv_obj_t* body) {
         const int text_x = column_x + x(sample.x) - (i < 3 ? extra_width : 0);
         const int text_w = x(sample.width) + extra_width;
         // P2：画线／备注在摘录前加类型前缀，与普通书签区分。
+        // P3：AI 答案存成的备注另加「AI 备注」前缀，与手写备注区分。
         std::string display = entry.excerpt;
         if (entry.type == BookBookmarkType::kHighlight) {
             display = std::string(LangString_BOOK_SEL_TYPE_HIGHLIGHT) + " " + display;
         } else if (entry.type == BookBookmarkType::kNote) {
-            display = std::string(LangString_BOOK_SEL_TYPE_NOTE) + " " + display;
+            display = std::string(entry.note_source == BookNoteSource::kAi ? LangString_BOOK_SEL_TYPE_AI_NOTE
+                                                                            : LangString_BOOK_SEL_TYPE_NOTE) +
+                      " " + display;
         }
         auto* label = SheetLabel(page, display.c_str(), excerpt_font);
         BindBookmarkContent(label, entry.id);

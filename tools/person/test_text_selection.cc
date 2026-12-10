@@ -1,10 +1,12 @@
 // Host tests for P2 text selection (word/sentence/paragraph expansion,
-// item byte spans) and .bmk v2 (round-trip, v1 migration, checksum guard).
+// item byte spans) and .bmk v2 (round-trip, v1 migration, checksum guard),
+// plus P3 notes (AI note save, edit, clear-to-highlight, remove, caps).
 // Build:
 //   python3 tools/assets/gen_lang.py --source main/assets/lang_home.cc \
 //       --output /tmp/p2test/lang_literals.h
 //   g++ -std=c++17 -DEBOOK_EMULATOR -I main -I /tmp/p2test \
 //       -I tools/ebook/emulator -I tools/ebook/emulator/lvgl \
+//       -I tools/user_config/host_stubs -I tools/ebook/emulator/src/esp_compat \
 //       tools/person/test_text_selection.cc \
 //       main/business/reader/book_text_selection.cc \
 //       main/business/reader/book_bookmarks.cc \
@@ -229,6 +231,69 @@ int main() {
         }
         Check("update persisted", note_ok);
     }
+    // ---- P3 备註：AI 答案存成备註（type=kNote, source=kAi）、改寫、清空回畫線、刪除 ----
+    BookBookmarkStore p3base;
+    p3base.Load(book, 12345, 1700000000, 1);
+    Check("p3 base loads", p3base.Error().empty() && p3base.Entries().size() == 2);
+    BookBookmark ai_note;
+    ai_note.start = {0, 0, 400};
+    ai_note.end = {0, 0, 409};
+    ai_note.page = 5;
+    ai_note.added_at = 1700000003;
+    ai_note.excerpt = "AI 問答選取";
+    ai_note.type = BookBookmarkType::kNote;
+    ai_note.note = "AI 答案文字";
+    ai_note.note_source = BookNoteSource::kAi;
+    ai_note.person_id = "p1";
+    Check("add ai note", p3base.Add(ai_note, error));
+    BookBookmarkStore reloaded3;
+    reloaded3.Load(book, 12345, 1700000000, 1);
+    const BookBookmark* ai_found = nullptr;
+    for (const auto& e : reloaded3.Entries()) {
+        if (e.type == BookBookmarkType::kNote && e.note_source == BookNoteSource::kAi) {
+            ai_found = &e;
+        }
+    }
+    Check("ai note reloads",
+          ai_found != nullptr && ai_found->note == "AI 答案文字" && ai_found->excerpt == "AI 問答選取" &&
+              ai_found->person_id == "p1");
+    if (ai_found != nullptr) {
+        // 注意：Update() 會 swap entries_ 緩衝區，舊指標隨即懸空；先取 id，之後用值複本。
+        const uint32_t ai_id = ai_found->id;
+        BookBookmark edited = *ai_found;
+        edited.note = "手寫改過";
+        edited.note_source = BookNoteSource::kManual;
+        Check("update ai note to manual", reloaded3.Update(ai_id, edited, error));
+        BookBookmark cleared = edited;
+        cleared.note.clear();
+        cleared.type = BookBookmarkType::kHighlight;
+        cleared.note_source = BookNoteSource::kManual;
+        Check("clear note back to highlight", reloaded3.Update(ai_id, cleared, error));
+        BookBookmarkStore reloaded4;
+        reloaded4.Load(book, 12345, 1700000000, 1);
+        bool cleared_ok = false;
+        for (const auto& e : reloaded4.Entries()) {
+            if (e.id == ai_id && e.type == BookBookmarkType::kHighlight && e.note.empty()) {
+                cleared_ok = true;
+            }
+        }
+        Check("cleared note persisted", cleared_ok);
+        Check("remove note", reloaded4.Remove({ai_id}, error));
+        BookBookmarkStore reloaded5;
+        reloaded5.Load(book, 12345, 1700000000, 1);
+        Check("removed note gone", reloaded5.Entries().size() == 2);
+    }
+    BookBookmark too_long;
+    too_long.start = {0, 0, 500};
+    too_long.end = {0, 0, 503};
+    too_long.excerpt = "x";
+    too_long.note = std::string(769, 'a');
+    Check("note over cap rejected", !p3base.Add(too_long, error));
+    BookBookmark ghost;
+    ghost.start = {0, 0, 500};
+    ghost.end = {0, 0, 503};
+    ghost.excerpt = "x";
+    Check("update missing id fails", !p3base.Update(9999, ghost, error));
     // 损坏档案：Load 失败、error_ 非空挡 Save、原档保留。
     FILE* corrupt = std::fopen(bmk.c_str(), "r+b");
     if (corrupt) {

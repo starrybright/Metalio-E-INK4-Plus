@@ -16,3 +16,7 @@ using BookBookmarkRequest = std::shared_ptr<BookBookmarkResult>;
 BookBookmarkRequest BookBookmarkSubmit(const BookBookmarkStore& store, BookBookmark entry,
                                        std::vector<uint32_t> remove,
                                        std::function<void()> completed);
+
+/** @brief P3：按编号更新一则记录（备註改／删文字、AI 答案存成备註用）；回调在后台完成后调用。 */
+BookBookmarkRequest BookBookmarkUpdateSubmit(const BookBookmarkStore& store, BookBookmark entry,
+                                             std::function<void()> completed);

@@ -240,6 +240,16 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_SEL_NO_TEXT, "此处没有文字", "No text here", "此處沒有文字") \
     X(BOOK_SEL_TYPE_HIGHLIGHT, "画线", "Highlight", "畫線") \
     X(BOOK_SEL_TYPE_NOTE, "备注", "Note", "備註") \
+    X(BOOK_SEL_TYPE_AI_NOTE, "AI 备注", "AI note", "AI 備註") \
+    X(BOOK_SEL_ADD_NOTE, "加备注", "Add note", "加備註") \
+    X(BOOK_SEL_NOTE_SAVED, "备注已保存", "Note saved", "備註已儲存") \
+    X(BOOK_SEL_NOTE_DELETED, "备注已删除", "Note deleted", "備註已刪除") \
+    X(BOOK_SEL_NOTE_EMPTY, "请先输入备注", "Type a note first", "請先輸入備註") \
+    X(BOOK_SEL_NOTE_SAVE, "保存", "Save", "儲存") \
+    X(BOOK_SEL_NOTE_DELETE, "删除", "Delete", "刪除") \
+    X(BOOK_SEL_NOTE_GOTO, "前往该页", "Go to page", "前往該頁") \
+    X(BOOK_SEL_NOTE_PLACEHOLDER, "输入备注", "Write a note", "輸入備註") \
+    X(BOOK_AI_SAVE_NOTE, "存成备注", "Save as note", "存成備註") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \

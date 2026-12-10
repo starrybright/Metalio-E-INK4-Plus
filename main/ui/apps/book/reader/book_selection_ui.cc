@@ -20,6 +20,7 @@
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
 #include "ui/apps/book/reader/book_auto_turn.h"
+#include "ui/apps/book/reader/book_note_editor.h"
 #include "ui/apps/book/reader/book_reading_ai.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
@@ -170,8 +171,23 @@ static void OnAskAi(lv_event_t*) {
         return;
     }
     // 问答页盖住正文：先退选区，答案页关闭后回到原页（位置不变）。
+    // P3：把选取范围一并带过去，答案页〔存成备注〕写回同一段选取。
+    const BookSourceRange range{s_range.start, s_range.end};
     BookSelectionExit();
-    BookReadingAiOpenWithSelection(text);
+    BookReadingAiOpenWithSelection(text, range);
+}
+
+static void OnAddNote(lv_event_t*) {
+    if (!SourceBefore(s_range.start, s_range.end) || s_range.text.empty()) {
+        return;
+    }
+    // P3：从选取范围新增手写备注；存档成功后退出选区（画线随重光栅显示）。
+    BookNoteEditorOpenForRange(BookSourceRange{s_range.start, s_range.end}, s_range.text,
+                               [](bool ok) {
+                                   if (ok) {
+                                       BookSelectionExit();
+                                   }
+                               });
 }
 
 static void OnHighlight(lv_event_t*) {
@@ -229,8 +245,10 @@ static void ShowBar() {
     lv_obj_set_flex_flow(row2, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(row2, UiSx(8), 0);
     auto* highlight = SelectionButton(row2, LangString_BOOK_SEL_HIGHLIGHT, OnHighlight);
+    auto* add_note = SelectionButton(row2, LangString_BOOK_SEL_ADD_NOTE, OnAddNote);
     auto* cancel = SelectionButton(row2, LangString_BOOK_SEL_CANCEL, OnCancel);
     lv_obj_set_flex_grow(highlight, 1);
+    lv_obj_set_flex_grow(add_note, 1);
     lv_obj_set_flex_grow(cancel, 1);
 }
 
@@ -308,6 +326,53 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
     RequestSelectionReraster();
 }
 
+/** @brief P3：点按命中已存画线／备注的文字时开备注编辑器，命中则 true（消费此次点按） */
+static bool TryOpenNoteAtTap(lv_event_t* e) {
+    auto& st = Book_State();
+    if (st.reader.content == nullptr || lv_event_get_target(e) != st.reader.content ||
+        st.reader.session == nullptr || !st.reader.session->IsOpen()) {
+        return false;
+    }
+    const int current = st.reader.session->CurrentPage();
+    bool any_on_page = false;
+    for (const auto& entry : st.reader.session->BookmarkStore().Entries()) {
+        if ((entry.type == BookBookmarkType::kHighlight || entry.type == BookBookmarkType::kNote) &&
+            static_cast<int>(entry.page) == current) {
+            any_on_page = true;
+            break;
+        }
+    }
+    if (!any_on_page) {
+        return false;
+    }
+    const Page* page = nullptr;
+    bool vertical = false, rtl = false;
+    if (!SelectionPreconditions(page, vertical, rtl)) {
+        return false;
+    }
+    lv_point_t pt = {};
+    if (!ReadEventPoint(e, &pt)) {
+        return false;
+    }
+    const auto area = ReadContentArea();
+    const int lx = static_cast<int>(pt.x) - st.reader.text_col_x;
+    const int ly = static_cast<int>(pt.y) - area.y1;
+    const auto hit = SelectionHitTest(*page, BookFont(), st.reader.session->LineSpacingPercent(),
+                                      st.reader.session->ParaGap(), st.reader.text_col_w, st.reader.viewport_h,
+                                      st.reader.session->Style(), lx, ly, vertical, rtl);
+    if (!hit.found) {
+        return false;
+    }
+    for (const auto& entry : st.reader.session->BookmarkStore().Entries()) {
+        if ((entry.type == BookBookmarkType::kHighlight || entry.type == BookBookmarkType::kNote) &&
+            !SourceBefore(hit.source, entry.start) && SourceBefore(hit.source, entry.end)) {
+            BookNoteEditorOpenForEntry(entry.id);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool BookSelectionHandleTap(lv_event_t* e) {
     auto& st = Book_State();
     if (st.reader.selection_suppress_click) {
@@ -315,6 +380,11 @@ bool BookSelectionHandleTap(lv_event_t* e) {
         return true;
     }
     if (!st.reader.selection_active) {
+        // P3：未进入选区时，点中已存画线／备注的文字开备注编辑器（看／改／删），
+        // 没点中则放行，照常走 3x3 翻页。当前页没有任何画线时不做命中判定。
+        if (st.reader.read_chrome == BookUiState::ReadChrome::kReading && TryOpenNoteAtTap(e)) {
+            return true;
+        }
         return false;
     }
     if (st.reader.read_chrome != BookUiState::ReadChrome::kReading) {
