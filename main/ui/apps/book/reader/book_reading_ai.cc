@@ -39,6 +39,12 @@ static std::string s_scope_text;   // 目前範圍文字（整頁或一段）
 static std::string s_book_title;
 static std::string s_person_id;
 
+struct ReadingAiParaPreview {
+    std::string preview;
+};
+
+static void OpenPanel(const std::vector<ReadingAiParaPreview>& paras, bool show_scope);
+
 static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
     if (text.size() <= max_bytes) {
         return text;
@@ -377,10 +383,7 @@ void BookReadingAiOpen() {
         return;
     }
     std::string page_text;
-    struct ParaPreview {
-        std::string preview;
-    };
-    std::vector<ParaPreview> paras;
+    std::vector<ReadingAiParaPreview> paras;
     {
         std::string current;
         uint32_t current_block = UINT32_MAX;
@@ -394,7 +397,7 @@ void BookReadingAiOpen() {
             page_text += item.text;
             if (item.source_block != current_block) {
                 if (!current.empty() && paras.size() < kMaxParagraphs) {
-                    paras.push_back(ParaPreview{TruncateUtf8(current, kParaPreviewBytes)});
+                    paras.push_back(ReadingAiParaPreview{TruncateUtf8(current, kParaPreviewBytes)});
                 }
                 current.clear();
                 current_block = item.source_block;
@@ -402,7 +405,7 @@ void BookReadingAiOpen() {
             current += item.text;
         }
         if (!current.empty() && paras.size() < kMaxParagraphs) {
-            paras.push_back(ParaPreview{TruncateUtf8(current, kParaPreviewBytes)});
+            paras.push_back(ReadingAiParaPreview{TruncateUtf8(current, kParaPreviewBytes)});
         }
     }
     if (page_text.empty()) {
@@ -419,7 +422,32 @@ void BookReadingAiOpen() {
     s_scope_text = page_text;
     s_book_title = st.reader.session->Info().title;
     s_person_id = PersonStore::GetInstance().CurrentPersonId();
+    OpenPanel(paras, true);
+}
 
+/** @brief P2：以选区文字为范围开问答页（范围固定，不显示问这页／问这段） */
+void BookReadingAiOpenWithSelection(const std::string& text) {
+    auto& st = Book_State();
+    if (s_panel != nullptr || text.empty() || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
+        st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
+        return;
+    }
+    if (!ReadingAiConfigured()) {
+        ScreenShowToast(LangString_BOOK_AI_NOT_CONFIGURED);
+        return;
+    }
+    HideReadChrome();
+    s_busy = false;
+    s_scope_is_page = false;
+    s_scope_text = text;
+    s_book_title = st.reader.session->Info().title;
+    s_person_id = PersonStore::GetInstance().CurrentPersonId();
+    static const std::vector<ReadingAiParaPreview> kEmptyParas;
+    OpenPanel(kEmptyParas, false);
+}
+
+static void OpenPanel(const std::vector<ReadingAiParaPreview>& paras, bool show_scope) {
+    auto& st = Book_State();
     auto* panel = lv_obj_create(st.reader.read_scr);
     s_panel = panel;
     lv_obj_remove_style_all(panel);
@@ -435,35 +463,38 @@ void BookReadingAiOpen() {
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
 
-    auto* scope_row = lv_obj_create(panel);
-    lv_obj_remove_style_all(scope_row);
-    lv_obj_set_width(scope_row, lv_pct(100));
-    lv_obj_set_height(scope_row, UiSy(52));
-    lv_obj_set_flex_flow(scope_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(scope_row, UiSx(8), 0);
-    s_page_btn = AiButton(scope_row, LangString_BOOK_AI_ASK_PAGE, OnScopePage);
-    s_para_btn = AiButton(scope_row, LangString_BOOK_AI_ASK_PARA, OnScopePara);
-    lv_obj_set_flex_grow(s_page_btn, 1);
-    lv_obj_set_flex_grow(s_para_btn, 1);
-    SetSelected(s_page_btn, true);
+    // 选区问答范围固定，不显示问这页／问这段。
+    if (show_scope) {
+        auto* scope_row = lv_obj_create(panel);
+        lv_obj_remove_style_all(scope_row);
+        lv_obj_set_width(scope_row, lv_pct(100));
+        lv_obj_set_height(scope_row, UiSy(52));
+        lv_obj_set_flex_flow(scope_row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(scope_row, UiSx(8), 0);
+        s_page_btn = AiButton(scope_row, LangString_BOOK_AI_ASK_PAGE, OnScopePage);
+        s_para_btn = AiButton(scope_row, LangString_BOOK_AI_ASK_PARA, OnScopePara);
+        lv_obj_set_flex_grow(s_page_btn, 1);
+        lv_obj_set_flex_grow(s_para_btn, 1);
+        SetSelected(s_page_btn, true);
 
-    auto* para_list = lv_obj_create(panel);
-    s_para_list = para_list;
-    lv_obj_remove_style_all(para_list);
-    lv_obj_set_width(para_list, lv_pct(100));
-    lv_obj_set_height(para_list, UiSy(52 * 4));
-    lv_obj_set_flex_flow(para_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(para_list, UiSy(6), 0);
-    lv_obj_add_flag(para_list, LV_OBJ_FLAG_HIDDEN);
-    for (size_t i = 0; i < paras.size(); ++i) {
-        auto* button = AiButton(para_list, paras[i].preview.c_str(), OnParaPicked);
-        lv_obj_set_width(button, lv_pct(100));
-        lv_obj_set_height(button, UiSy(48));
-        lv_obj_set_user_data(button, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
-        if (auto* label = lv_obj_get_child(button, 0)) {
-            lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
-            lv_obj_set_width(label, lv_pct(92));
-            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+        auto* para_list = lv_obj_create(panel);
+        s_para_list = para_list;
+        lv_obj_remove_style_all(para_list);
+        lv_obj_set_width(para_list, lv_pct(100));
+        lv_obj_set_height(para_list, UiSy(52 * 4));
+        lv_obj_set_flex_flow(para_list, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_row(para_list, UiSy(6), 0);
+        lv_obj_add_flag(para_list, LV_OBJ_FLAG_HIDDEN);
+        for (size_t i = 0; i < paras.size(); ++i) {
+            auto* button = AiButton(para_list, paras[i].preview.c_str(), OnParaPicked);
+            lv_obj_set_width(button, lv_pct(100));
+            lv_obj_set_height(button, UiSy(48));
+            lv_obj_set_user_data(button, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+            if (auto* label = lv_obj_get_child(button, 0)) {
+                lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+                lv_obj_set_width(label, lv_pct(92));
+                lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+            }
         }
     }
 

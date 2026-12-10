@@ -82,8 +82,7 @@ static bool Read(const std::string& path, uint64_t size, int64_t mtime, uint32_t
     std::fseek(file, 0, SEEK_END);
     const long length = std::ftell(file);
     std::rewind(file);
-    if (length < 36 ||
-        length > long(36 + BookBookmarkStore::kMaxBookmarks * (44 + BookBookmarkStore::kMaxExcerptBytes))) {
+    if (length < 36 || length > long(BookBookmarkStore::kMaxFileBytes)) {
         std::fclose(file);
         error = LangString_BOOK_BOOKMARK_BOOKMARK_FILE_IS_DAMAGED;
         return false;
@@ -113,7 +112,8 @@ static bool Read(const std::string& path, uint64_t size, int64_t mtime, uint32_t
     const int64_t saved_mtime = static_cast<int64_t>(cursor.U64());
     const uint32_t saved_format = cursor.U32();
     const uint32_t count = cursor.U32();
-    if (version != 1 || count > BookBookmarkStore::kMaxBookmarks) {
+    // v1 旧档照旧读入、字段补默认值，下次 Save() 时整档以 v2 写出（Load() 当下不回写）。
+    if ((version != 1 && version != 2) || count > BookBookmarkStore::kMaxBookmarks) {
         error = LangString_BOOK_BOOKMARK_UNSUPPORTED_BOOKMARK_FILE;
         return false;
     }
@@ -141,6 +141,29 @@ static bool Read(const std::string& path, uint64_t size, int64_t mtime, uint32_t
         }
         entry.excerpt.assign(reinterpret_cast<const char*>(bytes.data() + cursor.pos), len);
         cursor.pos += len;
+        if (version == 2) {
+            const uint32_t note_len = cursor.U32();
+            if (!cursor.ok || note_len > BookBookmarkStore::kMaxNoteBytes ||
+                cursor.pos + note_len > bytes.size() - 4) {
+                error = LangString_BOOK_BOOKMARK_BOOKMARK_FILE_IS_DAMAGED;
+                return false;
+            }
+            entry.note.assign(reinterpret_cast<const char*>(bytes.data() + cursor.pos), note_len);
+            cursor.pos += note_len;
+            // 标志字：bit0-1 类型，bit8-15 样式，bit16 备注来源，bit24-31 人名长度。
+            const uint32_t flags = cursor.U32();
+            const uint32_t person_len = (flags >> 24) & 0xFF;
+            if (!cursor.ok || (flags & 0x3) > 2 || person_len > BookBookmarkStore::kMaxPersonIdBytes ||
+                cursor.pos + person_len > bytes.size() - 4) {
+                error = LangString_BOOK_BOOKMARK_BOOKMARK_FILE_IS_DAMAGED;
+                return false;
+            }
+            entry.type = static_cast<BookBookmarkType>(flags & 0x3);
+            entry.style = static_cast<uint8_t>((flags >> 8) & 0xFF);
+            entry.note_source = (flags & 0x10000) ? BookNoteSource::kAi : BookNoteSource::kManual;
+            entry.person_id.assign(reinterpret_cast<const char*>(bytes.data() + cursor.pos), person_len);
+            cursor.pos += person_len;
+        }
         loaded.push_back(std::move(entry));
     }
     if (!cursor.ok || cursor.pos != bytes.size() - 4) {
@@ -186,7 +209,7 @@ bool BookBookmarkStore::Save(const std::vector<BookBookmark>& entries, std::stri
         return false;
     }
     BookBookmarksBytes bytes{'B', 'K', 'M', '1'};
-    Put32(bytes, 1);
+    Put32(bytes, BookBookmarkStore::kFileVersion);
     Put64(bytes, file_size_);
     Put64(bytes, mtime_);
     Put32(bytes, format_);
@@ -202,6 +225,14 @@ bool BookBookmarkStore::Save(const std::vector<BookBookmark>& entries, std::stri
         Put64(bytes, entry.added_at);
         Put32(bytes, entry.excerpt.size());
         bytes.insert(bytes.end(), entry.excerpt.begin(), entry.excerpt.end());
+        Put32(bytes, entry.note.size());
+        bytes.insert(bytes.end(), entry.note.begin(), entry.note.end());
+        const uint32_t flags = (static_cast<uint32_t>(entry.type) & 0x3) |
+                               (static_cast<uint32_t>(entry.style) << 8) |
+                               (entry.note_source == BookNoteSource::kAi ? 0x10000u : 0u) |
+                               (static_cast<uint32_t>(entry.person_id.size() & 0xFF) << 24);
+        Put32(bytes, flags);
+        bytes.insert(bytes.end(), entry.person_id.begin(), entry.person_id.end());
     }
     Put32(bytes, Checksum(bytes, bytes.size()));
     const std::string temporary = path_ + ".tmp";
@@ -247,7 +278,9 @@ bool BookBookmarkStore::Save(const std::vector<BookBookmark>& entries, std::stri
 
 bool BookBookmarkStore::Add(BookBookmark entry, std::string& error) {
     try {
-        if (!SourceBefore(entry.start, entry.end) || entry.excerpt.size() > kMaxExcerptBytes) {
+        if (!SourceBefore(entry.start, entry.end) || entry.excerpt.size() > kMaxExcerptBytes ||
+            entry.note.size() > kMaxNoteBytes || entry.person_id.size() > kMaxPersonIdBytes ||
+            static_cast<uint32_t>(entry.type) > 2) {
             error = LangString_BOOK_BOOKMARK_NO_VALID_TEXT_POSITION;
             return false;
         }
@@ -268,6 +301,34 @@ bool BookBookmarkStore::Add(BookBookmark entry, std::string& error) {
         updated.push_back(std::move(entry));
         std::sort(updated.begin(), updated.end(),
                   [](const BookBookmark& a, const BookBookmark& b) { return a.id > b.id; });
+        if (!Save(updated, error)) {
+            return false;
+        }
+        entries_.swap(updated);
+        return true;
+    } catch (const std::bad_alloc&) {
+        error = LangString_BOOK_BOOKMARK_NOT_ENOUGH_MEMORY_TO_SAVE_BOOKMARKS;
+        return false;
+    }
+}
+
+bool BookBookmarkStore::Update(uint32_t id, BookBookmark entry, std::string& error) {
+    try {
+        if (!id || !SourceBefore(entry.start, entry.end) || entry.excerpt.size() > kMaxExcerptBytes ||
+            entry.note.size() > kMaxNoteBytes || entry.person_id.size() > kMaxPersonIdBytes ||
+            static_cast<uint32_t>(entry.type) > 2) {
+            error = LangString_BOOK_BOOKMARK_NO_VALID_TEXT_POSITION;
+            return false;
+        }
+        auto updated = entries_;
+        auto it = std::find_if(updated.begin(), updated.end(),
+                               [&](const BookBookmark& other) { return other.id == id; });
+        if (it == updated.end()) {
+            error = LangString_BOOK_BOOKMARK_NO_VALID_TEXT_POSITION;
+            return false;
+        }
+        entry.id = id;
+        *it = std::move(entry);
         if (!Save(updated, error)) {
             return false;
         }

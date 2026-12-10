@@ -42,6 +42,7 @@ struct ReaderPageJob {
     int background = 0, text_left = 0, text_top = 0;        // 背景模式与正文屏幕坐标
     int screen_width = 0, screen_height = 0;                // 整页背景尺寸
     TextStyle style;                                        // 布局快照及本次绘制的装饰参数
+    std::vector<BookSourceRange> highlight_ranges;          // 本次光栅要画底线的选区／已存画线（源区间）
     std::shared_ptr<RasterImage> background_image;          // 页面准备期间保持背景存活
     bool antialias = false, vertical = false, rtl = false;  // 抗锯齿、竖排和列方向
 };

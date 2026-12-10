@@ -28,6 +28,7 @@
 #include "ui/apps/book/book_screen.h"
 #include "ui/apps/book/book_screen_priv.h"
 #include "ui/apps/book/book_text_util.h"
+#include "ui/apps/book/reader/book_selection_ui.h"
 #include "ui/apps/book/book_vk.h"
 #include "ui/apps/book/reader/book_auto_turn.h"
 #include "ui/apps/book/reader/book_layout_debounce.h"
@@ -391,6 +392,7 @@ bool RetireReaderSession() {
         return false;
     }
     st.reader.session.release();
+    BookSelectionExit();  // P2：会话已摘除，Exit 只清状态、恢复自动翻页，不再请求重绘
     return true;
 }
 
@@ -608,6 +610,7 @@ void DetachReadBodyInput(lv_obj_t* obj) {
         return;
     }
     lv_obj_remove_event_cb(obj, OnReadContentClicked);
+    lv_obj_remove_event_cb(obj, BookSelectionHandleLongPress);
     // 正文整页热区：进目录/设置后须摘掉，否则空白处仍早震
     HapticDetachClick(obj);
 }
@@ -621,6 +624,8 @@ void AttachReadBodyInput(lv_obj_t* obj) {
     // 页内热区：touch_feed 按下早震；业务回调里勿再 Pulse
     HapticAttachClick(obj);
     lv_obj_add_event_cb(obj, OnReadContentClicked, LV_EVENT_CLICKED, nullptr);
+    // P2：触控长按进选区（LVGL 抬起后仍会送 CLICKED，选区以旗标吃掉一次）
+    lv_obj_add_event_cb(obj, BookSelectionHandleLongPress, LV_EVENT_LONG_PRESSED, nullptr);
 }
 
 void GoHomeFromBookAsync(void* /*user_data*/) {

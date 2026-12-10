@@ -21,6 +21,7 @@
 #include "ui/apps/book/reader/book_page_image.h"
 #include "ui/apps/book/reader/book_reader_body.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
+#include "ui/apps/book/reader/book_selection_ui.h"
 #include "ui/apps/book/reader/book_toc_footer.h"
 #include "ui/apps/book/settings/book_settings_sheet.h"
 #include "business/reader/book_tap_zones.h"
@@ -269,6 +270,10 @@ void OnReadContentClicked(lv_event_t* e) {
     }
     if (st.reader.read_chrome == BookUiState::ReadChrome::kToc) {
         // 目录整页：页内触摸不退出、不翻页；仅盖板 vk 返回
+        return;
+    }
+    // P2：选区内点按改端点、不翻页；长按后抬起那次 CLICKED 在此吃掉。
+    if (BookSelectionHandleTap(e)) {
         return;
     }
     lv_point_t pt = {};

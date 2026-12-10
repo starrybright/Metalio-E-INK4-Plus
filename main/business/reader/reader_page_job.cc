@@ -90,11 +90,13 @@ static void RenderPreparedPage(ReaderPageJob& work) {
                     ? RasterPageVerticalTextToL8(*page, work.font, result.cursor->LineSpacingPercent(),
                                                  result.cursor->ParaGap(), result.column_width, work.height,
                                                  work.underline, result.raster, work.antialias, work.rtl,
-                                                 work.style, &cancelled)
+                                                 work.style, work.highlight_ranges.data(),
+                                                 work.highlight_ranges.size(), &cancelled)
                     : RasterPageTextToL8(*page, work.font, result.cursor->LineSpacingPercent(),
                                          result.cursor->ParaGap(), result.column_width, work.height,
                                          work.underline, result.raster, work.antialias, &result.image_tops,
-                                         work.style, &cancelled);
+                                         work.style, work.highlight_ranges.data(), work.highlight_ranges.size(),
+                                         &cancelled);
             if (!raster_ok) {
                 result.raster.Reset();
                 result.image_tops.clear();

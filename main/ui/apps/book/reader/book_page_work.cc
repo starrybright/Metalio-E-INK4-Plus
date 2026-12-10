@@ -41,6 +41,17 @@ bool StartReaderPageWork(std::unique_ptr<ReaderPageResult> result) {
     work->rtl = BookReaderPrefsTextDirection() == kBookReaderTextRightToLeft;
     work->underline = BookReaderPrefsUnderlineMode();
     work->antialias = BookReaderPrefsAntialias() != 0;
+    // P2：已存画线（书签＋备注皆画底线）与进行中的选区，随本次光栅一并画出。
+    if (st.reader.session) {
+        for (const auto& entry : st.reader.session->BookmarkStore().Entries()) {
+            if (entry.type == BookBookmarkType::kHighlight || entry.type == BookBookmarkType::kNote) {
+                work->highlight_ranges.push_back(BookSourceRange{entry.start, entry.end});
+            }
+        }
+        if (st.reader.selection_active) {
+            work->highlight_ranges.push_back(st.reader.selection_range);
+        }
+    }
     work->background = st.reader.session->IsPageImagesMode() ? 0 : BookReaderPrefsBackground();
     const auto background_area = ReadBackgroundArea();
     work->screen_width = lv_area_get_width(&background_area);

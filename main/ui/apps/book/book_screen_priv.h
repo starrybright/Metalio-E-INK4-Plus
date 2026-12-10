@@ -121,6 +121,12 @@ struct BookUiState {
         lv_obj_t* read_scr = nullptr;
         lv_obj_t* content = nullptr;
         lv_obj_t* text_raster_image = nullptr;  // Cleared by the image's DELETE event.
+        int text_col_x = 0;                     // P2：上次光栅正文列的屏幕 x（命中坐标换算用）
+        int text_col_w = 0;                     // P2：上次光栅正文列宽
+        bool selection_active = false;          // P2 选区进行中：点按改端点、不翻页
+        BookSourceRange selection_range{};      // P2 进行中的选区（源区间）
+        int selection_page = -1;                // P2 进入选区时的页码，翻页后自动退出
+        bool selection_suppress_click = false;  // P2 长按进选区后，吃掉抬起那次 CLICKED
         lv_obj_t* background_layer = nullptr;
         std::shared_ptr<RasterImage> background_image;  // UI 与后台页面准备共享只读背景
         lv_obj_t* footer_host = nullptr;                // 底栏白底槽；page_label 放其中

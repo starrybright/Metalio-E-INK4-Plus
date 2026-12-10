@@ -498,6 +498,8 @@ void RenderReaderPage() {
     if (!page_images && book_font != nullptr && content_h > 40 && max_w > 40 && !prepared->raster.empty()) {
         const lv_coord_t col_w = prepared->column_width;
         const lv_coord_t col_x = content_area.x1 + (max_w - col_w) / 2;
+        st.reader.text_col_x = col_x;
+        st.reader.text_col_w = col_w;
         const int ink_h = prepared->ink_height;
 
         auto* heap_img = reuse_raster ? static_cast<RasterImage*>(lv_obj_get_user_data(st.reader.text_raster_image))

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <lvgl.h>
+#include "book_bookmarks.h"
 #include "reader_types.h"
 
 /**
@@ -17,20 +18,25 @@ uint8_t ReadingBackgroundPixel(int mode, int x, int y, int width, int height);
  * @param image_tops 按页内插图顺序返回插图顶部坐标，可为空
  * @param cancelled 可选取消标记；取消后返回 false，调用方不得发布输出
  * @param underline_mode kBookReaderUnderline* 同名取值（0/1/2），本头不依赖 book UI
+ * @param ranges 选区／已存画线的源区间（可为空）；命中行按相交字节段画 2px 实线底线，
+ *               与装饰底线重叠时接受重叠、不另加偏移
  */
 bool RasterPageTextToL8(const Page& page, const lv_font_t* font, int spacing_percent, lv_coord_t para_gap, int page_w,
                         int page_h, int underline_mode, RasterImage& out, bool antialias = false,
                         std::vector<int>* image_tops = nullptr, const TextStyle& style = {},
+                        const BookSourceRange* ranges = nullptr, size_t range_count = 0,
                         const std::atomic<bool>* cancelled = nullptr);
 
 /**
  * @brief 将竖排正文画成 L8 位图，按文字方向排列各列
  * @param cancelled 可选取消标记；取消后返回 false，调用方不得发布输出
  * @param right_to_left 为真时列从右往左排列；下划线始终位于列右侧
+ * @param ranges 同横排：命中列按相交字节段在列右侧画竖线（仅该段高度）
  */
 bool RasterPageVerticalTextToL8(const Page& page, const lv_font_t* font, int spacing_percent, lv_coord_t para_gap,
                                 int page_w, int page_h, int rule_mode, RasterImage& out, bool antialias = false,
                                 bool right_to_left = false, const TextStyle& style = {},
+                                const BookSourceRange* ranges = nullptr, size_t range_count = 0,
                                 const std::atomic<bool>* cancelled = nullptr);
 
 /**

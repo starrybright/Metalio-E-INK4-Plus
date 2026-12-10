@@ -2159,7 +2159,14 @@ static void BuildSheetBookmarks(lv_obj_t* body) {
             i < 3 ? x(40) : std::max(0, std::min(x(40), width - column_x - x(sample.x) - x(sample.width) - 8));
         const int text_x = column_x + x(sample.x) - (i < 3 ? extra_width : 0);
         const int text_w = x(sample.width) + extra_width;
-        auto* label = SheetLabel(page, entry.excerpt.c_str(), excerpt_font);
+        // P2：画线／备注在摘录前加类型前缀，与普通书签区分。
+        std::string display = entry.excerpt;
+        if (entry.type == BookBookmarkType::kHighlight) {
+            display = std::string(LangString_BOOK_SEL_TYPE_HIGHLIGHT) + " " + display;
+        } else if (entry.type == BookBookmarkType::kNote) {
+            display = std::string(LangString_BOOK_SEL_TYPE_NOTE) + " " + display;
+        }
+        auto* label = SheetLabel(page, display.c_str(), excerpt_font);
         BindBookmarkContent(label, entry.id);
         lv_obj_set_size(label, text_w, text_h);
         lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);

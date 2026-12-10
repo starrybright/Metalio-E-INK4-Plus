@@ -231,6 +231,15 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_PREV, "上一页", "Prev page", "上一頁") \
     X(BOOK_AI_NEXT, "下一页", "Next page", "下一頁") \
     X(BOOK_AI_BUSY, "正在处理，请稍候", "Busy. Try again shortly.", "正在處理，請稍候") \
+    X(BOOK_SEL_EXPAND_SENTENCE, "扩到句", "Expand to sentence", "擴到句") \
+    X(BOOK_SEL_EXPAND_PARA, "扩到段", "Expand to paragraph", "擴到段") \
+    X(BOOK_SEL_HIGHLIGHT, "画线", "Highlight", "畫線") \
+    X(BOOK_SEL_CANCEL, "取消", "Cancel", "取消") \
+    X(BOOK_SEL_SAVED, "已画线", "Highlighted", "已畫線") \
+    X(BOOK_SEL_SAVE_FAILED, "画线失败，请重试", "Highlight failed. Try again.", "畫線失敗，請重試") \
+    X(BOOK_SEL_NO_TEXT, "此处没有文字", "No text here", "此處沒有文字") \
+    X(BOOK_SEL_TYPE_HIGHLIGHT, "画线", "Highlight", "畫線") \
+    X(BOOK_SEL_TYPE_NOTE, "备注", "Note", "備註") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \

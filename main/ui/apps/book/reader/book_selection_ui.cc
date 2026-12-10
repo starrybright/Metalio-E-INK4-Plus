@@ -1,0 +1,403 @@
+/**
+ * @file book_selection_ui.cc
+ * @brief P2 选区状态机＋动作列：长按进选区、点按移端点、扩句／扩段、问 AI、画线
+ */
+#include <algorithm>
+#include <ctime>
+#include <string>
+#include <vector>
+#include <esp_log.h>
+#include <lvgl.h>
+#include "ui/apps/book/reader/book_selection_ui.h"
+#include "assets/lang_reader.h"
+#include "business/conversation/person_store.h"
+#include "business/reader/book_bookmark_jobs.h"
+#include "business/reader/book_reader_prefs.h"
+#include "business/reader/book_text_selection.h"
+#include "business/reader/page_text_raster.h"
+#include "ui/apps/book/book_font_runtime.h"
+#include "ui/apps/book/book_geom.h"
+#include "ui/apps/book/book_nav.h"
+#include "ui/apps/book/book_screen_priv.h"
+#include "ui/apps/book/reader/book_auto_turn.h"
+#include "ui/apps/book/reader/book_reading_ai.h"
+#include "ui/common/drawing/font/ui_fonts.h"
+#include "ui/common/drawing/ui_theme.h"
+#include "ui/common/runtime/haptic_feedback.h"
+#include "ui/common/widgets/screen_common.h"
+
+static constexpr const char* kTag = "BookSelection";
+static lv_obj_t* s_bar = nullptr;                 // 动作列面板
+static bool s_auto_turn_was_enabled = false;      // 进入选区前自动翻页是否开着
+static bool s_saving = false;                     // 画线写盘进行中，不接第二次
+static SelectionRange s_range;                    // 进行中的选区（含文字）
+static size_t s_start_item = 0, s_end_item = 0;   // 选区起迄所在的 PageItem 序号
+
+struct SelectionSaveResult : ScreenUiCompletion {
+    BookInfo info;
+    BookBookmarkRequest request;
+};
+static SelectionSaveResult* s_save = nullptr;
+
+static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
+    if (text.size() <= max_bytes) {
+        return text;
+    }
+    size_t end = max_bytes;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
+        --end;
+    }
+    return text.substr(0, end);
+}
+
+static void ApplySelectionSave(ScreenUiCompletion* completion) {
+    auto* result = static_cast<SelectionSaveResult*>(completion);
+    auto& state = Book_State();
+    auto* session = state.reader.session.get();
+    std::unique_ptr<SelectionSaveResult> owner(result);
+    s_save = nullptr;
+    s_saving = false;
+    if (!session || !session->IsOpen() || session->Info().path != result->info.path ||
+        session->Info().file_size != result->info.file_size || session->Info().mtime != result->info.mtime) {
+        return;
+    }
+    if (result->request->ok) {
+        session->AdoptBookmarks(std::move(result->request->store));
+        ScreenShowToast(LangString_BOOK_SEL_SAVED);
+    } else {
+        ScreenShowToast(result->request->error.empty() ? LangString_BOOK_SEL_SAVE_FAILED
+                                                       : result->request->error.c_str());
+    }
+    BookSelectionExit();
+}
+
+static void SaveHighlight() {
+    auto& st = Book_State();
+    if (s_saving || s_save != nullptr || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
+        !SourceBefore(s_range.start, s_range.end)) {
+        return;
+    }
+    BookBookmark entry;
+    entry.start = s_range.start;
+    entry.end = s_range.end;
+    entry.page = static_cast<uint32_t>(std::max(0, st.reader.session->CurrentPage()));
+    entry.added_at = std::time(nullptr);
+    entry.excerpt = TruncateUtf8(s_range.text, BookBookmarkStore::kMaxExcerptBytes);
+    entry.type = BookBookmarkType::kHighlight;
+    entry.style = 0;
+    entry.person_id = PersonStore::GetInstance().CurrentPersonId();
+    auto result = std::make_unique<SelectionSaveResult>();
+    result->info = st.reader.session->Info();
+    result->apply = ApplySelectionSave;
+    auto* context = result.get();
+    result->request = BookBookmarkSubmit(st.reader.session->BookmarkStore(), std::move(entry), {},
+                                         [context]() { ScreenCompleteWork(context, true); });
+    if (!result->request) {
+        ScreenShowToast(LangString_BOOK_AI_BUSY);
+        return;
+    }
+    s_saving = true;
+    s_save = result.release();
+}
+
+static lv_obj_t* SelectionButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, void* user_data = nullptr) {
+    auto* button = lv_button_create(parent);
+    lv_obj_remove_style_all(button);
+    lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_height(button, UiSy(52));
+    lv_obj_set_style_bg_color(button, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(button, UiSx(8), 0);
+    lv_obj_set_style_border_color(button, UiColorForeground(), 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_set_style_shadow_width(button, 0, 0);
+    lv_obj_set_style_pad_all(button, 0, 0);
+    lv_obj_set_style_text_color(button, UiColorForeground(), 0);
+    lv_obj_set_style_text_font(button, UiFont(), 0);
+    auto* label = lv_label_create(button);
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+    HapticAttachClick(button);
+    lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, user_data);
+    return button;
+}
+
+static void RequestSelectionReraster() {
+    auto& st = Book_State();
+    st.reader.selection_active = true;
+    st.reader.selection_range = BookSourceRange{s_range.start, s_range.end};
+    RequestReaderNavigation(BookSession::NavigationKind::kRefresh);
+    RequestRenderReaderPage();
+}
+
+static void OnExpandSentence(lv_event_t*) {
+    auto& st = Book_State();
+    if (st.reader.session == nullptr) {
+        return;
+    }
+    const Page* page = st.reader.session->CurrentPageData();
+    if (page == nullptr) {
+        return;
+    }
+    const auto expanded = SelectionExpandSentence(*page, s_range);
+    if (!SourceBefore(expanded.start, expanded.end)) {
+        return;
+    }
+    s_range = expanded;
+    RequestSelectionReraster();
+}
+
+static void OnExpandPara(lv_event_t*) {
+    auto& st = Book_State();
+    if (st.reader.session == nullptr) {
+        return;
+    }
+    const Page* page = st.reader.session->CurrentPageData();
+    if (page == nullptr) {
+        return;
+    }
+    const auto expanded = SelectionExpandParagraph(*page, s_range);
+    if (!SourceBefore(expanded.start, expanded.end)) {
+        return;
+    }
+    s_range = expanded;
+    RequestSelectionReraster();
+}
+
+static void OnAskAi(lv_event_t*) {
+    const std::string text = s_range.text;
+    if (text.empty()) {
+        return;
+    }
+    // 问答页盖住正文：先退选区，答案页关闭后回到原页（位置不变）。
+    BookSelectionExit();
+    BookReadingAiOpenWithSelection(text);
+}
+
+static void OnHighlight(lv_event_t*) {
+    SaveHighlight();
+}
+
+static void OnCancel(lv_event_t*) {
+    BookSelectionExit();
+}
+
+static void ShowBar() {
+    auto& st = Book_State();
+    if (s_bar != nullptr || st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
+        return;
+    }
+    auto* panel = lv_obj_create(st.reader.read_scr);
+    s_bar = panel;
+    lv_obj_remove_style_all(panel);
+    lv_obj_set_size(panel, LV_HOR_RES, UiSy(52 * 2 + 18));
+    lv_obj_align(panel, LV_ALIGN_BOTTOM_MID, 0, -ReaderFooterHeight());
+    lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(panel, 1, 0);
+    lv_obj_set_style_border_color(panel, UiColorForeground(), 0);
+    lv_obj_set_style_radius(panel, UiSx(8), 0);
+    lv_obj_set_style_pad_all(panel, UiSx(8), 0);
+    lv_obj_set_style_pad_row(panel, UiSy(8), 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    // 点在动作列上不穿透到正文。
+    lv_obj_add_event_cb(panel, [](lv_event_t* ev) { lv_event_stop_bubbling(ev); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(
+        panel,
+        [](lv_event_t* event) {
+            if (lv_event_get_target(event) == s_bar) {
+                s_bar = nullptr;
+            }
+        },
+        LV_EVENT_DELETE, nullptr);
+    auto* row1 = lv_obj_create(panel);
+    lv_obj_remove_style_all(row1);
+    lv_obj_set_width(row1, lv_pct(100));
+    lv_obj_set_height(row1, UiSy(52));
+    lv_obj_set_flex_flow(row1, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row1, UiSx(8), 0);
+    auto* sentence = SelectionButton(row1, LangString_BOOK_SEL_EXPAND_SENTENCE, OnExpandSentence);
+    auto* para = SelectionButton(row1, LangString_BOOK_SEL_EXPAND_PARA, OnExpandPara);
+    auto* ask = SelectionButton(row1, LangString_BOOK_AI_ASK, OnAskAi);
+    lv_obj_set_flex_grow(sentence, 1);
+    lv_obj_set_flex_grow(para, 1);
+    lv_obj_set_flex_grow(ask, 1);
+    auto* row2 = lv_obj_create(panel);
+    lv_obj_remove_style_all(row2);
+    lv_obj_set_width(row2, lv_pct(100));
+    lv_obj_set_height(row2, UiSy(52));
+    lv_obj_set_flex_flow(row2, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row2, UiSx(8), 0);
+    auto* highlight = SelectionButton(row2, LangString_BOOK_SEL_HIGHLIGHT, OnHighlight);
+    auto* cancel = SelectionButton(row2, LangString_BOOK_SEL_CANCEL, OnCancel);
+    lv_obj_set_flex_grow(highlight, 1);
+    lv_obj_set_flex_grow(cancel, 1);
+}
+
+static void HideBar() {
+    if (s_bar != nullptr && lv_obj_is_valid(s_bar)) {
+        lv_obj_delete(s_bar);
+    }
+    s_bar = nullptr;
+}
+
+/** @brief 命中坐标换算与进入选区共用的前置检查 */
+static bool SelectionPreconditions(const Page*& page, bool& vertical, bool& rtl) {
+    auto& st = Book_State();
+    page = nullptr;
+    if (st.reader.content == nullptr || st.reader.opening.load() || st.reader.session == nullptr ||
+        !st.reader.session->IsOpen() || st.reader.read_chrome != BookUiState::ReadChrome::kReading) {
+        return false;
+    }
+    if (st.reader.session->IsPageImagesMode() || st.reader.text_raster_image == nullptr ||
+        !lv_obj_is_valid(st.reader.text_raster_image) || st.reader.text_col_w <= 0) {
+        return false;  // 插图页与 label 回退路径跳过选区
+    }
+    page = st.reader.session->CurrentPageData();
+    if (page == nullptr || !PageIsTextOnly(*page)) {
+        return false;
+    }
+    vertical = st.reader.session->VerticalWriting();
+    rtl = BookReaderPrefsTextDirection() == kBookReaderTextRightToLeft;
+    return true;
+}
+
+bool BookSelectionIsActive() {
+    return Book_State().reader.selection_active;
+}
+
+void BookSelectionHandleLongPress(lv_event_t* e) {
+    auto& st = Book_State();
+    if (BookSelectionIsActive() || st.reader.content == nullptr || lv_event_get_target(e) != st.reader.content) {
+        return;
+    }
+    const Page* page = nullptr;
+    bool vertical = false, rtl = false;
+    if (!SelectionPreconditions(page, vertical, rtl)) {
+        return;
+    }
+    lv_point_t pt = {};
+    if (!ReadEventPoint(e, &pt)) {
+        return;
+    }
+    const auto area = ReadContentArea();
+    const int lx = static_cast<int>(pt.x) - st.reader.text_col_x;
+    const int ly = static_cast<int>(pt.y) - area.y1;
+    const auto hit = SelectionHitTest(*page, BookFont(), st.reader.session->LineSpacingPercent(),
+                                      st.reader.session->ParaGap(), st.reader.text_col_w, st.reader.viewport_h,
+                                      st.reader.session->Style(), lx, ly, vertical, rtl);
+    if (!hit.found) {
+        return;  // 插图／空白行不进入选区，抬起后仍走正常点按
+    }
+    const auto word = SelectionExpandWord(*page, hit);
+    if (!SourceBefore(word.start, word.end)) {
+        ScreenShowToast(LangString_BOOK_SEL_NO_TEXT);
+        return;
+    }
+    s_range = word;
+    s_start_item = hit.item_index;
+    s_end_item = hit.item_index;
+    s_auto_turn_was_enabled = ReaderAutoTurnEnabled();
+    SetReaderAutoTurnEnabled(false);  // 选区内停掉自动翻页计时
+    st.reader.selection_page = st.reader.session->CurrentPage();
+    st.reader.selection_suppress_click = true;  // 抬起那次 CLICKED 吃掉
+    HapticPulseIfEnabled();
+    ESP_LOGI(kTag, "enter selection page=%d item=%u", st.reader.selection_page,
+             static_cast<unsigned>(hit.item_index));
+    ShowBar();
+    RequestSelectionReraster();
+}
+
+bool BookSelectionHandleTap(lv_event_t* e) {
+    auto& st = Book_State();
+    if (st.reader.selection_suppress_click) {
+        st.reader.selection_suppress_click = false;
+        return true;
+    }
+    if (!st.reader.selection_active) {
+        return false;
+    }
+    if (st.reader.read_chrome != BookUiState::ReadChrome::kReading) {
+        BookSelectionExit();
+        return false;
+    }
+    if (st.reader.content == nullptr || lv_event_get_target(e) != st.reader.content ||
+        st.reader.session == nullptr || !st.reader.session->IsOpen()) {
+        return true;
+    }
+    if (st.reader.session->CurrentPage() != st.reader.selection_page) {
+        BookSelectionExit();  // 盖板键翻页后，旧选区失效
+        return true;
+    }
+    lv_point_t pt = {};
+    if (!ReadEventPoint(e, &pt)) {
+        return true;
+    }
+    const Page* page = nullptr;
+    bool vertical = false, rtl = false;
+    if (!SelectionPreconditions(page, vertical, rtl)) {
+        return true;
+    }
+    const auto area = ReadContentArea();
+    const int lx = static_cast<int>(pt.x) - st.reader.text_col_x;
+    const int ly = static_cast<int>(pt.y) - area.y1;
+    const auto hit = SelectionHitTest(*page, BookFont(), st.reader.session->LineSpacingPercent(),
+                                      st.reader.session->ParaGap(), st.reader.text_col_w, st.reader.viewport_h,
+                                      st.reader.session->Style(), lx, ly, vertical, rtl);
+    if (!hit.found) {
+        return true;  // 选区内点空白不翻页、不动端点
+    }
+    // 点按移动最近端：命中在选区外改外侧端点，命中在选区内改较近一端。
+    const BookSourcePosition pos = hit.source;
+    bool move_start = false;
+    if (SourceBefore(pos, s_range.start)) {
+        move_start = true;
+    } else if (!SourceBefore(pos, s_range.end)) {
+        move_start = false;
+    } else if (hit.item_index - s_start_item <= s_end_item - hit.item_index) {
+        move_start = true;
+    }
+    if (move_start) {
+        if (!SourceBefore(pos, s_range.end)) {
+            return true;
+        }
+        s_range.start = pos;
+        s_start_item = hit.item_index;
+    } else {
+        if (!SourceBefore(s_range.start, pos)) {
+            return true;
+        }
+        s_range.end = pos;
+        s_end_item = hit.item_index;
+    }
+    if (!SourceBefore(s_range.start, s_range.end)) {
+        return true;
+    }
+    s_range.text = SelectionTextForRange(*page, s_range.start, s_range.end);
+    if (s_range.text.empty()) {
+        return true;
+    }
+    RequestSelectionReraster();
+    return true;
+}
+
+void BookSelectionExit() {
+    auto& st = Book_State();
+    const bool was_active = st.reader.selection_active;
+    HideBar();
+    st.reader.selection_active = false;
+    st.reader.selection_range = BookSourceRange{};
+    st.reader.selection_page = -1;
+    st.reader.selection_suppress_click = false;
+    s_range = SelectionRange{};
+    s_start_item = s_end_item = 0;
+    if (s_auto_turn_was_enabled) {
+        s_auto_turn_was_enabled = false;
+        SetReaderAutoTurnEnabled(true);
+    }
+    if (was_active && st.reader.content != nullptr && st.reader.session != nullptr &&
+        st.reader.session->IsOpen()) {
+        RequestReaderNavigation(BookSession::NavigationKind::kRefresh);
+        RequestRenderReaderPage();
+    }
+}

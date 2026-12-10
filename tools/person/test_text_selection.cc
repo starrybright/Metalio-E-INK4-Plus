@@ -1,0 +1,251 @@
+// Host tests for P2 text selection (word/sentence/paragraph expansion,
+// item byte spans) and .bmk v2 (round-trip, v1 migration, checksum guard).
+// Build:
+//   python3 tools/assets/gen_lang.py --source main/assets/lang_home.cc \
+//       --output /tmp/p2test/lang_literals.h
+//   g++ -std=c++17 -DEBOOK_EMULATOR -I main -I /tmp/p2test \
+//       -I tools/ebook/emulator -I tools/ebook/emulator/lvgl \
+//       tools/person/test_text_selection.cc \
+//       main/business/reader/book_text_selection.cc \
+//       main/business/reader/book_bookmarks.cc \
+//       main/business/reader/text_encoding.cc \
+//       -o /tmp/test_text_selection
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+#include "business/reader/book_text_selection.h"
+
+extern "C" bool lv_font_get_glyph_dsc(const lv_font_t*, lv_font_glyph_dsc_t*, uint32_t, uint32_t) {
+    return false;
+}
+extern "C" uint16_t lv_font_get_glyph_width(const lv_font_t*, uint32_t, uint32_t) {
+    return 0;
+}
+
+static int g_pass = 0, g_fail = 0;
+
+static void Check(const char* name, bool condition) {
+    if (condition) {
+        ++g_pass;
+        std::printf("PASS: %s\n", name);
+    } else {
+        ++g_fail;
+        std::printf("FAIL: %s\n", name);
+    }
+}
+
+static PageItem MakeItem(const std::string& text, uint32_t block, uint32_t begin, bool para_gap = false,
+                         bool hyphenated = false) {
+    PageItem item;
+    item.source_chapter = 0;
+    item.source_block = block;
+    item.source_begin = begin;
+    item.source_end = begin + static_cast<uint32_t>(text.size() - (hyphenated ? 1 : 0));
+    item.kind = ContentKind::kText;
+    item.text = text;
+    item.para_gap_before = para_gap;
+    item.hyphenated = hyphenated;
+    return item;
+}
+
+static SelectionHit HitAt(Page& page, size_t item, size_t byte_off) {
+    SelectionHit hit;
+    hit.found = true;
+    hit.item_index = item;
+    hit.byte_offset = byte_off;
+    hit.source = {0, page.items[item].source_block,
+                  page.items[item].source_begin + static_cast<uint32_t>(byte_off)};
+    return hit;
+}
+
+static void Put32(std::vector<uint8_t>& bytes, uint32_t value) {
+    for (int i = 0; i < 4; ++i) {
+        bytes.push_back(static_cast<uint8_t>(value >> (i * 8)));
+    }
+}
+
+static void Put64(std::vector<uint8_t>& bytes, uint64_t value) {
+    Put32(bytes, static_cast<uint32_t>(value));
+    Put32(bytes, static_cast<uint32_t>(value >> 32));
+}
+
+static uint32_t Fnv1a(const std::vector<uint8_t>& bytes, size_t length) {
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < length; ++i) {
+        hash ^= bytes[i];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static bool WriteFile(const std::string& path, const std::vector<uint8_t>& bytes) {
+    FILE* file = std::fopen(path.c_str(), "wb");
+    if (!file) {
+        return false;
+    }
+    const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    std::fclose(file);
+    return ok;
+}
+
+static uint32_t ReadU32(const std::string& path, size_t offset) {
+    FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file) {
+        return 0;
+    }
+    std::fseek(file, static_cast<long>(offset), SEEK_SET);
+    uint8_t buf[4] = {};
+    const bool ok = std::fread(buf, 1, 4, file) == 4;
+    std::fclose(file);
+    if (!ok) {
+        return 0;
+    }
+    return static_cast<uint32_t>(buf[0]) | (static_cast<uint32_t>(buf[1]) << 8) |
+           (static_cast<uint32_t>(buf[2]) << 16) | (static_cast<uint32_t>(buf[3]) << 24);
+}
+
+int main() {
+    // ---- 词／句／段扩选 ----
+    Page page;
+    page.items.push_back(MakeItem("你好世界。再見了。", 0, 0));
+    page.items.push_back(MakeItem("第二段開始了。", 1, 27, true));
+    Check("word cjk single char", SelectionExpandWord(page, HitAt(page, 0, 6)).text == "世");
+    Check("sentence after terminator",
+          SelectionExpandSentence(page, SelectionExpandWord(page, HitAt(page, 0, 15))).text == "再見了。");
+    Check("sentence before terminator",
+          SelectionExpandSentence(page, SelectionExpandWord(page, HitAt(page, 0, 0))).text == "你好世界。");
+    Check("paragraph first",
+          SelectionExpandParagraph(page, SelectionExpandWord(page, HitAt(page, 0, 6))).text ==
+              "你好世界。再見了。");
+    Check("paragraph second",
+          SelectionExpandParagraph(page, SelectionExpandWord(page, HitAt(page, 1, 0))).text == "第二段開始了。");
+
+    Page quote_page;
+    quote_page.items.push_back(MakeItem("他說：「你好。」走了。", 0, 0));
+    Check("sentence inside quotes",
+          SelectionExpandSentence(quote_page, SelectionExpandWord(quote_page, HitAt(quote_page, 0, 12))).text ==
+              "他說：「你好。」");
+    Check("sentence after closing quote",
+          SelectionExpandSentence(quote_page, SelectionExpandWord(quote_page, HitAt(quote_page, 0, 24))).text ==
+              "走了。");
+
+    Page en_page;
+    en_page.items.push_back(MakeItem("hello world, don't stop", 0, 0));
+    Check("word english", SelectionExpandWord(en_page, HitAt(en_page, 0, 7)).text == "world");
+    Check("word apostrophe", SelectionExpandWord(en_page, HitAt(en_page, 0, 15)).text == "don't");
+
+    Page cross_page;
+    cross_page.items.push_back(MakeItem("one two. ", 0, 0));
+    cross_page.items.push_back(MakeItem("three four.", 1, 9, true));
+    Check("text across items",
+          SelectionTextForRange(cross_page, {0, 0, 4}, {0, 1, 14}) == "two. three");
+
+    // ---- 字节段 ----
+    PageItem item = MakeItem("abcdefgh", 5, 100);
+    size_t begin = 0, end = 0;
+    Check("byte span middle",
+          SelectionItemByteSpan(item, BookSourceRange{{0, 5, 102}, {0, 5, 105}}, begin, end) && begin == 2 &&
+              end == 5);
+    Check("byte span no overlap",
+          !SelectionItemByteSpan(item, BookSourceRange{{0, 6, 0}, {0, 6, 4}}, begin, end));
+    PageItem hyphen = MakeItem("hello-", 5, 100, false, true);
+    Check("byte span excludes display hyphen",
+          SelectionItemByteSpan(hyphen, BookSourceRange{{0, 5, 100}, {0, 5, 105}}, begin, end) && begin == 0 &&
+              end == 5);
+
+    // ---- .bmk v2 ----
+    Check("entry cap", BookBookmarkStore::kMaxEntryBytes == 1652);
+    Check("file cap", BookBookmarkStore::kMaxFileBytes == 36 + 256 * 1652);
+    const std::string book = "/tmp/p2test/book.txt";
+    const std::string bmk = book + ".bmk";
+    std::remove(bmk.c_str());
+    std::remove((bmk + ".tmp").c_str());
+    // 手工写 v1 档：一条书签，验证迁移补默认值。
+    std::vector<uint8_t> v1{'B', 'K', 'M', '1'};
+    Put32(v1, 1);
+    Put64(v1, 12345);
+    Put64(v1, 1700000000);
+    Put32(v1, 1);
+    Put32(v1, 1);
+    Put32(v1, 7);
+    Put32(v1, 0);
+    Put32(v1, 0);
+    Put32(v1, 100);
+    Put32(v1, 0);
+    Put32(v1, 0);
+    Put32(v1, 106);
+    Put32(v1, 3);
+    Put64(v1, 1700000001);
+    const std::string excerpt = "abc";
+    Put32(v1, excerpt.size());
+    v1.insert(v1.end(), excerpt.begin(), excerpt.end());
+    Put32(v1, Fnv1a(v1, v1.size()));
+    Check("write v1 fixture", WriteFile(bmk, v1));
+    BookBookmarkStore store;
+    store.Load(book, 12345, 1700000000, 1);
+    Check("v1 loads", store.Error().empty() && store.Entries().size() == 1);
+    if (store.Entries().size() == 1) {
+        const auto& e = store.Entries()[0];
+        Check("v1 defaults", e.type == BookBookmarkType::kBookmark && e.note.empty() && e.person_id.empty() &&
+                                 e.excerpt == "abc");
+    }
+    BookBookmark hl;
+    hl.start = {0, 0, 200};
+    hl.end = {0, 0, 209};
+    hl.page = 5;
+    hl.added_at = 1700000002;
+    hl.excerpt = "畫線摘錄";
+    hl.type = BookBookmarkType::kHighlight;
+    hl.note = "備註文字";
+    hl.note_source = BookNoteSource::kAi;
+    hl.person_id = "p1";
+    std::string error;
+    Check("add highlight", store.Add(hl, error));
+    Check("saved as v2", ReadU32(bmk, 4) == 2);
+    BookBookmarkStore reloaded;
+    reloaded.Load(book, 12345, 1700000000, 1);
+    Check("v2 reloads", reloaded.Error().empty() && reloaded.Entries().size() == 2);
+    const BookBookmark* found = nullptr;
+    for (const auto& e : reloaded.Entries()) {
+        if (e.type == BookBookmarkType::kHighlight) {
+            found = &e;
+        }
+    }
+    Check("v2 fields kept",
+          found != nullptr && found->note == "備註文字" && found->note_source == BookNoteSource::kAi &&
+              found->person_id == "p1" && found->excerpt == "畫線摘錄" && found->style == 0);
+    if (found != nullptr) {
+        BookBookmark updated = *found;
+        updated.note = "改過的備註";
+        Check("update note", reloaded.Update(found->id, updated, error));
+        BookBookmarkStore reloaded2;
+        reloaded2.Load(book, 12345, 1700000000, 1);
+        bool note_ok = false;
+        for (const auto& e : reloaded2.Entries()) {
+            if (e.id == found->id && e.note == "改過的備註") {
+                note_ok = true;
+            }
+        }
+        Check("update persisted", note_ok);
+    }
+    // 损坏档案：Load 失败、error_ 非空挡 Save、原档保留。
+    FILE* corrupt = std::fopen(bmk.c_str(), "r+b");
+    if (corrupt) {
+        std::fseek(corrupt, 40, SEEK_SET);
+        const uint8_t flip = 0xFF;
+        std::fwrite(&flip, 1, 1, corrupt);
+        std::fclose(corrupt);
+    }
+    BookBookmarkStore broken;
+    broken.Load(book, 12345, 1700000000, 1);
+    Check("corrupt load fails", !broken.Error().empty());
+    BookBookmark extra;
+    extra.start = {0, 0, 300};
+    extra.end = {0, 0, 303};
+    extra.excerpt = "x";
+    Check("corrupt blocks save", !broken.Add(extra, error));
+
+    std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail == 0 ? 0 : 1;
+}

@@ -25,17 +25,51 @@ inline bool SourceInPage(const BookSourcePosition& point, const BookSourcePositi
     return !SourceBefore(point, first) && SourceBefore(point, end);
 }
 
+/** @brief 源区间，半开 [start, end)；P2 选区与画线共用 */
+struct BookSourceRange {
+    BookSourcePosition start, end;
+};
+
+/** @brief 判断两个源区间是否相交（空区间不相交） */
+inline bool SourceRangesOverlap(const BookSourceRange& a, const BookSourceRange& b) {
+    return SourceBefore(a.start, a.end) && SourceBefore(b.start, b.end) && SourceBefore(a.start, b.end) &&
+           SourceBefore(b.start, a.end);
+}
+
+/** @brief 书签／画线／备注：备注即画线＋note（P3 写 note 时沿用画线锚点） */
+enum class BookBookmarkType : uint8_t {
+    kBookmark = 0,
+    kHighlight = 1,
+    kNote = 2,
+};
+
+/** @brief 备注来源：0 手写，1 AI 答案存成备注 */
+enum class BookNoteSource : uint8_t {
+    kManual = 0,
+    kAi = 1,
+};
+
 struct BookBookmark {
     uint32_t id = 0;
     BookSourcePosition start, end;
     uint32_t page = 0;
     int64_t added_at = 0;
     std::string excerpt;
+    BookBookmarkType type = BookBookmarkType::kBookmark;
+    uint8_t style = 0;  // 画线样式：v2 只有底线（0）
+    std::string note;   // 备注文字；AI 答案存成备注时 source = kAi
+    BookNoteSource note_source = BookNoteSource::kManual;
+    std::string person_id;  // 写入时当下的选人；v2 只记录、不分人不过滤
 };
 
 class BookBookmarkStore {
 public:
     static constexpr size_t kMaxBookmarks = 256, kMaxExcerptBytes = 768;
+    static constexpr size_t kMaxNoteBytes = 768, kMaxPersonIdBytes = 64;
+    // 每则：40（编号＋起迄＋页码＋时间）＋4＋768（摘录）＋4＋768（备注）＋4（类型／样式／来源／人名长度）＋64（人名）
+    static constexpr size_t kMaxEntryBytes = 1652;
+    static constexpr size_t kMaxFileBytes = 36 + kMaxBookmarks * kMaxEntryBytes;
+    static constexpr uint32_t kFileVersion = 2;
 
     /** @brief 加载与书籍文件信息匹配的书签，允许恢复完整临时记录，失败原因由 Error 提供 */
     void Load(const std::string& book_path, uint64_t file_size, int64_t mtime, uint32_t format);
@@ -52,6 +86,9 @@ public:
 
     /** @brief 分配书签编号并保存新记录，失败保留原列表并写出原因 */
     bool Add(BookBookmark entry, std::string& error);
+
+    /** @brief 按编号更新一则记录（P3 备註改／删用；v2 已实作） */
+    bool Update(uint32_t id, BookBookmark entry, std::string& error);
 
     /** @brief 按编号删除书签并保存，失败保留原列表并写出原因 */
     bool Remove(const std::vector<uint32_t>& ids, std::string& error);

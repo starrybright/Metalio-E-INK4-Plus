@@ -8,12 +8,43 @@
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include "page_text_raster.h"
+#include "book_text_selection.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "reader_page_render.h"
 #include "text_encoding.h"
 #include "vertical_text.h"
 
 static constexpr int kGlyphScratch = 96;
+
+/** @brief 单行内选区字节段与输出的字元格跨度（供光栅画底线） */
+struct RasterSelSpan {
+    size_t begin = SIZE_MAX, end = SIZE_MAX;
+    int* out_x0 = nullptr;  // 横排：字元格 x 跨度
+    int* out_x1 = nullptr;
+    int* out_y0 = nullptr;  // 竖排：字元格 y 跨度
+    int* out_y1 = nullptr;
+};
+
+/** @brief 取某 PageItem 与全部源区间的并集字节段 */
+static bool UnionItemSpan(const PageItem& item, const BookSourceRange* ranges, size_t range_count, size_t& out_begin,
+                          size_t& out_end) {
+    bool any = false;
+    size_t begin = SIZE_MAX, end = 0;
+    for (size_t i = 0; i < range_count; ++i) {
+        size_t span_begin = 0, span_end = 0;
+        if (SelectionItemByteSpan(item, ranges[i], span_begin, span_end)) {
+            any = true;
+            begin = std::min(begin, span_begin);
+            end = std::max(end, span_end);
+        }
+    }
+    if (!any) {
+        return false;
+    }
+    out_begin = begin;
+    out_end = end;
+    return true;
+}
 
 static bool RasterCancelled(const std::atomic<bool>* cancelled) {
     return cancelled && cancelled->load(std::memory_order_relaxed);
@@ -123,9 +154,23 @@ static void DrawUnderline(RasterImage& img, int x0, int x1, int y, int mode) {
 static bool DrawUtf8Line(RasterImage& img, const lv_font_t* font, int x, int line_top, const char* utf8, bool faux_bold,
                          int* out_end_x, bool vertical, bool antialias, int* out_ink_bottom,
                          const TextLineSpacing& spacing, int letter_gap,
-                         const std::atomic<bool>* cancelled) {
+                         const std::atomic<bool>* cancelled, const RasterSelSpan* sel = nullptr) {
     if (font == nullptr || utf8 == nullptr) {
         return false;
+    }
+    if (sel != nullptr) {
+        if (sel->out_x0 != nullptr) {
+            *sel->out_x0 = INT32_MAX;
+        }
+        if (sel->out_x1 != nullptr) {
+            *sel->out_x1 = INT32_MIN;
+        }
+        if (sel->out_y0 != nullptr) {
+            *sel->out_y0 = INT32_MAX;
+        }
+        if (sel->out_y1 != nullptr) {
+            *sel->out_y1 = INT32_MIN;
+        }
     }
     uint8_t* scratch = GlyphScratch();
     if (scratch == nullptr) {
@@ -142,6 +187,7 @@ static bool DrawUtf8Line(RasterImage& img, const lv_font_t* font, int x, int lin
 
     int glyph_index = 0;
     TextSpacingState spacing_state;
+    size_t consumed = 0;
     while (left > 0) {
         if (RasterCancelled(cancelled)) {
             return false;
@@ -153,6 +199,8 @@ static bool DrawUtf8Line(RasterImage& img, const lv_font_t* font, int x, int lin
         }
         p += n;
         left -= n;
+        const size_t glyph_byte = consumed;
+        consumed += n;
         if (cp == '\n' || cp == '\r') {
             if (vertical && cp == '\n') {
                 pen_x += font->line_height;
@@ -167,9 +215,22 @@ static bool DrawUtf8Line(RasterImage& img, const lv_font_t* font, int x, int lin
             if (!vertical) {
                 ObserveTextGlyph(spacing_state, font, cp, gdsc, false, letter_gap);
             }
-            pen_x += TextAdvanceWithGap(vertical ? VerticalAdvance(cp, font->line_height, 1)
-                                                 : std::max(1, static_cast<int>(lv_font_get_glyph_width(font, cp, 0))),
-                                        letter_gap);
+            const int glyph_advance =
+                TextAdvanceWithGap(vertical ? VerticalAdvance(cp, font->line_height, 1)
+                                            : std::max(1, static_cast<int>(lv_font_get_glyph_width(font, cp, 0))),
+                                   letter_gap);
+            if (sel != nullptr && glyph_byte < sel->end && glyph_byte + n > sel->begin) {
+                const int cell0 = vertical ? line_top + pen_x - x : pen_x;
+                if (!vertical && sel->out_x0 != nullptr && sel->out_x1 != nullptr) {
+                    *sel->out_x0 = std::min(*sel->out_x0, cell0);
+                    *sel->out_x1 = std::max(*sel->out_x1, cell0 + glyph_advance - 1);
+                }
+                if (vertical && sel->out_y0 != nullptr && sel->out_y1 != nullptr) {
+                    *sel->out_y0 = std::min(*sel->out_y0, cell0);
+                    *sel->out_y1 = std::max(*sel->out_y1, cell0 + glyph_advance - 1);
+                }
+            }
+            pen_x += glyph_advance;
             continue;
         }
         if (!vertical) {
@@ -177,6 +238,11 @@ static bool DrawUtf8Line(RasterImage& img, const lv_font_t* font, int x, int lin
         }
         const int shift =
             vertical ? spacing.Offset(vertical_slot) : spacing.Offset(spacing_state.slots, spacing_state.capacity);
+        const int glyph_advance = TextAdvanceWithGap(
+            vertical ? VerticalAdvance(cp, font->line_height, std::max(1, static_cast<int>(gdsc.adv_w)))
+                     : TextGlyphAdvance(gdsc),
+            letter_gap);
+        const int sel_cell0 = vertical ? line_top + pen_x - x + shift : pen_x + shift;
         if (gdsc.resolved_font == nullptr) {
             gdsc.resolved_font = font;
         }
@@ -243,10 +309,17 @@ static bool DrawUtf8Line(RasterImage& img, const lv_font_t* font, int x, int lin
                 font->release_glyph(font, &gdsc);
             }
         }
-        pen_x += TextAdvanceWithGap(
-            vertical ? VerticalAdvance(cp, font->line_height, std::max(1, static_cast<int>(gdsc.adv_w)))
-                     : TextGlyphAdvance(gdsc),
-            letter_gap);
+        if (sel != nullptr && glyph_byte < sel->end && glyph_byte + n > sel->begin) {
+            if (!vertical && sel->out_x0 != nullptr && sel->out_x1 != nullptr) {
+                *sel->out_x0 = std::min(*sel->out_x0, sel_cell0);
+                *sel->out_x1 = std::max(*sel->out_x1, sel_cell0 + glyph_advance - 1);
+            }
+            if (vertical && sel->out_y0 != nullptr && sel->out_y1 != nullptr) {
+                *sel->out_y0 = std::min(*sel->out_y0, sel_cell0);
+                *sel->out_y1 = std::max(*sel->out_y1, sel_cell0 + glyph_advance - 1);
+            }
+        }
+        pen_x += glyph_advance;
     }
     if (out_end_x != nullptr) {
         *out_end_x = pen_x + (vertical ? spacing.Offset(std::max(0, glyph_index - 1))
@@ -292,7 +365,8 @@ uint8_t ReadingBackgroundPixel(int mode, int x, int y, int width, int height) {
 
 bool RasterPageTextToL8(const Page& page, const lv_font_t* font, int spacing_percent, lv_coord_t para_gap, int page_w,
                         int page_h, int underline_mode, RasterImage& out, bool antialias, std::vector<int>* image_tops,
-                        const TextStyle& style, const std::atomic<bool>* cancelled) {
+                        const TextStyle& style, const BookSourceRange* ranges, size_t range_count,
+                        const std::atomic<bool>* cancelled) {
     out.Reset();
     if (image_tops) {
         image_tops->clear();
@@ -354,6 +428,7 @@ bool RasterPageTextToL8(const Page& page, const lv_font_t* font, int spacing_per
         // 章名可能含「第N章\\n章节名」：按行画并垂直推进
         if (item.chapter_title && std::strchr(txt, '\n') != nullptr) {
             const char* p = txt;
+            size_t line_off = 0;
             while (p != nullptr && *p != '\0') {
                 const char* nl = std::strchr(p, '\n');
                 std::string line = nl ? std::string(p, static_cast<size_t>(nl - p)) : std::string(p);
@@ -364,12 +439,30 @@ bool RasterPageTextToL8(const Page& page, const lv_font_t* font, int spacing_per
                     return false;
                 }
                 const int line_y = y + layout.TextOffset(row);
-                if (!DrawUtf8Line(out, font, text_x, line_y, line.c_str(), true, nullptr, false, antialias, nullptr,
-                                  spacing, style.letter_gap, cancelled)) {
+                int ink_bottom = -1, sel_x0 = 0, sel_x1 = -1;
+                RasterSelSpan sel_span;
+                size_t item_span_begin = 0, item_span_end = 0;
+                if (UnionItemSpan(item, ranges, range_count, item_span_begin, item_span_end)) {
+                    const size_t lo = std::max(item_span_begin, line_off);
+                    const size_t hi = std::min(item_span_end, line_off + line.size());
+                    if (lo < hi) {
+                        sel_span.begin = lo - line_off;
+                        sel_span.end = hi - line_off;
+                        sel_span.out_x0 = &sel_x0;
+                        sel_span.out_x1 = &sel_x1;
+                    }
+                }
+                if (!DrawUtf8Line(out, font, text_x, line_y, line.c_str(), true, nullptr, false, antialias,
+                                  &ink_bottom, spacing, style.letter_gap, cancelled, &sel_span)) {
                     out.Reset();
                     return false;
                 }
+                if (sel_x0 <= sel_x1 && ink_bottom >= 0) {
+                    DrawUnderline(out, sel_x0, sel_x1,
+                                  line_y + ReaderUnderlineTop(ink_bottom) + style.underline_offset, 1);
+                }
                 y += layout.CellHeight(row++);
+                line_off += line.size() + (nl ? 1 : 0);
                 p = nl ? nl + 1 : nullptr;
             }
             any = true;
@@ -390,14 +483,27 @@ bool RasterPageTextToL8(const Page& page, const lv_font_t* font, int spacing_per
         int end_x = text_x;
         int ink_bottom = -1;
         const int line_y = y + layout.TextOffset(row);
+        int sel_x0 = 0, sel_x1 = -1;
+        RasterSelSpan sel_span;
+        size_t span_begin = 0, span_end = 0;
+        if (UnionItemSpan(item, ranges, range_count, span_begin, span_end)) {
+            sel_span.begin = span_begin;
+            sel_span.end = span_end;
+            sel_span.out_x0 = &sel_x0;
+            sel_span.out_x1 = &sel_x1;
+        }
         if (!DrawUtf8Line(out, font, text_x, line_y, txt, item.chapter_title, &end_x, false, antialias, &ink_bottom,
-                          spacing, style.letter_gap, cancelled)) {
+                          spacing, style.letter_gap, cancelled, &sel_span)) {
             out.Reset();
             return false;
         }
         if (!item.chapter_title && underline_mode > 0 && ink_bottom >= 0) {
             const int ul_y = line_y + ReaderUnderlineTop(ink_bottom) + style.underline_offset;
             DrawUnderline(out, text_x, end_x - 1, ul_y, underline_mode);
+        }
+        if (sel_x0 <= sel_x1 && ink_bottom >= 0) {
+            const int ul_y = line_y + ReaderUnderlineTop(ink_bottom) + style.underline_offset;
+            DrawUnderline(out, sel_x0, sel_x1, ul_y, 1);
         }
         y += layout.CellHeight(row++);
         any = true;
@@ -409,7 +515,8 @@ bool RasterPageTextToL8(const Page& page, const lv_font_t* font, int spacing_per
 
 bool RasterPageVerticalTextToL8(const Page& page, const lv_font_t* font, int spacing_percent, lv_coord_t para_gap,
                                 int page_w, int page_h, int rule_mode, RasterImage& out, bool antialias,
-                                bool right_to_left, const TextStyle& style, const std::atomic<bool>* cancelled) {
+                                bool right_to_left, const TextStyle& style, const BookSourceRange* ranges,
+                                size_t range_count, const std::atomic<bool>* cancelled) {
     out.Reset();
     if (!font || font->line_height == 0 || page_w <= 0 || page_h <= 0 || !PageIsTextOnly(page)) {
         return false;
@@ -452,8 +559,17 @@ bool RasterPageVerticalTextToL8(const Page& page, const lv_font_t* font, int spa
         const auto spacing = MakeTextLineSpacing(font, item.text, page_h - top,
                                                  style.justify && item.justify && !item.chapter_title,
                                                  true, style.letter_gap);
+        int sel_y0 = 0, sel_y1 = -1;
+        RasterSelSpan sel_span;
+        size_t span_begin = 0, span_end = 0;
+        if (UnionItemSpan(item, ranges, range_count, span_begin, span_end)) {
+            sel_span.begin = span_begin;
+            sel_span.end = span_end;
+            sel_span.out_y0 = &sel_y0;
+            sel_span.out_y1 = &sel_y1;
+        }
         if (!DrawUtf8Line(out, font, column_x, top, item.text.c_str(), item.chapter_title, nullptr, true, antialias,
-                          nullptr, spacing, style.letter_gap, cancelled)) {
+                          nullptr, spacing, style.letter_gap, cancelled, &sel_span)) {
             out.Reset();
             return false;
         }
@@ -464,6 +580,12 @@ bool RasterPageVerticalTextToL8(const Page& page, const lv_font_t* font, int spa
                 if (rule_mode != 2 || ReaderDashedUnderlineInk(y, 0)) {
                     PlotInk(out, rule_x, y);
                 }
+            }
+        }
+        if (sel_y0 <= sel_y1) {
+            const int rule_x = column_x + cell + kReaderUnderlineGap + style.underline_offset;
+            for (int y = sel_y0; y <= sel_y1; ++y) {
+                PlotInk(out, rule_x, y);
             }
         }
         x += layout.CellHeight(row++);
