@@ -61,6 +61,38 @@ static SelectionHit HitAt(Page& page, size_t item, size_t byte_off) {
     return hit;
 }
 
+// 直排光柵欄位（page_text_raster.cc 直排分支的同一走法）：回傳第 want 個
+// 文字列在 page_w 內的 [lo, hi)；RTL 時列由右向左排，與命中判定無關的獨立對照。
+static bool RenderedColumn(const Page& page, const lv_font_t* font, int page_w, int spacing_percent,
+                           lv_coord_t para_gap, int line_gap, size_t want, bool rtl, int& lo, int& hi) {
+    const auto layout = MakeTextLineLayout(font, page_w, spacing_percent, true, line_gap);
+    int x = 0, row = 0;
+    bool any = false, previous_title = false;
+    for (size_t idx = 0; idx < page.items.size(); ++idx) {
+        const auto& item = page.items[idx];
+        if (item.kind != ContentKind::kText || item.text.empty()) {
+            continue;
+        }
+        if (any && item.para_gap_before) {
+            x += ReaderParagraphGap(para_gap, previous_title);
+        }
+        if (row >= layout.count) {
+            return false;
+        }
+        const int cell = layout.CellHeight(row);
+        if (idx == want) {
+            lo = rtl ? page_w - x - cell : x;
+            hi = lo + cell;
+            return true;
+        }
+        x += cell;
+        ++row;
+        previous_title = item.chapter_title;
+        any = true;
+    }
+    return false;
+}
+
 static void Put32(std::vector<uint8_t>& bytes, uint32_t value) {
     for (int i = 0; i < 4; ++i) {
         bytes.push_back(static_cast<uint8_t>(value >> (i * 8)));
@@ -310,6 +342,96 @@ int main() {
     extra.end = {0, 0, 303};
     extra.excerpt = "x";
     Check("corrupt blocks save", !broken.Add(extra, error));
+
+    // ---- 直排 RTL 命中（89.34：照片頁重現）----
+    // 章名列 + 6 列正文，RTL（章名在最右），段距 56；行距 36 使 7 列剛好排滿 636 寬。
+    // 預期：觸控點落在光柵哪一列，就命中該列的 item；現行碼以 LTR 順序查列，
+    // 左側觸控會回到 item 0（章標題），右側／鏡像段距帶觸控會不命中、掉回翻頁。
+    lv_font_t vfont{};
+    vfont.line_height = 40;
+    vfont.base_line = 32;
+    TextStyle vstyle;
+    vstyle.line_gap = 36;
+    Page vpage;
+    {
+        PageItem title = MakeItem("第二章我的兒子天生具有非凡的才能嗎？", 0, 0);
+        title.chapter_title = true;
+        vpage.items.push_back(title);
+        const char* cols[] = {"因為能夠說自己受到了神的特別眷顧", "有人無數次這樣告訴我",
+                              "有某種使自己能做別人不", "非常愉快的事但說實話",
+                              "我曾向一千多人否認過這一點", "我的大多數朋友和熟人"};
+        uint32_t begin = 60;
+        for (int i = 0; i < 6; ++i) {
+            PageItem col = MakeItem(cols[i], static_cast<uint32_t>(i + 1), begin, i == 0);
+            col.justify = true;
+            vpage.items.push_back(col);
+            begin += static_cast<uint32_t>(std::string(cols[i]).size());
+        }
+    }
+    const int kVW = 636, kVH = 1000;
+    auto HitV = [&](int x, int y, bool rtl) {
+        return SelectionHitTest(vpage, &vfont, 10, 56, kVW, kVH, vstyle, x, y, true, rtl);
+    };
+    int lo = 0, hi = 0;
+    // 照片 1：拇指在最左列（渲染上最左一列 item 6），現行碼命中 item 0 章標題。
+    if (RenderedColumn(vpage, &vfont, kVW, 10, 56, 36, 6, true, lo, hi)) {
+        const auto hit = HitV((lo + hi) / 2, 100, true);
+        Check("vertical rtl leftmost column hits last item", hit.found && hit.item_index == 6);
+    } else {
+        Check("vertical rtl leftmost column hits last item", false);
+    }
+    // 章名列（最右）：應命中 item 0，現行碼命中最左列。
+    if (RenderedColumn(vpage, &vfont, kVW, 10, 56, 36, 0, true, lo, hi)) {
+        const auto hit = HitV((lo + hi) / 2, 100, true);
+        Check("vertical rtl title column hits item 0", hit.found && hit.item_index == 0);
+    } else {
+        Check("vertical rtl title column hits item 0", false);
+    }
+    // 中間列：應命中對應列，現行碼鏡像錯列。
+    if (RenderedColumn(vpage, &vfont, kVW, 10, 56, 36, 3, true, lo, hi)) {
+        const auto hit = HitV((lo + hi) / 2, 100, true);
+        Check("vertical rtl middle column hits item 3", hit.found && hit.item_index == 3);
+    } else {
+        Check("vertical rtl middle column hits item 3", false);
+    }
+    // 鏡像後的章名段距帶（LTR 位置的空隙，渲染上有字的第 5 列）：現行碼不命中、掉回翻頁。
+    {
+        const auto vlayout = MakeTextLineLayout(&vfont, kVW, 10, true, 36);
+        const int mirror_gap_x = vlayout.CellHeight(0) + ReaderParagraphGap(56, true) / 2;
+        const auto hit = HitV(mirror_gap_x, 100, true);
+        Check("vertical rtl mirrored gap hits rendered item", hit.found && hit.item_index == 5);
+    }
+    // 右緣章名列內側：現行碼 x 超出 LTR 累計寬、不命中、掉回翻頁。
+    if (RenderedColumn(vpage, &vfont, kVW, 10, 56, 36, 0, true, lo, hi)) {
+        const auto hit = HitV(hi - 6, 100, true);
+        Check("vertical rtl right edge title hits item 0", hit.found && hit.item_index == 0);
+    } else {
+        Check("vertical rtl right edge title hits item 0", false);
+    }
+    // 真實段距帶（章名列左側空隙）：渲染上無字，本版仍不命中（放寬命中屬待定案行為）。
+    if (RenderedColumn(vpage, &vfont, kVW, 10, 56, 36, 0, true, lo, hi)) {
+        const auto hit = HitV(lo - ReaderParagraphGap(56, true) / 2, 100, true);
+        Check("vertical rtl real gap still misses", !hit.found);
+    } else {
+        Check("vertical rtl real gap still misses", false);
+    }
+    // LTR 直排對照：列順序與命中一致，修復不可弄壞。
+    if (RenderedColumn(vpage, &vfont, kVW, 10, 56, 36, 3, false, lo, hi)) {
+        const auto hit = HitV((lo + hi) / 2, 100, false);
+        Check("vertical ltr middle column hits item 3", hit.found && hit.item_index == 3);
+    } else {
+        Check("vertical ltr middle column hits item 3", false);
+    }
+    // 橫排對照：第二行命中 item 1。
+    {
+        Page hpage;
+        hpage.items.push_back(MakeItem("第一行文字內容", 0, 0));
+        hpage.items.push_back(MakeItem("第二行文字內容", 1, 21));
+        const auto hlayout = MakeTextLineLayout(&vfont, kVH, 10, false, 36);
+        const int hy = hlayout.CellHeight(0) + hlayout.CellHeight(1) / 2;
+        const auto hhit = SelectionHitTest(hpage, &vfont, 10, 56, kVW, kVH, vstyle, 100, hy, false, false);
+        Check("horizontal second row hits item 1", hhit.found && hhit.item_index == 1);
+    }
 
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

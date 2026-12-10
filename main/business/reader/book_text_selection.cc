@@ -318,12 +318,16 @@ SelectionHit SelectionHitTest(const Page& page, const lv_font_t* font, int spaci
             if (row >= layout.count || col_x_origin + layout.CellHeight(row) > page_w) {
                 return {};
             }
-            const int column_x =
-                (rtl ? page_w - col_x_origin - layout.CellHeight(row) : col_x_origin) + layout.TextOffset(row);
+            const int cell_x =
+                rtl ? page_w - col_x_origin - layout.CellHeight(row) : col_x_origin;
+            // 直排 RTL 時列由右向左排，與光柵（page_text_raster.cc 直排分支）
+            // 同一面鏡像公式；先前此處沿用 LTR 累計原點查 x，左側觸控會
+            // 回到 item 0（章標題），右側／鏡像段距帶觸控則不命中、掉回翻頁。
+            const int column_x = cell_x + layout.TextOffset(row);
             const int top = item.para_indent && !item.chapter_title
                                 ? std::min(style.indent_chars * cell, std::max(0, page_h - cell))
                                 : 0;
-            if (x >= col_x_origin && x < col_x_origin + layout.CellHeight(row)) {
+            if (x >= cell_x && x < cell_x + layout.CellHeight(row)) {
                 const auto spacing = MakeTextLineSpacing(font, item.text, page_h - top,
                                                          style.justify && item.justify && !item.chapter_title, true,
                                                          style.letter_gap);
