@@ -22,6 +22,8 @@
 #include "ui/apps/book/reader/book_layout_worker.h"
 #include "ui/apps/book/reader/book_page_image.h"
 #include "ui/apps/book/reader/book_reader_orient.h"
+#include "ui/apps/book/reader/book_note_editor.h"
+#include "ui/apps/book/reader/book_reading_ai.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
 #include "business/reader/book_reader_prefs.h"
 #include "ui/apps/book/reader/book_toc_footer.h"
@@ -85,6 +87,23 @@ static bool CancelBookBatchForKey(const char* key) {
     return false;
 }
 
+// B 語意（89.35）：問 AI／備註覆蓋頁開著時，返回鍵（vk_prev／vk_home）第一次
+// 先關面板、吃掉這次按鍵，不翻頁、不離開閱讀器；面板關了，下一次返回才走
+// 原本的離開流程。語音問答進行中、答案頁、問題頁一視同仁，關面板時進行中
+// 的提問一併停掉（BookReadingAiClose 停輪詢、清 s_busy、刪面板）。
+// 兩面板實務上互斥（問 AI 面板蓋住全屏時點不到備註入口），問 AI 優先關。
+static bool CloseTopReaderPanelForBackKey() {
+    if (BookReadingAiIsOpen()) {
+        BookReadingAiClose();
+        return true;
+    }
+    if (BookNoteEditorIsOpen()) {
+        BookNoteEditorClose();
+        return true;
+    }
+    return false;
+}
+
 bool BookScreen::OnBootClick() {
     // 仅正文阅读屏：BOOT 短按切换悬浮排版卡片（弹出/收起）；其余页面不消费。
     if (std::strcmp(VkKey_ActiveScreen(), kScreenRead) != 0) {
@@ -104,6 +123,12 @@ bool BookScreen::OnVkKeyLongPress(const char* key_name) {
         return false;
     }
     if (CancelBookBatchForKey(key_name)) {
+        return true;
+    }
+    // 長按上一頁：面板開著時先關面板，不啟動連續翻頁（翻頁會蓋在面板下）。
+    // 長按 HOME 維持原意回系統首頁，面板由 ReleaseReaderSessionForLeave() 清理。
+    if (std::strcmp(key_name, "vk_prev") == 0 && std::strcmp(VkKey_ActiveScreen(), kScreenRead) == 0 &&
+        CloseTopReaderPanelForBackKey()) {
         return true;
     }
     // 与 397 一致：先退出阅读并恢复竖屏，再回系统首页。
@@ -141,6 +166,10 @@ bool BookScreen::OnPageKey(const char* key_name, bool long_press) {
     if (BookmarkMessageVisible() || (shelf && (st.shelf.shelf_multi || ShelfDeleteBusy()))) {
         return true;
     }
+    // B 語意（89.35）：分頁鍵上一頁在面板開著時也先關面板，不在面板下翻頁。
+    if (reader && std::strcmp(key_name, "vk_prev") == 0 && CloseTopReaderPanelForBackKey()) {
+        return true;
+    }
     if (long_press) {
         VkPageRepeatTryStart(key_name, BookPageRepeatStep);
     } else {
@@ -172,6 +201,12 @@ bool BookScreen::OnVkKey(const char* key_name) {
     }
 
     if (std::strcmp(screen, kScreenRead) == 0) {
+        // B 語意（89.35）：問 AI／備註面板開著時，返回鍵第一次先關面板、
+        // 吃掉這次按鍵，不翻頁、不離開閱讀器。放自動翻頁與 HOME 分派之前。
+        if ((std::strcmp(key_name, "vk_prev") == 0 || std::strcmp(key_name, "vk_home") == 0) &&
+            CloseTopReaderPanelForBackKey()) {
+            return true;
+        }
         if (std::strcmp(key_name, "vk_prev") == 0 || std::strcmp(key_name, "vk_next") == 0) {
             ReaderAutoTurnManualInput();
         }

@@ -5,6 +5,7 @@
 #include <ctime>
 #include <string>
 #include <utility>
+#include <esp_log.h>
 #include <lvgl.h>
 #include "ui/apps/book/reader/book_note_editor.h"
 #include "assets/lang_reader.h"
@@ -55,6 +56,50 @@ static void ClosePanel() {
     s_entry_id = 0;
     s_entry = BookBookmark{};
     s_on_saved = {};
+}
+
+bool BookNoteEditorIsOpen() {
+    return s_panel != nullptr && lv_obj_is_valid(s_panel);
+}
+
+void BookNoteEditorClose() {
+    if (s_panel == nullptr) {
+        return;
+    }
+    ClosePanel();
+}
+
+/**
+ * @brief 面板掛 LV_EVENT_DELETE 自清（89.35，與選區動作列同款做法）。
+ *
+ * 面板本體若被外部刪樹，s_panel 在此歸空，不再懸空。ClosePanel() 經
+ * lv_obj_delete 刪面板時也會走這裡，兩邊冪等。
+ */
+static void AttachPanelDeleteGuard() {
+    lv_obj_add_event_cb(
+        s_panel,
+        [](lv_event_t* event) {
+            if (lv_event_get_target(event) == s_panel) {
+                s_panel = nullptr;
+            }
+        },
+        LV_EVENT_DELETE, nullptr);
+}
+
+/**
+ * @brief 縱深防禦：面板指標殘留但 LVGL 物件已失效時，先清掉殘留指標。
+ *
+ * 正常路徑 DELETE 回呼已歸空，此處只防萬一；s_textarea 為面板子樹，隨同失效。
+ */
+static void ClearStalePanel() {
+    if (s_panel != nullptr && !lv_obj_is_valid(s_panel)) {
+        ESP_LOGW(TAG, "note-editor open: stale panel, clearing");
+        s_panel = s_textarea = nullptr;
+        s_existing = false;
+        s_entry_id = 0;
+        s_entry = BookBookmark{};
+        s_on_saved = {};
+    }
 }
 
 static void ApplyNoteSave(ScreenUiCompletion* completion) {
@@ -216,6 +261,7 @@ static void OpenEditorPanel() {
     }
     auto* panel = lv_obj_create(screen);
     s_panel = panel;
+    AttachPanelDeleteGuard();
     lv_obj_remove_style_all(panel);
     lv_obj_set_size(panel, LV_HOR_RES, LV_VER_RES);
     lv_obj_set_pos(panel, 0, 0);
@@ -284,7 +330,12 @@ static void OpenEditorPanel() {
 
 void BookNoteEditorOpenForRange(const BookSourceRange& range, const std::string& excerpt,
                                 BookNoteSavedCallback on_saved) {
-    if (s_panel != nullptr || s_saving || !SourceBefore(range.start, range.end)) {
+    ClearStalePanel();
+    if (BookNoteEditorIsOpen()) {
+        ESP_LOGW(TAG, "note-editor open-for-range: panel already open, ignored");
+        return;
+    }
+    if (s_saving || !SourceBefore(range.start, range.end)) {
         return;
     }
     auto& st = Book_State();
@@ -308,7 +359,12 @@ void BookNoteEditorOpenForRange(const BookSourceRange& range, const std::string&
 }
 
 void BookNoteEditorOpenForEntry(uint32_t id) {
-    if (s_panel != nullptr || s_saving || id == 0) {
+    ClearStalePanel();
+    if (BookNoteEditorIsOpen()) {
+        ESP_LOGW(TAG, "note-editor open-for-entry: panel already open, ignored");
+        return;
+    }
+    if (s_saving || id == 0) {
         return;
     }
     auto& st = Book_State();

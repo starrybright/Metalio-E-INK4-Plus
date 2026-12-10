@@ -19,6 +19,18 @@
 /** @brief 儲存／刪除完成回呼（ok 為寫盤是否成功） */
 using BookNoteSavedCallback = std::function<void(bool ok)>;
 
+/** @brief 備註編輯器面板是否開著（面板指標非空且 LVGL 物件仍有效） */
+bool BookNoteEditorIsOpen();
+
+/**
+ * @brief 關閉備註編輯器面板（89.35：對外匯出 ClosePanel）。
+ *
+ * 只關面板 UI、清編輯中狀態；寫盤進行中（s_saving／s_save）不動，寫盤完成
+ * 後的 ApplyNoteSave 仍會接回（面板已關、session 已離開時皆有防護）。
+ * 面板未開時為 no-op。由 ReleaseReaderSessionForLeave() 在離開閱讀器時呼叫。
+ */
+void BookNoteEditorClose();
+
 /** @brief 從選取範圍新增一則手寫備註（編輯器覆蓋頁，儲存後呼叫 on_saved） */
 void BookNoteEditorOpenForRange(const BookSourceRange& range, const std::string& excerpt,
                                 BookNoteSavedCallback on_saved = {});

@@ -33,7 +33,9 @@
 #include "ui/apps/book/reader/book_auto_turn.h"
 #include "ui/apps/book/reader/book_layout_debounce.h"
 #include "ui/apps/book/reader/book_layout_worker.h"
+#include "ui/apps/book/reader/book_note_editor.h"
 #include "ui/apps/book/reader/book_open_worker.h"
+#include "ui/apps/book/reader/book_reading_ai.h"
 #include "ui/apps/book/reader/book_page_work.h"
 #include "ui/apps/book/reader/book_page_image.h"
 #include "ui/apps/book/reader/book_reader_body.h"
@@ -445,6 +447,13 @@ void WarnReaderWorkersBusy(const char* where) {
 }
 
 void ReleaseReaderSessionForLeave() {
+    // 89.35：問 AI／備註覆蓋頁是 read_scr 的子物件、靜態指標為行程級全域。
+    // 先關面板清靜態指標，再拆閱讀器；否則面板隨舊畫面釋放後 s_panel 懸空，
+    // 重進書後問 AI 入口在防重檢查靜默返回、唯重開機可清。ClosePanel 內的
+    // RequestRenderReaderPage() 只是合併一次重繪請求，隨後拆畫面即被取代。
+    // 所有離開閱讀器的路徑（回書單／回書架／回系統首頁）皆經此函式，一次覆蓋。
+    BookReadingAiClose();
+    BookNoteEditorClose();
     CancelReaderPageWork();
     EndReadingTimeTracking();
     StopReaderAutoOrient();

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <esp_log.h>
 #include <lvgl.h>
 #include "assets/lang_reader.h"
 #include "business/conversation/person_store.h"
@@ -82,6 +83,54 @@ static void ClosePanel() {
     s_has_sel_range = false;
     s_last_answer.clear();
     RequestRenderReaderPage();  // 回到原頁，頁面位置不變
+}
+
+bool BookReadingAiIsOpen() {
+    return s_panel != nullptr && lv_obj_is_valid(s_panel);
+}
+
+void BookReadingAiClose() {
+    if (s_panel == nullptr && !s_busy && s_poll_timer == nullptr) {
+        return;
+    }
+    ClosePanel();
+}
+
+/**
+ * @brief 面板掛 LV_EVENT_DELETE 自清（89.35，與選區動作列同款做法）。
+ *
+ * 面板本體若被外部刪樹（如 ScreenLoadReplace 刪舊畫面），s_panel 在此歸空，
+ * 不再懸空。ClosePanel() 經 lv_obj_delete 刪面板時也會走這裡，先歸空再由
+ * ClosePanel() 續清其餘指標，兩邊冪等。
+ */
+static void AttachPanelDeleteGuard() {
+    lv_obj_add_event_cb(
+        s_panel,
+        [](lv_event_t* event) {
+            if (lv_event_get_target(event) == s_panel) {
+                s_panel = nullptr;
+            }
+        },
+        LV_EVENT_DELETE, nullptr);
+}
+
+/**
+ * @brief 縱深防禦：面板指標殘留但 LVGL 物件已失效時，先清掉全部殘留指標。
+ *
+ * 正常路徑 DELETE 回呼已歸空，此處只防萬一；殘留子物件指標皆為面板子樹，
+ * 隨面板一併失效，故一次清空。
+ */
+static void ClearStalePanel() {
+    if (s_panel != nullptr && !lv_obj_is_valid(s_panel)) {
+        ESP_LOGW(TAG, "reading-ai open: stale panel, clearing");
+        StopPoll();
+        s_busy = false;
+        s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn = nullptr;
+        // 前一輪選區／答案殘留不可漏進下一輪答案頁（否則整頁問答也出現〔存成備註〕）。
+        s_sel_range = BookSourceRange{};
+        s_has_sel_range = false;
+        s_last_answer.clear();
+    }
 }
 
 /** @brief P3：答案〔存成備註〕：答案寫入該選取的 note（source=ai），寫盤後關閉答案頁 */
@@ -187,6 +236,7 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     }
     auto* panel = lv_obj_create(st.reader.read_scr);
     s_panel = panel;
+    AttachPanelDeleteGuard();
     lv_obj_remove_style_all(panel);
     lv_obj_set_size(panel, LV_HOR_RES, LV_VER_RES);
     lv_obj_set_pos(panel, 0, 0);
@@ -399,8 +449,15 @@ static void OnParaPicked(lv_event_t* event) {
 
 void BookReadingAiOpen() {
     auto& st = Book_State();
-    if (s_panel != nullptr || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
-        st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
+    ClearStalePanel();
+    if (BookReadingAiIsOpen()) {
+        // 面板已開著：不再無聲返回，記 log 並提示（89.35）。
+        ESP_LOGW(TAG, "reading-ai open: panel already open, ignored");
+        ScreenShowToast(LangString_BOOK_AI_BUSY);
+        return;
+    }
+    if (st.reader.session == nullptr || !st.reader.session->IsOpen() || st.reader.read_scr == nullptr ||
+        !lv_obj_is_valid(st.reader.read_scr)) {
         return;
     }
     const Page* page = st.reader.session->CurrentPageData();
@@ -454,7 +511,14 @@ void BookReadingAiOpen() {
 /** @brief P2：以选区文字为范围开问答页（范围固定，不显示问这页／问这段） */
 void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRange& range) {
     auto& st = Book_State();
-    if (s_panel != nullptr || text.empty() || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
+    ClearStalePanel();
+    if (BookReadingAiIsOpen()) {
+        // 面板已開著：不再無聲返回，記 log 並提示（89.35）。
+        ESP_LOGW(TAG, "reading-ai open-with-selection: panel already open, ignored");
+        ScreenShowToast(LangString_BOOK_AI_BUSY);
+        return;
+    }
+    if (text.empty() || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
         st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
         return;
     }
@@ -479,6 +543,7 @@ static void OpenPanel(const std::vector<ReadingAiParaPreview>& paras, bool show_
     auto& st = Book_State();
     auto* panel = lv_obj_create(st.reader.read_scr);
     s_panel = panel;
+    AttachPanelDeleteGuard();
     lv_obj_remove_style_all(panel);
     lv_obj_set_size(panel, LV_HOR_RES, LV_VER_RES);
     lv_obj_set_pos(panel, 0, 0);

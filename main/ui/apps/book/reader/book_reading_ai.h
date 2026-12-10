@@ -20,5 +20,18 @@
  */
 void BookReadingAiOpen();
 
+/** @brief 問 AI 面板是否開著（面板指標非空且 LVGL 物件仍有效） */
+bool BookReadingAiIsOpen();
+
+/**
+ * @brief 關閉問 AI 面板（89.35：對外匯出 ClosePanel）。
+ *
+ * 停輪詢、清 s_busy、刪面板、全部靜態指標歸空；進行中的文字／語音請求無
+ * 取消 API，背景任務跑完或逾時（問答 60 秒、上下文 15 秒）後自行結束，
+ * 結果丟棄，s_ask_busy／s_context_busy 由背景任務收尾清零。
+ * 面板未開時為 no-op。由 ReleaseReaderSessionForLeave() 在離開閱讀器時呼叫。
+ */
+void BookReadingAiClose();
+
 /** @brief P2：以選取文字為固定範圍開問答頁（範圍不顯示切換列） */
 void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRange& range);
