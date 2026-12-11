@@ -27,6 +27,10 @@
 #include "ui/common/drawing/ui_profile.h"
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/runtime/screen_common_nav.h"
+#include "sdkconfig.h"
+#if CONFIG_PRODUCT_GLOBAL
+#include "ui/home/home_screen.h"
+#endif
 
 struct AppStoreRuntime {
     std::shared_ptr<AppStoreExecutable> executable;
@@ -422,7 +426,12 @@ static lv_obj_t* CreateRuntime() {
     if (!page->runtime->executable) {
         delete page;
         ScreenShowToast(LangString_STORE_MEMORY_ERROR);
+        #if CONFIG_PRODUCT_GLOBAL
+        // 國際版無商店頁面：載入失敗回首頁，已安裝 app 入口仍在首頁。
+        return HomeScreen::Create();
+        #else
         return AppStoreScreen::Create();
+        #endif
     }
     ScreenSetIsHome(false);
     auto* root = lv_obj_create(nullptr);

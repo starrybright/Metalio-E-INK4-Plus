@@ -62,7 +62,9 @@ static const UiApplicationEntry kApplications[] = {
     #if !CONFIG_PRODUCT_GLOBAL
     {UiAppId::WorkBuddy, "A:ic_app_home_workbuddy.spng", &kWorkBuddyName, WorkBuddyScreen::Create},
     #endif
+    #if !CONFIG_PRODUCT_GLOBAL
     {UiAppId::Store, "A:ic_app_home_cloud.spng", &LangString_STORE_TITLE, AppStoreScreen::Create},
+    #endif
     #if BOARD_HAS_CELLULAR_VOICE && !CONFIG_PRODUCT_GLOBAL
     {UiAppId::Phone, "A:ic_app_home_phone.spng", &LangString_HOME_APP_PHONE, PhoneScreen::Create},
     #endif

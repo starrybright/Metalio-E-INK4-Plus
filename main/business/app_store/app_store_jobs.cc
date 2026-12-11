@@ -2,6 +2,7 @@
 #include <new>
 #include <utility>
 #include <esp_log.h>
+#include "sdkconfig.h"
 #include "app_store.h"
 #include "assets/lang_app_store.h"
 #include "assets/lang_config.h"
@@ -31,6 +32,19 @@ static void Worker(const std::shared_ptr<AppStoreWork>& work) {
                 result.scanned = AppStoreScan(result.installed, result.error);
                 result.ok = result.scanned;
                 break;
+            #if CONFIG_PRODUCT_GLOBAL
+            // 國際版排除商店連線：目錄/詳情/更新/下載安裝不執行，
+            // 本地掃描與解除安裝保留給 ELF 執行環境。
+            case AppStoreOperation::Refresh:
+            case AppStoreOperation::PageFetch:
+            case AppStoreOperation::Install:
+            case AppStoreOperation::Detail:
+            case AppStoreOperation::CheckUpdate:
+            case AppStoreOperation::Update:
+                result.ok = false;
+                result.error = LangString_STORE_SERVER_ERROR;
+                break;
+            #else
             case AppStoreOperation::Refresh:
             case AppStoreOperation::PageFetch:
                 result.pagination = work->pagination;
@@ -55,6 +69,7 @@ static void Worker(const std::shared_ptr<AppStoreWork>& work) {
             case AppStoreOperation::Update:
                 result.ok = AppStoreInstall(work->server, work->item, result.error, result.cancelled, &result.progress);
                 break;
+            #endif
             case AppStoreOperation::Remove:
                 result.ok = AppStoreRemove(work->item, result.error);
                 break;

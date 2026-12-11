@@ -141,8 +141,10 @@ static void Home_RefreshInstalledApps(std::vector<AppStoreItem> items) {
         kSlashApps.push_back(BuiltinApp(UiAppId::Phone));
     }
     #endif
+    #if !CONFIG_PRODUCT_GLOBAL
     kApps.push_back(BuiltinApp(UiAppId::Store));
     kSlashApps.push_back(BuiltinApp(UiAppId::Store));
+    #endif
     s_home_installed = std::move(items);
     for (const auto& item : s_home_installed) {
         const AppEntry entry = {"A:ic_app_home_task.spng", nullptr, item.app_id, item.name, item.name_en};

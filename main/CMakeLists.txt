@@ -288,6 +288,12 @@ file(GLOB WORKBUDDY_SRCS ${APP_SOURCE_GLOB_FLAGS} "${CMAKE_CURRENT_SOURCE_DIR}/b
 
 file(GLOB APP_STORE_SRCS ${APP_SOURCE_GLOB_FLAGS} "${CMAKE_CURRENT_SOURCE_DIR}/business/app_store/*.cc"
     "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/app_store/*.cc")
+# 國際版（GLOBAL）商店伺服器未配置、裝置未綁平台：商店頁面不編入，
+# ELF 執行環境（runtime/已安裝 app 掃描與啟動）保留。國內版維持原樣。
+# 早期依賴掃描時 CONFIG 尚未載入，先納入作為超集，正式建置才排除。
+if(NOT CMAKE_BUILD_EARLY_EXPANSION AND CONFIG_PRODUCT_GLOBAL)
+    list(REMOVE_ITEM APP_STORE_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/app_store/app_store_screen.cc")
+endif()
 
 file(GLOB HOME_SCREEN_SRCS ${APP_SOURCE_GLOB_FLAGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/ui/home/*.cc"
