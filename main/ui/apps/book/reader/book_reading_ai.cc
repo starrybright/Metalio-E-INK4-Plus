@@ -43,11 +43,13 @@ static BookSourceRange s_sel_range;  // P3：選區問答的選取範圍（答�
 static bool s_has_sel_range = false;
 static std::string s_last_answer;  // P3：目前答案頁的答案文字（〔存成備註〕用）
 static lv_obj_t* s_quick_row = nullptr;   // 問題頁快捷列（翻譯選單定位用）
-static lv_obj_t* s_lang_card = nullptr;   // 翻譯目標語言選單卡（問題頁子物件）
+static lv_obj_t* s_lang_card = nullptr;   // 翻譯目標語言選單卡（read_scr 子物件，浮在面板與鍵盤之上）
+static lv_obj_t* s_lang_catcher = nullptr;  // 選單外點按收起的透明全屏攔截層（卡片之下）
 static int s_last_translate_lang = -1;    // 上次選的目標語言索引（僅記憶體，-1＝未選過）
 
 static void OpenPanel();
 static void DeleteKeyboardLayer();  // 第 7 項：刪鍵盤全屏層（定義在 AttachPanelDeleteGuard 後）
+static void CloseTranslateLangCard();  // 翻譯選單收起（定義在翻譯選單段）
 
 static void StopPoll() {
     if (s_poll_timer != nullptr) {
@@ -60,6 +62,9 @@ static void StopPoll() {
 static void ClosePanel() {
     s_busy = false;
     StopPoll();
+    // 翻譯選單卡與攔截層掛 read_scr（非面板子樹），關面板前先收起，
+    // 否則面板刪了選單還浮在閱讀畫面上。
+    CloseTranslateLangCard();
     // 第 7 項：先刪鍵盤層（鍵盤 DELETE 回呼會拆 textarea 事件，此時
     // textarea 還活著），再刪面板；順序反了會對已刪的 textarea 操作。
     DeleteKeyboardLayer();
@@ -83,6 +88,7 @@ bool BookReadingAiIsOpen() {
 
 void BookReadingAiClose() {
     if (s_panel == nullptr && !s_busy && s_poll_timer == nullptr) {
+        CloseTranslateLangCard();  // 面板已不在但選單孤兒時一併清掉
         return;
     }
     ClosePanel();
@@ -167,6 +173,8 @@ static void ClearStalePanel() {
         ESP_LOGW(TAG, "reading-ai open: stale panel, clearing");
         StopPoll();
         s_busy = false;
+        // 翻譯選單卡／攔截層掛 read_scr、不隨面板刪，一併清掉防孤兒。
+        CloseTranslateLangCard();
         // 第 7 項：面板被外部刪樹時，鍵盤層是 read_scr 下的兄弟節點、不會
         // 跟著刪，須一併清掉，否則鍵盤孤兒殘留。
         DeleteKeyboardLayer();
@@ -181,6 +189,10 @@ static void ClearStalePanel() {
         DeleteKeyboardLayer();
     } else if (s_keyboard_layer != nullptr && !lv_obj_is_valid(s_keyboard_layer)) {
         s_keyboard_layer = nullptr;
+    }
+    if (s_panel == nullptr && (s_lang_card != nullptr || s_lang_catcher != nullptr)) {
+        // 面板已被外部刪樹但選單卡／攔截層還在 read_scr 上：清孤兒。
+        CloseTranslateLangCard();
     }
 }
 
@@ -506,8 +518,9 @@ static void SubmitTextAsk(const std::string& question);
 // 點了彈出選單卡選目標語言，選了以「翻譯成X」送出（現有 text explain
 // 端點，伺服器不改）。原文語言由 DetectTextLanguage 依字元主導比例判斷，
 // 選單排除對應語言（簡體來源保留繁體中文，簡轉繁有意義）；判斷不確定
-// 四個全顯示。選單卡掛在問題頁面板下、快捷列下方，不被鍵盤蓋住；
-// 取消鈕或返回鍵只關選單回問題頁，不送出、不關面板。
+// 四個全顯示。選單卡＋透明攔截層掛 read_scr、快捷列下方，不被鍵盤
+// 蓋住；收起三條路（取消鈕／返回鍵／點選單外）都只關選單回問題頁，
+// 不送出、不關面板。
 struct TranslateLangOption {
     TextLanguage source;  // 原文為此語言時排除
     const char* label;
@@ -527,7 +540,10 @@ static void CloseTranslateLangCard() {
     if (s_lang_card != nullptr && lv_obj_is_valid(s_lang_card)) {
         lv_obj_delete(s_lang_card);
     }
-    s_lang_card = nullptr;
+    if (s_lang_catcher != nullptr && lv_obj_is_valid(s_lang_catcher)) {
+        lv_obj_delete(s_lang_catcher);
+    }
+    s_lang_card = s_lang_catcher = nullptr;
 }
 
 bool BookReadingAiHandleBackKey() {
@@ -540,15 +556,38 @@ bool BookReadingAiHandleBackKey() {
 }
 
 static void ShowTranslateLangCard() {
-    if (s_panel == nullptr || !lv_obj_is_valid(s_panel) || s_lang_card != nullptr) {
+    auto& st = Book_State();
+    if (s_panel == nullptr || !lv_obj_is_valid(s_panel) || s_lang_card != nullptr ||
+        st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
         return;
     }
     const TextLanguage source = DetectTextLanguage(s_scope_text);
     const TranslateLangOption* options = TranslateLangOptions();
-    auto* card = lv_obj_create(s_panel);
+    // 攔截層＋卡片掛 read_scr（面板與鍵盤層之後建，浮在兩者之上）：
+    // 點選單外任何位置（輸入框、動作列、鍵盤區）都先落在透明攔截層，
+    // 只收起選單、不送出、不關面板（Abel 2026-12-11 實機回報：選單
+    // 無法收起）。卡片在攔截層之後建，卡內按鈕照常可按。
+    auto* catcher = lv_obj_create(st.reader.read_scr);
+    s_lang_catcher = catcher;
+    lv_obj_remove_style_all(catcher);
+    lv_obj_set_size(catcher, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_pos(catcher, 0, 0);
+    lv_obj_set_style_bg_opa(catcher, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(catcher, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(catcher, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(catcher, [](lv_event_t*) { CloseTranslateLangCard(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(
+        catcher,
+        [](lv_event_t* event) {
+            if (lv_event_get_target(event) == s_lang_catcher) {
+                s_lang_catcher = nullptr;
+            }
+        },
+        LV_EVENT_DELETE, nullptr);
+    auto* card = lv_obj_create(st.reader.read_scr);
     s_lang_card = card;
     lv_obj_remove_style_all(card);
-    lv_obj_add_flag(card, LV_OBJ_FLAG_FLOATING);  // 不進面板 flex，絕對定位
+    lv_obj_add_flag(card, LV_OBJ_FLAG_FLOATING);  // 不進任何 flex，絕對定位
     lv_obj_set_width(card, LV_HOR_RES - UiSx(32));
     lv_obj_set_style_bg_color(card, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
@@ -572,12 +611,14 @@ static void ShowTranslateLangCard() {
     // 兩欄排列：排除原文後剩三個也正常（第二列一顆＋取消列）。
     lv_obj_t* row = nullptr;
     int in_row = 0;
+    int rows_created = 0;
     for (int i = 0; i < kTranslateLangCount; ++i) {
         if (options[i].source == source) {
             continue;  // 排除原文語言
         }
         if (row == nullptr || in_row == 2) {
             row = lv_obj_create(card);
+            ++rows_created;
             lv_obj_remove_style_all(row);
             lv_obj_set_width(row, lv_pct(100));
             lv_obj_set_height(row, UiSy(52));
@@ -608,7 +649,17 @@ static void ShowTranslateLangCard() {
     }
     auto* cancel = AiButton(card, LangString_BOOK_SEL_CANCEL, [](lv_event_t*) { CloseTranslateLangCard(); });
     lv_obj_set_width(cancel, lv_pct(100));
-    // 定位在快捷列正下方（面板座標系）；快捷列底緣＋小間距，整卡在鍵盤上方。
+    // 卡片高度必須明定：lv_obj 預設高 LV_DPI_DEF（130px），不設高時
+    // flex 子列溢出被裁切，第二列與取消鈕看不到（89.39 實機回報）。
+    // 高＝上下 pad（UiSx(12)×2）＋每列 UiSy(52)（語言列＋取消列）
+    // ＋列間距 UiSy(8)×列數。3 或 4 選項皆兩列語言＋一列取消，
+    // 470 上約 34＋237＋24＝295px；最壞情況（原文 4 行）卡片底約
+    // y=654，仍在鍵盤頂（y=700）上方，不被鍵盤蓋住。
+    lv_obj_set_height(card, UiSx(12) * 2 + UiSy(52) * (rows_created + 1) + UiSy(8) * rows_created);
+    // 定位在快捷列正下方（read_scr 絕對座標，x 對齊面板 content 左緣
+    // UiSx(16)、與輸入框同寬，完整覆蓋輸入框不露 placeholder）。
+    // 舊版卡片掛面板下又餵絕對座標，被面板 padding 往下右推錯位
+    // （同上回報）；改掛 read_scr 後座標系一致。
     lv_obj_update_layout(s_panel);
     lv_coord_t top = UiSy(200);
     if (s_quick_row != nullptr && lv_obj_is_valid(s_quick_row)) {
