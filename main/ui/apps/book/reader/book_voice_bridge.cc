@@ -41,6 +41,12 @@
 // 第 2 項（本檔後補）：C4 頂部「你的問題」行——問題文字與答案同一路徑、
 // 同一次快照自 flow 取用（Assistant_SnapshotLatestQuestion，D5）；
 // 拿不到時該行省略，不拿選取文字冒充。
+// 第 5 項（本檔後補）：朗讀／停止鈕顯示閘門——查證：C4 覆蓋頁與文字問答案頁
+// 皆無〔朗讀〕／〔停止播音〕鈕（線框圖〔停止 ■〕未實作，全倉亦無「朗讀」
+// 字串），故不憑空生隱藏鈕，只留 s_ctx.read_aloud_playing 旗標＋
+// BridgeSetReadAloudPlaying()／BridgeReadAloudPlaying()（預設 false＝不顯示），
+// 顯示判斷見 BridgeShowReadAloudStopButton()（snapshot 標頭，主機可測）。
+// 後端完成時的接線點見 BridgeOverlayOpen() action_row 註解。
 
 static constexpr const char* kBridgeLogTag = "VoiceBridge";
 
@@ -168,6 +174,14 @@ void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, co
         ESP_LOGE(kBridgeLogTag, "capture failed: out of memory, selection dropped");
         s_ctx = BridgeContext{};
     }
+}
+
+void BridgeSetReadAloudPlaying(bool playing) {
+    s_ctx.read_aloud_playing = playing;
+}
+
+bool BridgeReadAloudPlaying() {
+    return s_ctx.read_aloud_playing;
 }
 
 void BridgeReset() {
@@ -370,6 +384,11 @@ void BridgeOverlayOpen() {
     lv_obj_set_height(action_row, UiSy(52));
     lv_obj_set_flex_flow(action_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(action_row, UiSx(8), 0);
+    // 第 5 項：此列不建〔朗讀〕／〔停止播音〕鈕——朗讀後端未完成，後端完成前
+    // 不得出現按了沒反應的播音鈕。後端完成時的接線點：只在
+    // BridgeShowReadAloudStopButton(BridgeReadAloudPlaying()) 為真時在此列
+    // 建〔停止播音〕鈕（播音進行中才顯示），播完／停播後端翻回 false 即隱藏
+    // 該鈕；文字問答案頁（book_reading_ai.cc ApplyAskResult）同閘門。
     // 選區問答才有〔存成備註〕（整頁／整段問答沒有固定選取範圍可寫回，
     // 與文字答案頁同一守門條件）；答案為空時也不出現。
     if (s_ctx.has_sel_range && !s_ctx.answer.empty()) {

@@ -15,7 +15,12 @@
 // ＋ LV_STATE_DISABLED，點了無效且看得出無效）；剩餘時間估算自
 // ConversationController::LastActivityUs()（設計 §3.3），拿不到時只顯示
 // 兩態。點〔再問〕的權威檢查＋Toast 仍為第二道防線。
-// 不做：第 5 項朗讀鈕、第 6 項 C2 提示、第 7 項關頁 Toast、第 8 項改名。
+// 不做：第 6 項 C2 提示、第 7 項關頁 Toast、第 8 項改名。
+// 第 5 項（本檔後補）：朗讀／停止鈕顯示閘門——查證結果為 C4 與文字問答案頁
+// 皆無〔朗讀〕／〔停止播音〕鈕（線框圖〔停止 ■〕未實作），故不生隱藏鈕，
+// 只留 BridgeContext::read_aloud_playing 旗標＋BridgeSetReadAloudPlaying()／
+// BridgeReadAloudPlaying()，預設 false＝不顯示；顯示判斷見
+// BridgeShowReadAloudStopButton()（book_voice_bridge_snapshot.h，主機可測）。
 // 第 4 項（本檔後補）：覆蓋頁〔存成備註〕存完留頁（R9／R10）——寫盤成功後
 // 不 ClosePanel，Toast「已存成備註」（新字串 BOOK_AI_NOTE_SAVED）；失敗
 // 留頁、提示沿用 ApplyNoteSave 現有機制；BridgeContext 與看門計時器不動。
@@ -42,6 +47,14 @@ struct BridgeContext {
     // BridgeReset() 歸零。
     int64_t last_activity_us = 0;
     bool overlay_open = false;
+    // 第 5 項：朗讀播放狀態閘門（UX 評估建議 5）。預設 false＝朗讀後端未完成
+    // ＝C4 覆蓋頁與文字問答案頁皆不出現〔朗讀〕／〔停止播音〕鈕（查證：
+    // 兩頁目前皆無此類按鈕，線框圖 C4 的〔停止 ■〕未被實作出來；本項不憑空
+    // 生一顆隱藏的鈕，只留此旗標＋BridgeShowReadAloudStopButton() 判斷）。
+    // 後端完成後由播放殼翻旗標：開始播音 → BridgeSetReadAloudPlaying(true)
+    // （覆蓋頁顯示〔停止播音〕），播完／停播 → false（鈕隱藏）。BridgeReset()
+    // 與 BridgeCaptureFromReadingAi() 皆以全新 BridgeContext{} 覆寫，旗標歸零。
+    bool read_aloud_playing = false;
 };
 
 /**
@@ -53,6 +66,19 @@ struct BridgeContext {
  */
 void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, const std::string& scope_text,
                                 const std::string& book_title, const std::string& person_id);
+
+/**
+ * @brief 第 5 項：朗讀播放狀態閘門（UX 評估建議 5）。
+ *
+ * 預設 false（朗讀後端未完成）：C4 覆蓋頁與文字問答案頁不出現任何
+ * 〔朗讀〕／〔停止播音〕鈕。後端完成後由播放殼呼叫：開始播音傳 true
+ * （覆蓋頁依 BridgeShowReadAloudStopButton() 顯示〔停止播音〕），
+ * 播完／停播傳 false（鈕隱藏）。BridgeReset() 歸零。
+ */
+void BridgeSetReadAloudPlaying(bool playing);
+
+/** @brief 第 5 項：讀取朗讀播放狀態閘門（見 BridgeSetReadAloudPlaying） */
+bool BridgeReadAloudPlaying();
 
 /**
  * @brief 冪等清除整份 BridgeContext（字串＋選取＋答案），並停看門計時器。

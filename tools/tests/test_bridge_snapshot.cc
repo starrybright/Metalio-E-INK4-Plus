@@ -263,6 +263,12 @@ int main() {
     Check("status future last activity clamped",
           Status(true, kNow + 5000000LL, kNow) == "對話進行中（約 2 分鐘後結束）");
 
+    // 第 5 項：朗讀／停止鈕顯示閘門（BridgeShowReadAloudStopButton）。
+    // 預設（後端未完成）不顯示；播音進行中才顯示〔停止播音〕；播完／停播隱藏。
+    Check("readaloud gate default hidden", !BridgeShowReadAloudStopButton(false));
+    Check("readaloud gate playing shows stop", BridgeShowReadAloudStopButton(true));
+    Check("readaloud gate stopped hides again", !BridgeShowReadAloudStopButton(false));
+
     std::printf("bridge snapshot: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

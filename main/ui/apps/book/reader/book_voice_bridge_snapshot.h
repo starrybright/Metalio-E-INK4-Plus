@@ -85,6 +85,24 @@ inline std::string BridgeSessionStatusText(bool alive, int64_t last_activity_us,
     return std::string(buf);
 }
 
+/**
+ * @brief 第 5 項：朗讀／停止鈕顯示閘門（UX 評估建議 5、設計 §3「朗讀」語意）。
+ *
+ * 純函式，主機可測；唯一顯示條件是「朗讀後端回報正在播放」
+ * （BridgeContext::read_aloud_playing，見 book_voice_bridge.h）。
+ *  - 後端未完成（playing == false）→ 不顯示：C4 覆蓋頁與文字問答案頁
+ *    在後端完成前不得出現任何按了沒反應的播音鈕；線框圖 C4 畫的〔停止 ■〕
+ *    未被實作出來，本項亦不憑空生一顆隱藏的鈕。
+ *  - 播音進行中（playing == true）→ 只顯示〔停止播音〕；播完／停播後
+ *    後端翻回 false，鈕即隱藏（可選 12「朗讀中」狀態行不在本項範圍）。
+ * 接上方式（後端完成時）：覆蓋頁 action_row 依此函式決定是否建〔停止播音〕鈕，
+ * 播放結束回呼呼叫 BridgeSetReadAloudPlaying(false) 後重建／隱藏該鈕；
+ * 文字問答案頁（book_reading_ai.cc ApplyAskResult）同閘門。
+ */
+inline bool BridgeShowReadAloudStopButton(bool read_aloud_playing) {
+    return read_aloud_playing;
+}
+
 // span 唯讀視圖：文字借用（不擁有）、粗體旗標。
 struct BridgeSpanView {
     const char* text = nullptr;  // UTF-8，可為 nullptr（視為空）
