@@ -399,7 +399,7 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
     const auto area = ReadContentArea();
     const int lx = static_cast<int>(pt.x) - st.reader.text_col_x;
     const int ly = static_cast<int>(pt.y) - area.y1;
-    const auto hit = SelectionHitTest(*page, BookFont(), st.reader.session->LineSpacingPercent(),
+    const auto hit = SelectionHitTestSnap(*page, BookFont(), st.reader.session->LineSpacingPercent(),
                                       st.reader.session->ParaGap(), st.reader.text_col_w, st.reader.viewport_h,
                                       st.reader.session->Style(), lx, ly, vertical, rtl);
     if (!hit.found) {

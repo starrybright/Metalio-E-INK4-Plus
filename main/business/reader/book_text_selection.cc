@@ -627,3 +627,120 @@ bool SelectionItemByteSpan(const PageItem& item, const BookSourceRange& range, s
     out_end = end;
     return true;
 }
+
+namespace {
+
+struct SnapBand {
+    int begin = 0, end = 0;  // [begin, end)
+};
+
+/** @brief 橫排各文字行 y 帶（鏡像 SelectionHitTest 橫排推進，含章名多行） */
+std::vector<SnapBand> HorizontalBands(const Page& page, const lv_font_t* font, int spacing_percent,
+                                      lv_coord_t para_gap, int page_h, const TextStyle& style) {
+    std::vector<SnapBand> bands;
+    const auto layout = MakeTextLineLayout(font, page_h, spacing_percent, false, style.line_gap);
+    lv_coord_t row_y = 0;
+    int row = 0;
+    bool any = false, previous_title = false;
+    for (const auto& item : page.items) {
+        if (item.kind != ContentKind::kText) {
+            row_y += item.image_h;
+            previous_title = false;
+            any = true;
+            continue;
+        }
+        if (item.text.empty()) {
+            continue;
+        }
+        if (item.para_gap_before && any) {
+            row_y = static_cast<lv_coord_t>(row_y + ReaderParagraphGap(para_gap, previous_title));
+        }
+        int lines = 1;
+        if (item.chapter_title) {
+            lines = 1 + static_cast<int>(std::count(item.text.begin(), item.text.end(), '\n'));
+        }
+        for (int i = 0; i < lines; ++i) {
+            if (row >= layout.count || row_y + layout.CellHeight(row) > page_h) {
+                return bands;
+            }
+            bands.push_back(SnapBand{row_y, row_y + layout.CellHeight(row)});
+            row_y += layout.CellHeight(row++);
+        }
+        any = true;
+        previous_title = item.chapter_title;
+    }
+    return bands;
+}
+
+/** @brief 直排各文字欄 x 帶（鏡像 SelectionHitTest 直排推進與 RTL 鏡像） */
+std::vector<SnapBand> VerticalBands(const Page& page, const lv_font_t* font, int spacing_percent,
+                                    lv_coord_t para_gap, int page_w, const TextStyle& style, bool rtl) {
+    std::vector<SnapBand> bands;
+    const auto layout = MakeTextLineLayout(font, page_w, spacing_percent, true, style.line_gap);
+    int col_x_origin = 0, row = 0;
+    bool any = false, previous_title = false;
+    for (const auto& item : page.items) {
+        if (item.kind != ContentKind::kText || item.text.empty()) {
+            continue;
+        }
+        if (any && item.para_gap_before) {
+            col_x_origin += ReaderParagraphGap(para_gap, previous_title);
+        }
+        if (row >= layout.count || col_x_origin + layout.CellHeight(row) > page_w) {
+            return bands;
+        }
+        const int cell_x = rtl ? page_w - col_x_origin - layout.CellHeight(row) : col_x_origin;
+        bands.push_back(SnapBand{cell_x, cell_x + layout.CellHeight(row)});
+        col_x_origin += layout.CellHeight(row++);
+        any = true;
+        previous_title = item.chapter_title;
+    }
+    return bands;
+}
+
+/** @brief 座標吸附到最近帶中心；已在帶內或距帶太遠回傳原值 */
+int SnapToNearestBand(const std::vector<SnapBand>& bands, int pos, int max_distance) {
+    int best_center = pos;
+    int best_distance = -1;
+    for (const auto& band : bands) {
+        if (pos >= band.begin && pos < band.end) {
+            return pos;
+        }
+        const int distance = pos < band.begin ? band.begin - pos : pos - band.end + 1;
+        if (best_distance < 0 || distance < best_distance) {
+            best_distance = distance;
+            best_center = (band.begin + band.end) / 2;
+        }
+    }
+    return best_distance >= 0 && best_distance <= max_distance ? best_center : pos;
+}
+
+}  // namespace
+
+SelectionHit SelectionHitTestSnap(const Page& page, const lv_font_t* font, int spacing_percent,
+                                  lv_coord_t para_gap, int page_w, int page_h, const TextStyle& style, int x,
+                                  int y, bool vertical, bool rtl) {
+    const SelectionHit direct =
+        SelectionHitTest(page, font, spacing_percent, para_gap, page_w, page_h, style, x, y, vertical, rtl);
+    if (direct.found || font == nullptr) {
+        return direct;
+    }
+    // 吸附上限：段距（最大預設 80px 級）＋半行，頁尾大片空白不吸附。
+    const int max_distance = static_cast<int>(para_gap) + font->line_height / 2;
+    if (vertical) {
+        const int snapped_x = SnapToNearestBand(
+            VerticalBands(page, font, spacing_percent, para_gap, page_w, style, rtl), x, max_distance);
+        if (snapped_x == x) {
+            return direct;
+        }
+        return SelectionHitTest(page, font, spacing_percent, para_gap, page_w, page_h, style, snapped_x, y,
+                                vertical, rtl);
+    }
+    const int snapped_y = SnapToNearestBand(
+        HorizontalBands(page, font, spacing_percent, para_gap, page_h, style), y, max_distance);
+    if (snapped_y == y) {
+        return direct;
+    }
+    return SelectionHitTest(page, font, spacing_percent, para_gap, page_w, page_h, style, x, snapped_y, vertical,
+                            rtl);
+}

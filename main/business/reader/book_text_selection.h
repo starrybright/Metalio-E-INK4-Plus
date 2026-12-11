@@ -30,6 +30,16 @@ SelectionHit SelectionHitTest(const Page& page, const lv_font_t* font, int spaci
                               int page_w, int page_h, const TextStyle& style, int x, int y, bool vertical,
                               bool rtl);
 
+/**
+ * @brief R7：長按專用吸附命中——段距帶（行／欄之間空隙）長按吸附最近
+ * 行／欄，不再掉回翻頁（Abel 未定案段距帶 A/B/C，UX review 建議 B，
+ * Abel 定案全做）。僅供長按入口；點按（翻頁／點畫線）維持精確命中。
+ * 距最近行太遠（頁尾大片空白）不吸附，維持不命中。
+ */
+SelectionHit SelectionHitTestSnap(const Page& page, const lv_font_t* font, int spacing_percent,
+                                  lv_coord_t para_gap, int page_w, int page_h, const TextStyle& style, int x,
+                                  int y, bool vertical, bool rtl);
+
 /** @brief 选区：源区间半开 [start, end) 加摘录文字 */
 struct SelectionRange {
     BookSourcePosition start, end;

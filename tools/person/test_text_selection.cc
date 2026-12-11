@@ -498,6 +498,36 @@ int main() {
         Check("R1 tap after range moves end", !SelectionTapMovesStart(page, mid, after));
     }
 
+    // R7：段距帶長按吸附最近行（橫排）／欄（直排），頁尾遠處不吸附。
+    {
+        Page page;
+        page.items.push_back(MakeItem("第一段文字內容", 0, 0));
+        page.items.push_back(MakeItem("第二段文字內容", 1, 21, true));
+        const auto layout = MakeTextLineLayout(&vfont, kVH, 10, false, 36);
+        const int cell0 = layout.CellHeight(0);
+        const int gap = ReaderParagraphGap(56, false);
+        const auto near_second =
+            SelectionHitTestSnap(page, &vfont, 10, 56, kVW, kVH, vstyle, 100, cell0 + gap - 2, false, false);
+        Check("R7 horizontal gap snaps to nearer row below", near_second.found && near_second.item_index == 1);
+        const auto near_first =
+            SelectionHitTestSnap(page, &vfont, 10, 56, kVW, kVH, vstyle, 100, cell0 + 2, false, false);
+        Check("R7 horizontal gap snaps to nearer row above", near_first.found && near_first.item_index == 0);
+        const auto direct_gap =
+            SelectionHitTest(page, &vfont, 10, 56, kVW, kVH, vstyle, 100, cell0 + gap / 2, false, false);
+        Check("R7 plain hit test still misses gap", !direct_gap.found);
+        const auto far =
+            SelectionHitTestSnap(page, &vfont, 10, 56, kVW, kVH, vstyle, 100, kVH - 5, false, false);
+        Check("R7 far below last row does not snap", !far.found);
+        int lo = 0, hi = 0;
+        if (RenderedColumn(vpage, &vfont, kVW, 10, 56, 36, 0, true, lo, hi)) {
+            const int gap_x = lo - ReaderParagraphGap(56, true) / 2;
+            const auto vsnap = SelectionHitTestSnap(vpage, &vfont, 10, 56, kVW, kVH, vstyle, gap_x, 100, true, true);
+            Check("R7 vertical gap snaps to nearest column", vsnap.found);
+        } else {
+            Check("R7 vertical gap snaps to nearest column", false);
+        }
+    }
+
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
