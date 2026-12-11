@@ -312,7 +312,7 @@ static void UpdateAnswerNavButtons() {
  * 鏈式傳播（電子紙拖捲不彈跳、不把捲動傳給面板；第 2 項動作列下移即
  * 彈性超捲所致）；未超高時連 SCROLLABLE 一併關，避免無內容可捲還能拖動。
  */
-void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines) {
+void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines, bool with_prefix) {
     if (panel == nullptr || text.empty()) {
         return;
     }
@@ -321,7 +321,9 @@ void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text,
     lv_obj_remove_style_all(block);
     lv_obj_set_width(block, lv_pct(100));
     lv_obj_set_style_bg_opa(block, LV_OPA_TRANSP, 0);
-    const std::string display = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + text + "」";
+    // R10：備註編輯器摘錄共用本區塊（with_prefix=false：不加「選取原文：」與引號）。
+    const std::string display =
+        with_prefix ? std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + text + "」" : text;
     auto* label = lv_label_create(block);
     lv_label_set_text(label, display.c_str());
     lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);

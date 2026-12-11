@@ -279,6 +279,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_REPLACE_NOTE, "取代备注", "Replace note", "取代備註") \
     X(BOOK_AI_BACK_QUESTION, "回问题页", "Back to question", "回問題頁") \
     X(BOOK_AI_ASKING_WAIT, "询问中，请稍候", "Asking. Please wait.", "詢問中，請稍候") \
+    X(BOOK_SEL_DELETE_CONFIRM, "删除这则画线与备注？", "Delete this highlight and note?", "刪除這則畫線與備註？") \
+    X(BOOK_BOOKMARK_PAGE_FMT, "第 %u 页", "Page %u", "第 %u 頁") \
+    X(BOOK_BOOKMARK_EDIT, "编辑", "Edit", "編輯") \
+    X(BOOK_BOOKMARK_GO, "前往", "Go", "前往") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \

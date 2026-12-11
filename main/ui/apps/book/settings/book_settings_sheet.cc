@@ -2202,6 +2202,36 @@ static void BuildSheetBookmarks(lv_obj_t* body) {
         lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
         lv_obj_set_pos(dot, column_x + x(sample.dot_x) - dot_size / 2, row_top + text_h / 2 - dot_size / 2);
         BindBookmarkContent(dot, entry.id);
+        // R11：頁碼＋語意（編輯／前往）＋備註首行小字，找備註不用逐筆點入；
+        // 畫線／備註點按開編輯器、普通書籤直接跳頁，語意先講清楚。
+        {
+            char page_text[32];
+            std::snprintf(page_text, sizeof(page_text), LangString_BOOK_BOOKMARK_PAGE_FMT,
+                          static_cast<unsigned>(entry.page + 1));
+            const bool is_note = entry.type == BookBookmarkType::kHighlight ||
+                                 entry.type == BookBookmarkType::kNote;
+            std::string meta = std::string(page_text) + " · " +
+                               (is_note ? LangString_BOOK_BOOKMARK_EDIT : LangString_BOOK_BOOKMARK_GO);
+            if (!entry.note.empty()) {
+                const size_t nl = entry.note.find('\n');
+                meta += " · " + entry.note.substr(0, nl);
+            }
+            auto* meta_label = SheetLabel(page, meta.c_str(), font);
+            lv_obj_set_size(meta_label, text_w, font->line_height + 2);
+            lv_label_set_long_mode(meta_label, LV_LABEL_LONG_DOT);
+            lv_obj_set_style_text_align(meta_label, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_set_pos(meta_label, text_x, row_top + text_h + 8);
+        }
+        // R11：整列可點——透明熱區覆蓋摘錄＋meta＋圓點範圍（同 BindBookmarkContent
+        // 語意：短按開啟、長按多選），不再只有文字與圓點可點。
+        {
+            const int hit_x = std::min(text_x, column_x + x(sample.dot_x) - 24);
+            const int hit_right = std::max(text_x + text_w, column_x + x(sample.dot_x) + 24);
+            auto* hit = SheetBox(page, hit_right - hit_x, text_h + font->line_height + 14);
+            lv_obj_set_pos(hit, hit_x, row_top);
+            lv_obj_set_style_bg_opa(hit, LV_OPA_TRANSP, 0);
+            BindBookmarkContent(hit, entry.id);
+        }
         if (st.settings.bookmark_multi) {
             lv_obj_set_style_border_width(dot, 2, 0);
             lv_obj_set_style_border_color(dot, UiColorForeground(), 0);

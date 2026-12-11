@@ -357,14 +357,20 @@ static void DeleteCurrentNote() {
         return;
     }
     auto* panel = lv_screen_active();
-    ScreenConfirmDelete(panel, [info]() {
+    // R10：刪除確認指名刪除對象（畫線與備註一併消失），不用通用文案。
+    ScreenDialogAction actions[] = {
+        {LangString_BOOK_SEL_NOTE_DELETE,
+         [info]() {
         if (s_saving) {
             return;
         }
         BookNoteSavedCallback on_saved = std::move(s_on_saved);
         s_on_saved = {};
-        SubmitSave(BookBookmark{}, false, true, info, std::move(on_saved), false);
-    });
+            SubmitSave(BookBookmark{}, false, true, info, std::move(on_saved), false);
+         }},
+        {LangString_BOOK_SEL_CANCEL, []() {}},
+    };
+    ScreenShowChoiceDialog(panel, LangString_BOOK_SEL_DELETE_CONFIRM, actions, 2);
 }
 
 static void DoLeave(bool go_to) {
@@ -484,16 +490,19 @@ static void OpenEditorPanel() {
     lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(panel, UiSy(10), 0);
     auto* title = lv_label_create(panel);
-    lv_label_set_text(title, LangString_BOOK_SEL_TYPE_NOTE);
+    // R10：標題顯示類型（畫線／備註／AI 備註），進編輯器知道自己在哪一筆。
+    const char* title_text = LangString_BOOK_SEL_TYPE_NOTE;
+    if (s_existing && s_entry.type == BookBookmarkType::kHighlight) {
+        title_text = LangString_BOOK_SEL_TYPE_HIGHLIGHT;
+    } else if (s_existing && s_entry.note_source == BookNoteSource::kAi) {
+        title_text = LangString_BOOK_SEL_TYPE_AI_NOTE;
+    }
+    lv_label_set_text(title, title_text);
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
-    auto* excerpt = lv_label_create(panel);
-    lv_label_set_text(excerpt, s_entry.excerpt.c_str());
-    lv_label_set_long_mode(excerpt, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(excerpt, lv_pct(100));
-    lv_obj_set_style_text_font(excerpt, UiFont(), 0);
-    lv_obj_set_style_text_color(excerpt, UiColorForeground(), 0);
-    lv_obj_set_style_text_line_space(excerpt, UiSy(6), 0);
+    // R10：摘錄限高捲動比照問 AI 頁（共用區塊，4 行上限），長摘錄不再
+    // 把輸入框與按鈕往下推、被常駐鍵盤蓋住。
+    BookReadingAiAddSelectedTextBlock(panel, s_entry.excerpt, 4, false);
     auto* textarea = lv_textarea_create(panel);
     s_textarea = textarea;
     lv_obj_set_width(textarea, lv_pct(100));

@@ -47,7 +47,8 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
  * 捲動。呼叫端負責守門（has_sel_range 且文字非空才呼叫；整頁問答不
  * 顯示），本函式只在 text 非空時建立區塊＋分隔線。
  */
-void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines);
+void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines,
+                                       bool with_prefix = true);
 
 /**
  * @brief 返回鍵關閉分層（與〔關閉〕鈕一致）：翻譯選單開著先關選單；
