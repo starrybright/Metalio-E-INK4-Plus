@@ -134,7 +134,18 @@ static void ClearStalePanel() {
     }
 }
 
-/** @brief P3：答案〔存成備註〕：答案寫入該選取的 note（source=ai），寫盤後關閉答案頁 */
+/** @brief P3：答案〔存成備註〕：答案寫入該選取的 note（source=ai）。
+ *
+ * U6（89.36，Abel 2026-12-11 定案）：存完留在答案頁，不關頁，與橋接
+ * 覆蓋頁行為統一（book_voice_bridge.cc OnSaveAnswerAsNote 同款寫法）。
+ * 寫盤走 BookNoteEditorSaveAiAnswer() 背景任務；成功 → Toast「已存成備註」；
+ * 失敗 → 什麼都不做，失敗提示沿用 ApplyNoteSave 的現有機制（錯誤字串／
+ * BOOK_SEL_SAVE_FAILED）。不碰面板／選取：答案文字還在、可重複存（同範圍
+ * Update）、第一次返回仍關面板（B 語意不變）。
+ * 註：ApplyNoteSave 成功時會先 Toast 一次 BOOK_SEL_NOTE_SAVED（「備註已
+ * 儲存」），隨後才呼叫本回呼；ScreenShowToast 會立刻刪掉舊 Toast 再建新
+ * 的，兩次呼叫在同一個 LVGL 任務處理內、尚未刷新電子紙，使用者實際只
+ * 看到「已存成備註」。 */
 static void OnSaveAnswerAsNote() {
     if (!s_has_sel_range || s_last_answer.empty()) {
         return;
@@ -142,8 +153,12 @@ static void OnSaveAnswerAsNote() {
     const BookSourceRange range = s_sel_range;
     const std::string excerpt = s_scope_text;
     const std::string answer = s_last_answer;
-    BookNoteEditorSaveAiAnswer(range, excerpt, answer);
-    ClosePanel();
+    BookNoteEditorSaveAiAnswer(range, excerpt, answer, [](bool ok) {
+        if (!ok) {
+            return;
+        }
+        ScreenShowToast(LangString_BOOK_AI_NOTE_SAVED);
+    });
 }
 
 static lv_obj_t* AiButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, void* user_data = nullptr) {
