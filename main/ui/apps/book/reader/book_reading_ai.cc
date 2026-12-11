@@ -261,16 +261,17 @@ static void UpdateAnswerNavButtons() {
 /**
  * @brief 選取原文區塊（問題頁／答案頁／語音橋接覆蓋頁共用，見標頭）。
  *
- * 多行換行完整顯示、不截斷、不加「…」（Abel 2026-12-11 定案 A，取代
- * 89.37 第 4 項的單行截斷——一行幾乎必被截，原文看不全）。區塊限高
- * 5 行：問題頁底部有 516px 鍵盤覆蓋，5 行是動作列與狀態行仍留在鍵盤
- * 上方的上限；答案頁／覆蓋頁的答案捲動區是 flex_grow 可吸收，同限高
- * 保持三處一致。短選取區塊依實際行數縮小不佔空位；超過 5 行在區塊內
- * 捲動看完全文。捲動關彈性／慣性／鏈式傳播（電子紙拖捲不彈跳、不把
- * 捲動傳給面板；第 2 項動作列下移即彈性超捲所致）；未超高時連
- * SCROLLABLE 一併關，避免無內容可捲還能拖動。
+ * 呈現比照備註編輯器摘錄標籤：多行換行、行距 UiSy(6)、高度跟著內容
+ * 長，不截斷、不加「…」（Abel 2026-12-11 定案 A＋規格微調，取代 89.37
+ * 第 4 項的單行截斷）。限高只是超長選取的保險，max_lines 由呼叫端依
+ * 該頁版面給定（問題頁 4 行：底部 516px 鍵盤覆蓋下，快捷列／自訂問題
+ * 輸入框／動作列／狀態行全留在鍵盤上方的最大值；答案頁 12 行、語音
+ * 覆蓋頁 9 行：答案捲動區仍保留約 400px 以上）。未超限高時區塊依實際
+ * 行數縮小不佔空位；超過才在區塊內捲動看完全文。捲動關彈性／慣性／
+ * 鏈式傳播（電子紙拖捲不彈跳、不把捲動傳給面板；第 2 項動作列下移即
+ * 彈性超捲所致）；未超高時連 SCROLLABLE 一併關，避免無內容可捲還能拖動。
  */
-void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text) {
+void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines) {
     if (panel == nullptr || text.empty()) {
         return;
     }
@@ -286,10 +287,12 @@ void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text)
     lv_obj_set_width(label, lv_pct(100));
     lv_obj_set_style_text_font(label, font, 0);
     lv_obj_set_style_text_color(label, UiColorForeground(), 0);
+    lv_obj_set_style_text_line_space(label, UiSy(6), 0);  // 同備註摘錄標籤行距
     // 先以限高建置並強制排版量出 label 實際高度，再收區塊高度：
     // 未超高＝實際高度（不佔空位），超高＝限高＋區塊內捲動。
-    constexpr int kMaxLines = 5;
-    const lv_coord_t cap = static_cast<lv_coord_t>(font->line_height * kMaxLines);
+    const lv_coord_t line_space = UiSy(6);
+    const lv_coord_t cap = static_cast<lv_coord_t>(font->line_height * max_lines +
+                                                   line_space * (max_lines - 1));
     lv_obj_set_height(block, cap);
     lv_obj_update_layout(block);
     const lv_coord_t natural = lv_obj_get_height(label);
@@ -320,11 +323,11 @@ void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text)
  * 不回頭用 s_sel_range 向頁面重取（選區已由 BookSelectionExit() 退出，
  * 頁面狀態不可靠）。
  */
-static void AddSelectedTextLine(lv_obj_t* panel) {
+static void AddSelectedTextLine(lv_obj_t* panel, int max_lines) {
     if (!s_has_sel_range || s_scope_text.empty()) {
         return;
     }
-    BookReadingAiAddSelectedTextBlock(panel, s_scope_text);
+    BookReadingAiAddSelectedTextBlock(panel, s_scope_text, max_lines);
 }
 
 static const char* ErrorText(ReadingAiError error) {
@@ -404,7 +407,8 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
     // 第 4 項：選區問答的答案頁亦顯示選取原文（整頁問答不顯示）。
-    AddSelectedTextLine(panel);
+    // 限高 12 行（約 531px）：答案捲動區仍保留約 460px 可用。
+    AddSelectedTextLine(panel, 12);
     auto* scroll = lv_obj_create(panel);
     s_scroll = scroll;
     lv_obj_remove_style_all(scroll);
@@ -630,8 +634,9 @@ static void OpenPanel() {
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
     // 第 4 項：選區問答的問題頁顯示選取原文（標題下方、快捷問句列上方；
-    // 整頁問答 s_has_sel_range 為 false，不顯示）。
-    AddSelectedTextLine(panel);
+    // 整頁問答 s_has_sel_range 為 false，不顯示）。限高 4 行（約 171px）：
+    // 底部鍵盤覆蓋下快捷列／輸入框／動作列／狀態行全留在鍵盤上方。
+    AddSelectedTextLine(panel, 4);
 
     auto* quick_row = lv_obj_create(panel);
     lv_obj_remove_style_all(quick_row);

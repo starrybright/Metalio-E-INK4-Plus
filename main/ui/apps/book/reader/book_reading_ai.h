@@ -40,9 +40,11 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
 /**
  * @brief 選取原文區塊（問題頁／答案頁／語音橋接覆蓋頁共用）。
  *
- * 多行換行完整顯示、不截斷（Abel 2026-12-11 定案 A，取代 89.37 第 4 項
- * 的單行「…」截斷）；區塊限高 5 行，短選取自動縮小不佔空位，超過上限
- * 在區塊內捲動看完全文。呼叫端負責守門（has_sel_range 且文字非空才呼叫；
- * 整頁問答不顯示），本函式只在 text 非空時建立區塊＋分隔線。
+ * 呈現比照備註編輯器摘錄標籤（Abel 2026-12-11 定案 A＋規格微調，取代
+ * 89.37 第 4 項的單行「…」截斷）：多行換行、行距 UiSy(6)、高度跟著內容
+ * 長，短與一般長度選取直接完整顯示。限高只是超長選取（可達 8000 bytes）
+ * 的保險：max_lines 由呼叫端依該頁版面允許的最大值給定，超過才在區塊內
+ * 捲動。呼叫端負責守門（has_sel_range 且文字非空才呼叫；整頁問答不
+ * 顯示），本函式只在 text 非空時建立區塊＋分隔線。
  */
-void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text);
+void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines);

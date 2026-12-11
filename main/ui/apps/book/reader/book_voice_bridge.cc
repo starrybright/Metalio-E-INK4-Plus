@@ -58,7 +58,8 @@
 // （ApplyAskResult(voice) 成功分支、ClosePanel() 之前深拷貝的選取原文），
 // 與 stt「你的問題」行來源不同、標籤不同；stt 拿不到時原文行仍顯示；
 // 整頁問答 has_sel_range 為 false，不顯示。多行完整顯示、限高 5 行
-// 區塊內捲動（Abel 2026-12-11 定案 A），與問題頁／答案頁共用 helper。
+// 區塊內捲動（Abel 2026-12-11 定案 A），與問題頁／答案頁共用 helper，
+// 限高依各頁版面給定（問題頁 4 行／答案頁 12 行／覆蓋頁 9 行）。
 // 後端完成時的接線點見 BridgeOverlayOpen() action_row 註解。
 
 static constexpr const char* kBridgeLogTag = "VoiceBridge";
@@ -468,10 +469,11 @@ void BridgeOverlayOpen() {
     // BridgeCaptureFromReadingAi 深拷貝進 s_ctx.scope_text 的選取原文，與
     // stt「你的問題」來源不同、標籤不同，不可互相代用；stt 拿不到（「你的
     // 問題」行省略）時原文區塊仍顯示。整頁問答 has_sel_range 為 false，
-    // 不顯示。多行完整顯示、限高捲動與問題頁／答案頁共用同一 helper
-    // （Abel 2026-12-11 定案 A，取代單行「…」截斷）。
+    // 不顯示。呈現比照備註摘錄、與問題頁／答案頁共用同一 helper
+    // （Abel 2026-12-11 定案 A，取代單行「…」截斷）；限高 9 行（約
+    // 396px），答案捲動區仍保留約 400px 可用。
     if (s_ctx.has_sel_range && !s_ctx.scope_text.empty()) {
-        BookReadingAiAddSelectedTextBlock(panel, s_ctx.scope_text);
+        BookReadingAiAddSelectedTextBlock(panel, s_ctx.scope_text, 9);
     }
     auto* scroll = lv_obj_create(panel);
     s_overlay_scroll = scroll;
