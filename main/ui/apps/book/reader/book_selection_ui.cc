@@ -29,6 +29,9 @@
 
 static constexpr const char* kTag = "BookSelection";
 static lv_obj_t* s_bar = nullptr;                 // 动作列面板
+static lv_obj_t* s_sentence_btn = nullptr;        // R9：擴到句鈕（已達句界變灰）
+static lv_obj_t* s_para_btn = nullptr;            // R9：擴到段鈕（已達段界變灰）
+static bool s_bar_at_top = false;                 // R8：動作列目前在頂部（選區在底部時）
 static bool s_footer_hidden_by_bar = false;       // 選取中由動作列隱藏書名列（Abel 定案 A）
 static bool s_footer_was_hidden = false;          // 隱藏前書名列的 HIDDEN 狀態（恢復用）
 static bool s_auto_turn_was_enabled = false;      // 进入选区前自动翻页是否开着
@@ -177,6 +180,7 @@ static lv_obj_t* SelectionButton(lv_obj_t* parent, const char* text, lv_event_cb
     // 按下時底色反白、文字反色（沿用 workbuddy_screen.cc 的既有做法）。
     lv_obj_set_style_bg_color(button, UiColorForeground(), LV_STATE_PRESSED);
     lv_obj_set_style_text_color(button, UiColorBackground(), LV_STATE_PRESSED);
+    lv_obj_set_style_opa(button, LV_OPA_50, LV_STATE_DISABLED);  // R9：變灰看得出無效
     auto* label = lv_label_create(button);
     lv_label_set_text(label, text);
     lv_obj_center(label);
@@ -185,10 +189,68 @@ static lv_obj_t* SelectionButton(lv_obj_t* parent, const char* text, lv_event_cb
     return button;
 }
 
+/**
+ * @brief R8＋R9：動作列位置與擴選鈕可用狀態，隨選區變化更新。
+ * R8：選區終點落在頁面下三分之一時動作列改到頂部，不遮底部選區；
+ * 其餘維持底部（Abel 定案 A 的到底＋安全邊距）。規則只看終點位置，
+ * 同一選區位置不忽上忽下。
+ * R9：已達句／段界時對應擴選鈕變灰禁用，標籤與行為一致、不再無聲無變化。
+ */
+static void UpdateBarPlacementAndExpandState() {
+    auto& st = Book_State();
+    if (s_bar == nullptr || !lv_obj_is_valid(s_bar) || st.reader.session == nullptr) {
+        return;
+    }
+    const Page* page = st.reader.session->CurrentPageData();
+    if (page == nullptr) {
+        return;
+    }
+    size_t text_items = 0, end_item = 0;
+    for (size_t idx = 0; idx < page->items.size(); ++idx) {
+        const auto& item = page->items[idx];
+        if (item.kind != ContentKind::kText || item.text.empty() || item.source_block == UINT32_MAX) {
+            continue;
+        }
+        ++text_items;
+        const BookSourcePosition begin{item.source_chapter, item.source_block, item.source_begin};
+        if (SourceBefore(begin, s_range.end)) {
+            end_item = text_items;  // 1-based 文字行序
+        }
+    }
+    const bool at_top = text_items >= 3 && end_item * 3 > text_items * 2;
+    if (at_top != s_bar_at_top) {
+        s_bar_at_top = at_top;
+        if (at_top) {
+            lv_obj_align(s_bar, LV_ALIGN_TOP_MID, 0, UiSy(8));
+        } else {
+            lv_obj_align(s_bar, LV_ALIGN_BOTTOM_MID, 0, -UiSy(8));
+        }
+    }
+    const auto sentence = SelectionExpandSentence(*page, s_range);
+    const bool sentence_done = SourceEqual(sentence.start, s_range.start) && SourceEqual(sentence.end, s_range.end);
+    const auto para = SelectionExpandParagraph(*page, s_range);
+    const bool para_done = SourceEqual(para.start, s_range.start) && SourceEqual(para.end, s_range.end);
+    if (s_sentence_btn != nullptr && lv_obj_is_valid(s_sentence_btn)) {
+        if (sentence_done) {
+            lv_obj_add_state(s_sentence_btn, LV_STATE_DISABLED);
+        } else {
+            lv_obj_remove_state(s_sentence_btn, LV_STATE_DISABLED);
+        }
+    }
+    if (s_para_btn != nullptr && lv_obj_is_valid(s_para_btn)) {
+        if (para_done) {
+            lv_obj_add_state(s_para_btn, LV_STATE_DISABLED);
+        } else {
+            lv_obj_remove_state(s_para_btn, LV_STATE_DISABLED);
+        }
+    }
+}
+
 static void RequestSelectionReraster() {
     auto& st = Book_State();
     st.reader.selection_active = true;
     st.reader.selection_range = BookSourceRange{s_range.start, s_range.end};
+    UpdateBarPlacementAndExpandState();
     RequestReaderNavigation(BookSession::NavigationKind::kRefresh);
     RequestRenderReaderPage();
 }
@@ -314,6 +376,8 @@ static void ShowBar() {
         [](lv_event_t* event) {
             if (lv_event_get_target(event) == s_bar) {
                 s_bar = nullptr;
+                s_sentence_btn = s_para_btn = nullptr;
+                s_bar_at_top = false;
                 // 面板被外部刪樹（離開閱讀器等）也要恢復書名列，不留消失狀態。
                 RestoreFooterAfterBar();
             }
@@ -329,6 +393,8 @@ static void ShowBar() {
     lv_obj_set_style_pad_column(row1, UiSx(8), 0);
     auto* sentence = SelectionButton(row1, LangString_BOOK_SEL_EXPAND_SENTENCE, OnExpandSentence);
     auto* para = SelectionButton(row1, LangString_BOOK_SEL_EXPAND_PARA, OnExpandPara);
+    s_sentence_btn = sentence;
+    s_para_btn = para;
     auto* ask = SelectionButton(row1, LangString_BOOK_AI_ASK, OnAskAi);
     lv_obj_set_flex_grow(sentence, 1);
     lv_obj_set_flex_grow(para, 1);
@@ -347,6 +413,8 @@ static void ShowBar() {
     lv_obj_set_flex_grow(highlight, 1);
     lv_obj_set_flex_grow(add_note, 1);
     lv_obj_set_flex_grow(cancel, 1);
+    s_bar_at_top = false;  // 建置時先在底部，隨即依選區位置校正（R8）
+    UpdateBarPlacementAndExpandState();
 }
 
 static void HideBar() {
@@ -354,6 +422,8 @@ static void HideBar() {
         lv_obj_delete(s_bar);  // DELETE 自清會恢復書名列
     }
     s_bar = nullptr;
+    s_sentence_btn = s_para_btn = nullptr;
+    s_bar_at_top = false;
     RestoreFooterAfterBar();  // 面板已不在時的保險（冪等）
 }
 
