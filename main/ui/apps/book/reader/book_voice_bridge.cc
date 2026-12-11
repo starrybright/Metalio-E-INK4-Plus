@@ -1,5 +1,8 @@
 #include "ui/apps/book/reader/book_voice_bridge.h"
 
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <utility>
 #include <esp_log.h>
 #include <lvgl.h>
@@ -72,6 +75,7 @@ static lv_obj_t* s_overlay_ask_again_btn = nullptr;  // 覆蓋頁〔回對話追
 static lv_obj_t* s_overlay_prev_btn = nullptr;     // 覆蓋頁〔上一頁〕鈕（第 5 項）
 static lv_obj_t* s_overlay_next_btn = nullptr;     // 覆蓋頁〔下一頁〕鈕（第 5 項）
 static lv_obj_t* s_overlay_save_btn = nullptr;     // R6：覆蓋頁〔存成備註〕鈕（已存狀態）
+static lv_obj_t* s_overlay_progress_label = nullptr;  // R16：覆蓋頁翻頁進度
 static std::string s_saved_answer_text;            // R6：已存成備註的答案（同答案不重存）
 static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
 static bool s_session_ended = false;                 // 看守二：本覆蓋頁實例是否已轉 S6（冪等旗標）
@@ -119,6 +123,18 @@ static void UpdateOverlayNavButtons() {
             lv_obj_add_state(s_overlay_next_btn, LV_STATE_DISABLED);
         }
     }
+    if (s_overlay_progress_label != nullptr && lv_obj_is_valid(s_overlay_progress_label)) {
+        const lv_coord_t step = std::max<lv_coord_t>(
+            1, lv_obj_get_height(s_overlay_scroll) - (UiFont()->line_height + UiSy(6)));
+        const int total = 1 + static_cast<int>((lv_obj_get_scroll_top(s_overlay_scroll) +
+                                                lv_obj_get_scroll_bottom(s_overlay_scroll) + step - 1) / step);
+        const int current = 1 + static_cast<int>(lv_obj_get_scroll_top(s_overlay_scroll) / step);
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), LangString_BOOK_AI_PAGE_PROGRESS_FMT, current, total);
+        if (std::strcmp(lv_label_get_text(s_overlay_progress_label), buf) != 0) {
+            lv_label_set_text(s_overlay_progress_label, buf);
+        }
+    }
 }
 
 // 第 3 項：更新會話狀態行＋〔回對話追問〕可用狀態，回傳本 tick 的權威狀態。
@@ -135,13 +151,14 @@ static BridgeSessionState UpdateSessionStatusLine() {
         }
     }
     if (s_overlay_status_label != nullptr && lv_obj_is_valid(s_overlay_status_label)) {
-        lv_label_set_text(s_overlay_status_label,
-                          BridgeSessionStatusText(alive, s_ctx.last_activity_us, esp_timer_get_time(),
-                                                  LangString_BOOK_AI_SESSION_ALIVE,
-                                                  LangString_BOOK_AI_SESSION_ENDED_SHORT,
-                                                  LangString_BOOK_AI_SESSION_ALIVE_MIN_FMT,
-                                                  LangString_BOOK_AI_SESSION_ALIVE_SEC_FMT)
-                              .c_str());
+        // R15：文字沒變不重設（倒數已 10 秒一桶），避免每秒局部刷新。
+        const std::string text = BridgeSessionStatusText(
+            alive, s_ctx.last_activity_us, esp_timer_get_time(), LangString_BOOK_AI_SESSION_ALIVE,
+            LangString_BOOK_AI_SESSION_ENDED_SHORT, LangString_BOOK_AI_SESSION_ALIVE_MIN_FMT,
+            LangString_BOOK_AI_SESSION_ALIVE_SEC_FMT);
+        if (text != lv_label_get_text(s_overlay_status_label)) {
+            lv_label_set_text(s_overlay_status_label, text.c_str());
+        }
     }
     SetAskAgainEnabled(alive);
     return state;
@@ -231,6 +248,7 @@ static void AttachOverlayDeleteGuard() {
                 s_overlay_prev_btn = nullptr;
                 s_overlay_next_btn = nullptr;
                 s_overlay_save_btn = nullptr;
+                s_overlay_progress_label = nullptr;
                 StopWatchdog();
             }
         },
@@ -256,6 +274,7 @@ static void CloseOverlayPanelOnly() {
     s_overlay_prev_btn = nullptr;
     s_overlay_next_btn = nullptr;
     s_overlay_save_btn = nullptr;
+    s_overlay_progress_label = nullptr;
     // 第 6 項：覆蓋頁關了（〔回對話追問〕跳回同一會話），提示行依目前狀態重新出現。
     BridgeRefreshPttHoldHint();
 }
@@ -514,6 +533,11 @@ void BridgeOverlayOpen() {
     auto* next = BridgeButton(nav_row, LangString_BOOK_AI_NEXT, [](lv_event_t*) { BridgeOverlayScrollBy(1); });
     s_overlay_prev_btn = prev;
     s_overlay_next_btn = next;
+    auto* progress = lv_label_create(nav_row);  // R16：進度標籤
+    s_overlay_progress_label = progress;
+    lv_label_set_text(progress, "");
+    lv_obj_set_style_text_font(progress, UiFont(), 0);
+    lv_obj_set_style_text_color(progress, UiColorForeground(), 0);
     lv_obj_set_flex_grow(prev, 1);
     lv_obj_set_flex_grow(next, 1);
 
@@ -600,7 +624,7 @@ bool BridgeOverlayScrollBy(int dir) {
         if (lv_obj_get_scroll_top(s_overlay_scroll) <= 0) {
             return false;
         }
-        lv_obj_scroll_by_bounded(s_overlay_scroll, 0, lv_obj_get_height(s_overlay_scroll), LV_ANIM_OFF);
+        lv_obj_scroll_by_bounded(s_overlay_scroll, 0, lv_obj_get_height(s_overlay_scroll) - (UiFont()->line_height + UiSy(6)), LV_ANIM_OFF);  // R16 一行重疊
         UpdateOverlayNavButtons();
         return true;
     }
@@ -610,7 +634,7 @@ bool BridgeOverlayScrollBy(int dir) {
     if (lv_obj_get_scroll_bottom(s_overlay_scroll) <= 0) {
         return false;
     }
-    lv_obj_scroll_by_bounded(s_overlay_scroll, 0, -lv_obj_get_height(s_overlay_scroll), LV_ANIM_OFF);
+    lv_obj_scroll_by_bounded(s_overlay_scroll, 0, -(lv_obj_get_height(s_overlay_scroll) - (UiFont()->line_height + UiSy(6))), LV_ANIM_OFF);
     UpdateOverlayNavButtons();
     return true;
 }

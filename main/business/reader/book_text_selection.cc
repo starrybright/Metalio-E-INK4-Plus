@@ -279,6 +279,10 @@ SelectionRange FlatSlice(const Page& page, const std::vector<FlatChar>& flat, si
     range.end = {item.source_chapter, item.source_block,
                  item.source_begin + static_cast<uint32_t>(last.byte_off + last.byte_len)};
     for (size_t i = begin; i < end; ++i) {
+        // R18：跨段選取保留段落分隔（換行），摘錄與問 AI 文字不再段段黏連。
+        if (i > begin && flat[i].para_start) {
+            range.text.push_back('\n');
+        }
         AppendUtf8(range.text, flat[i].cp);
     }
     return range;

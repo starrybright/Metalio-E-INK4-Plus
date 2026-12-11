@@ -50,6 +50,7 @@ static bool s_on_answer_page = false;    // 目前顯示答案頁（關閉分層
 static std::string s_custom_question;    // 自訂問題輸入內容（答案頁回問題頁時保留可再問）
 static lv_obj_t* s_busy_btns[5] = {};    // R4：載入中變灰禁用的按鈕（快捷三顆＋送出＋語音問）
 static lv_obj_t* s_save_note_btn = nullptr;  // R6：答案頁〔存成備註〕鈕（已存狀態）
+static lv_obj_t* s_progress_label = nullptr;  // R16：答案頁翻頁進度（約 x/y 頁）
 static std::string s_last_question;      // R5：目前答案對應的問題（答案頁回顯）
 static std::string s_saved_answer;       // R6：已存成備註的答案文字（同答案不重存）
 
@@ -79,7 +80,7 @@ static void ClosePanel() {
         lv_obj_delete(s_panel);
     }
     s_panel = s_keyboard_layer = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn =
-        s_quick_row = s_lang_card = s_save_note_btn = nullptr;
+        s_quick_row = s_lang_card = s_save_note_btn = s_progress_label = nullptr;
     for (auto*& btn : s_busy_btns) btn = nullptr;
     s_scope_text.clear();
     s_book_title.clear();
@@ -297,6 +298,19 @@ static void UpdateAnswerNavButtons() {
             lv_obj_add_state(s_next_btn, LV_STATE_DISABLED);
         }
     }
+    // R16：進度指示（估算，標「約」）：以重疊一行的翻頁步長換算頁數。
+    if (s_progress_label != nullptr && lv_obj_is_valid(s_progress_label)) {
+        const lv_coord_t step = std::max<lv_coord_t>(
+            1, lv_obj_get_height(s_scroll) - (UiFont()->line_height + UiSy(6)));
+        const int total = 1 + static_cast<int>((lv_obj_get_scroll_top(s_scroll) +
+                                                lv_obj_get_scroll_bottom(s_scroll) + step - 1) / step);
+        const int current = 1 + static_cast<int>(lv_obj_get_scroll_top(s_scroll) / step);
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), LangString_BOOK_AI_PAGE_PROGRESS_FMT, current, total);
+        if (std::strcmp(lv_label_get_text(s_progress_label), buf) != 0) {
+            lv_label_set_text(s_progress_label, buf);
+        }
+    }
 }
 
 /**
@@ -471,6 +485,13 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     lv_label_set_text(title, LangString_BOOK_AI_ASK);
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    // R17：整頁問答加範圍標示（選區問答有原文區塊，不需標示）。
+    if (!s_has_sel_range) {
+        auto* scope_label = lv_label_create(panel);
+        lv_label_set_text(scope_label, LangString_BOOK_AI_ASK_PAGE);
+        lv_obj_set_style_text_font(scope_label, UiFont(UiFontRole::Emphasis), 0);
+        lv_obj_set_style_text_color(scope_label, UiColorForeground(), 0);
+    }
     // R5：答案頁回顯問題（比照語音覆蓋頁「你的問題」單行截斷），
     // 連問兩題分得清哪個答案對哪個問題（翻譯含目標語言）。
     if (!s_last_question.empty()) {
@@ -520,18 +541,25 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     // 在 scroll_max 內，翻不出空頁。翻完更新按鈕狀態。
     auto* prev = AiButton(row, LangString_BOOK_AI_PREV, [](lv_event_t*) {
         if (s_scroll != nullptr && lv_obj_is_valid(s_scroll)) {
-            lv_obj_scroll_by_bounded(s_scroll, 0, lv_obj_get_height(s_scroll), LV_ANIM_OFF);
+            lv_obj_scroll_by_bounded(s_scroll, 0, lv_obj_get_height(s_scroll) - (UiFont()->line_height + UiSy(6)), LV_ANIM_OFF);  // R16 保留一行重疊
             UpdateAnswerNavButtons();
         }
     });
     auto* next = AiButton(row, LangString_BOOK_AI_NEXT, [](lv_event_t*) {
         if (s_scroll != nullptr && lv_obj_is_valid(s_scroll)) {
-            lv_obj_scroll_by_bounded(s_scroll, 0, -lv_obj_get_height(s_scroll), LV_ANIM_OFF);
+            lv_obj_scroll_by_bounded(s_scroll, 0, -(lv_obj_get_height(s_scroll) - (UiFont()->line_height + UiSy(6))), LV_ANIM_OFF);
             UpdateAnswerNavButtons();
         }
     });
     s_prev_btn = prev;
     s_next_btn = next;
+    // R16：進度標籤置於上一頁／下一頁之間（建頁後由 UpdateAnswerNavButtons 填字）。
+    // 注意 flex 順序：標籤在 save/close 之前建立，視覺上位於翻頁鈕之後。
+    auto* progress = lv_label_create(row);
+    s_progress_label = progress;
+    lv_label_set_text(progress, "");
+    lv_obj_set_style_text_font(progress, UiFont(), 0);
+    lv_obj_set_style_text_color(progress, UiColorForeground(), 0);
     // P3：選區問答才有〔存成備註〕（整頁問答沒有固定選取範圍可寫回）。
     lv_obj_t* save_note = nullptr;
     if (s_has_sel_range) {
@@ -802,6 +830,9 @@ static void SubmitTextAsk(const std::string& question) {
     if (!SubmitJob(std::move(request), false)) {
         return;
     }
+    if (s_scope_text.size() > 8000) {
+        ScreenShowToast(LangString_BOOK_AI_TEXT_TRUNCATED);  // R18：截斷要告知
+    }
     SetBusy(true, LangString_BOOK_AI_ASKING);
 }
 
@@ -820,6 +851,9 @@ static void SubmitVoiceAsk() {
     auto request = ReadingAiContextSubmit(s_scope_text, s_book_title, s_person_id);
     if (!SubmitJob(std::move(request), true)) {
         return;
+    }
+    if (s_scope_text.size() > 8000) {
+        ScreenShowToast(LangString_BOOK_AI_TEXT_TRUNCATED);
     }
     SetBusy(true, LangString_BOOK_AI_SENDING);
 }
@@ -938,6 +972,12 @@ static void OpenPanel() {
     // 第 4 項：選區問答的問題頁顯示選取原文（標題下方、快捷問句列上方；
     // 整頁問答 s_has_sel_range 為 false，不顯示）。限高 4 行（約 171px）：
     // 底部鍵盤覆蓋下快捷列／輸入框／動作列／狀態行全留在鍵盤上方。
+    if (!s_has_sel_range) {
+        auto* scope_label = lv_label_create(panel);  // R17：整頁問答範圍標示
+        lv_label_set_text(scope_label, LangString_BOOK_AI_ASK_PAGE);
+        lv_obj_set_style_text_font(scope_label, UiFont(UiFontRole::Emphasis), 0);
+        lv_obj_set_style_text_color(scope_label, UiColorForeground(), 0);
+    }
     AddSelectedTextLine(panel, 4);
 
     // R4：狀態行移到快捷列上方並加大字重——載入回饋不再是鍵盤頂一行小字。

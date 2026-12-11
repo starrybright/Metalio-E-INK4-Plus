@@ -121,6 +121,8 @@ extern const char* LangString_BOOK_SEL_HINT;
 extern const char* LangString_BOOK_AI_SHOW_ALL;
 extern const char* LangString_BOOK_AI_LAST_SUFFIX;
 extern const char* LangString_BOOK_AI_SERVER_ERROR;
+extern const char* LangString_BOOK_AI_PAGE_PROGRESS_FMT;
+extern const char* LangString_BOOK_AI_TEXT_TRUNCATED;
 extern const char* LangString_BOOK_DURATION_HM_FMT;
 extern const char* LangString_BOOK_READING_PROGRESS;
 extern const char* LangString_BOOK_CHAPTER_PREV;

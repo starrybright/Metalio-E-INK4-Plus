@@ -254,8 +254,9 @@ int main() {
           Status(true, kNow - 90000000LL, kNow) == "對話進行中（約 60 秒後結束）");
     Check("status alive 100s ago -> 50 sec",
           Status(true, kNow - 100000000LL, kNow) == "對話進行中（約 50 秒後結束）");
+    Check("R15 countdown buckets to 10s", Status(true, kNow - 93000000LL, kNow) == "對話進行中（約 60 秒後結束）");
     Check("status alive 149s ago -> 1 sec",
-          Status(true, kNow - 149000000LL, kNow) == "對話進行中（約 1 秒後結束）");
+          Status(true, kNow - 149000000LL, kNow) == "對話進行中（約 10 秒後結束）");
     Check("status estimate exhausted -> plain, not ended",
           Status(true, kNow - 150000000LL, kNow) == "對話進行中");
     Check("status long exhausted -> plain, not ended",

@@ -172,8 +172,8 @@ int main() {
     Page cross_page;
     cross_page.items.push_back(MakeItem("one two. ", 0, 0));
     cross_page.items.push_back(MakeItem("three four.", 1, 9, true));
-    Check("text across items",
-          SelectionTextForRange(cross_page, {0, 0, 4}, {0, 1, 14}) == "two. three");
+    Check("R18 text across paragraphs keeps separator",
+          SelectionTextForRange(cross_page, {0, 0, 4}, {0, 1, 14}) == "two. \nthree");
 
     // ---- 字节段 ----
     PageItem item = MakeItem("abcdefgh", 5, 100);

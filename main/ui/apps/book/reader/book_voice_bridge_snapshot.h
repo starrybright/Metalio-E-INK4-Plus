@@ -80,7 +80,9 @@ inline std::string BridgeSessionStatusText(bool alive, int64_t last_activity_us,
         if (alive_sec_fmt == nullptr) {
             return std::string(alive_text);
         }
-        std::snprintf(buf, sizeof(buf), alive_sec_fmt, static_cast<int>(remaining));
+        // R15：倒數以 10 秒為單位（向上取整），狀態行不再每秒刷新墨水屏。
+        const int64_t bucket = ((remaining + 9) / 10) * 10;
+        std::snprintf(buf, sizeof(buf), alive_sec_fmt, static_cast<int>(bucket));
     }
     return std::string(buf);
 }
