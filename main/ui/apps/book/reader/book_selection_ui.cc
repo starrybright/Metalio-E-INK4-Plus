@@ -147,6 +147,9 @@ static lv_obj_t* SelectionButton(lv_obj_t* parent, const char* text, lv_event_cb
     auto* button = lv_button_create(parent);
     lv_obj_remove_style_all(button);
     lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+    // 第 2 項（防禦性）：按鈕不應捲動，清掉 LVGL 預設捲動旗標。
+    lv_obj_clear_flag(button, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM));
+    lv_obj_set_scrollbar_mode(button, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_height(button, UiSy(52));
     lv_obj_set_style_bg_color(button, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
@@ -157,6 +160,10 @@ static lv_obj_t* SelectionButton(lv_obj_t* parent, const char* text, lv_event_cb
     lv_obj_set_style_pad_all(button, 0, 0);
     lv_obj_set_style_text_color(button, UiColorForeground(), 0);
     lv_obj_set_style_text_font(button, UiFont(), 0);
+    // 第 2 項按壓回饋（可選）：僅改顏色深淺，不動幾何／邊框／陰影。
+    // 按下時底色反白、文字反色（沿用 workbuddy_screen.cc 的既有做法）。
+    lv_obj_set_style_bg_color(button, UiColorForeground(), LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(button, UiColorBackground(), LV_STATE_PRESSED);
     auto* label = lv_label_create(button);
     lv_label_set_text(label, text);
     lv_obj_center(label);
@@ -248,7 +255,13 @@ static void ShowBar() {
     auto* panel = lv_obj_create(st.reader.read_scr);
     s_bar = panel;
     lv_obj_remove_style_all(panel);
-    lv_obj_set_size(panel, LV_HOR_RES, UiSy(52 * 2 + 18));
+    // 第 2 項：面板高度原為 52*2+18，少算一邊 pad（pad_all 8＋pad_row 8，
+    // 兩列 52＋上下 pad 各 8＋列間 8＝128 參考單位）；內容比面板高 7px，
+    // 溢出成為可捲動區域，按壓下排按鈕微移即觸發彈性超捲整體下移。
+    // 修正高度使內容不再溢出，並清掉 LVGL 預設捲動旗標（動作列不應捲動）。
+    lv_obj_set_size(panel, LV_HOR_RES, UiSy(52 * 2 + 8 * 3));
+    lv_obj_clear_flag(panel, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM));
+    lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_OFF);
     lv_obj_align(panel, LV_ALIGN_BOTTOM_MID, 0, -ReaderFooterHeight());
     lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
@@ -270,6 +283,8 @@ static void ShowBar() {
         LV_EVENT_DELETE, nullptr);
     auto* row1 = lv_obj_create(panel);
     lv_obj_remove_style_all(row1);
+    lv_obj_clear_flag(row1, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM));
+    lv_obj_set_scrollbar_mode(row1, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_width(row1, lv_pct(100));
     lv_obj_set_height(row1, UiSy(52));
     lv_obj_set_flex_flow(row1, LV_FLEX_FLOW_ROW);
@@ -282,6 +297,8 @@ static void ShowBar() {
     lv_obj_set_flex_grow(ask, 1);
     auto* row2 = lv_obj_create(panel);
     lv_obj_remove_style_all(row2);
+    lv_obj_clear_flag(row2, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM));
+    lv_obj_set_scrollbar_mode(row2, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_width(row2, lv_pct(100));
     lv_obj_set_height(row2, UiSy(52));
     lv_obj_set_flex_flow(row2, LV_FLEX_FLOW_ROW);
