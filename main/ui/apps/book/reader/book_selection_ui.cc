@@ -51,6 +51,16 @@ static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
     return text.substr(0, end);
 }
 
+/** @brief 共用查詢：命中既有畫線／備註（長按與點按同一語意，id 降冪＝最新優先） */
+static const BookBookmark* FindBookmarkAtHit(const SelectionHit& hit) {
+    auto& st = Book_State();
+    if (st.reader.session == nullptr || !st.reader.session->IsOpen()) {
+        return nullptr;
+    }
+    return FindBookmarkAtSource(st.reader.session->BookmarkStore().Entries(), hit.source,
+                                st.reader.session->CurrentPage());
+}
+
 static void ApplySelectionSave(ScreenUiCompletion* completion) {
     auto* result = static_cast<SelectionSaveResult*>(completion);
     auto& state = Book_State();
@@ -78,21 +88,53 @@ static void SaveHighlight() {
         !SourceBefore(s_range.start, s_range.end)) {
         return;
     }
+    const BookSourceRange range{s_range.start, s_range.end};
+    // 縱深防禦：選區經擴句／擴段／移端點後可能與既有畫線完全相同或部分重疊，
+    // 長按入口已攔過，此處送出前再查一次，絕不靜默新建重疊紀錄。
+    const auto& entries = st.reader.session->BookmarkStore().Entries();
+    const BookBookmark* existing = FindBookmarkForRange(entries, range, true);
+    if (existing == nullptr) {
+        existing = FindBookmarkForRange(entries, range, false);
+        if (existing != nullptr) {
+            // 部分重疊：合併語意未定案，不新建、不合併，改開既有項目讓使用者編輯／刪除。
+            const uint32_t id = existing->id;
+            BookSelectionExit();
+            BookNoteEditorOpenForEntry(id);
+            ScreenShowToast(LangString_BOOK_SEL_ALREADY_MARKED);
+            return;
+        }
+    }
     BookBookmark entry;
-    entry.start = s_range.start;
-    entry.end = s_range.end;
-    entry.page = static_cast<uint32_t>(std::max(0, st.reader.session->CurrentPage()));
-    entry.added_at = std::time(nullptr);
-    entry.excerpt = TruncateUtf8(s_range.text, BookBookmarkStore::kMaxExcerptBytes);
-    entry.type = BookBookmarkType::kHighlight;
-    entry.style = 0;
-    entry.person_id = PersonStore::GetInstance().CurrentPersonId();
+    bool update = false;
+    if (existing != nullptr) {
+        // 完全相同範圍：Update 原紀錄（保留編號／頁碼／寫入時間），不新增。
+        entry = *existing;
+        entry.excerpt = TruncateUtf8(s_range.text, BookBookmarkStore::kMaxExcerptBytes);
+        entry.type = BookBookmarkType::kHighlight;
+        entry.note.clear();
+        entry.note_source = BookNoteSource::kManual;
+        update = true;
+    } else {
+        entry.start = s_range.start;
+        entry.end = s_range.end;
+        entry.page = static_cast<uint32_t>(std::max(0, st.reader.session->CurrentPage()));
+        entry.added_at = std::time(nullptr);
+        entry.excerpt = TruncateUtf8(s_range.text, BookBookmarkStore::kMaxExcerptBytes);
+        entry.type = BookBookmarkType::kHighlight;
+        entry.style = 0;
+        entry.person_id = PersonStore::GetInstance().CurrentPersonId();
+    }
     auto result = std::make_unique<SelectionSaveResult>();
     result->info = st.reader.session->Info();
     result->apply = ApplySelectionSave;
     auto* context = result.get();
-    result->request = BookBookmarkSubmit(st.reader.session->BookmarkStore(), std::move(entry), {},
-                                         [context]() { ScreenCompleteWork(context, true); });
+    if (update) {
+        result->request = BookBookmarkUpdateSubmit(st.reader.session->BookmarkStore(), std::move(entry),
+                                                   [context]() { ScreenCompleteWork(context, true); });
+    } else {
+        result->request = BookBookmarkSubmit(st.reader.session->BookmarkStore(), std::move(entry), {},
+                                             [context]() { ScreenCompleteWork(context, true); });
+    }
     if (!result->request) {
         ScreenShowToast(LangString_BOOK_AI_BUSY);
         return;
@@ -307,6 +349,13 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
     if (!hit.found) {
         return;  // 插图／空白行不进入选区，抬起后仍走正常点按
     }
+    // 主修复：长按已画线／备注的范围直接开既有项目的编辑器，不建新选区、
+    // 不 ShowBar、不设 selection_suppress_click（抬起那次点按会再命中同一则，
+    // 由 TryOpenNoteAtTap 消费，不会翻页）。
+    if (const auto* existing = FindBookmarkAtHit(hit)) {
+        BookNoteEditorOpenForEntry(existing->id);
+        return;
+    }
     const auto word = SelectionExpandWord(*page, hit);
     if (!SourceBefore(word.start, word.end)) {
         ScreenShowToast(LangString_BOOK_SEL_NO_TEXT);
@@ -333,6 +382,7 @@ static bool TryOpenNoteAtTap(lv_event_t* e) {
         st.reader.session == nullptr || !st.reader.session->IsOpen()) {
         return false;
     }
+    // 当前页没有任何画线／备注时不做命中判定（快速路径，沿用旧行为）。
     const int current = st.reader.session->CurrentPage();
     bool any_on_page = false;
     for (const auto& entry : st.reader.session->BookmarkStore().Entries()) {
@@ -363,14 +413,12 @@ static bool TryOpenNoteAtTap(lv_event_t* e) {
     if (!hit.found) {
         return false;
     }
-    for (const auto& entry : st.reader.session->BookmarkStore().Entries()) {
-        if ((entry.type == BookBookmarkType::kHighlight || entry.type == BookBookmarkType::kNote) &&
-            !SourceBefore(hit.source, entry.start) && SourceBefore(hit.source, entry.end)) {
-            BookNoteEditorOpenForEntry(entry.id);
-            return true;
-        }
+    const auto* existing = FindBookmarkAtHit(hit);
+    if (existing == nullptr) {
+        return false;
     }
-    return false;
+    BookNoteEditorOpenForEntry(existing->id);
+    return true;
 }
 
 bool BookSelectionHandleTap(lv_event_t* e) {

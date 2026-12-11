@@ -83,6 +83,7 @@ extern const char* LangString_BOOK_SEL_NOTE_SAVE;
 extern const char* LangString_BOOK_SEL_NOTE_DELETE;
 extern const char* LangString_BOOK_SEL_NOTE_GOTO;
 extern const char* LangString_BOOK_SEL_NOTE_PLACEHOLDER;
+extern const char* LangString_BOOK_SEL_ALREADY_MARKED;
 extern const char* LangString_BOOK_AI_SAVE_NOTE;
 extern const char* LangString_BOOK_AI_NOTE_SAVED;
 extern const char* LangString_BOOK_AI_VIEW_FULL;

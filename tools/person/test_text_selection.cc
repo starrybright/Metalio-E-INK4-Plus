@@ -326,6 +326,48 @@ int main() {
     ghost.end = {0, 0, 503};
     ghost.excerpt = "x";
     Check("update missing id fails", !p3base.Update(9999, ghost, error));
+    // ---- 长按命中既有画线去重（89.37）：FindBookmarkAtSource / FindBookmarkForRange ----
+    // 向量按 Entries() 的 id 降冪排；同范围重复时永远是最新一则先被命中。
+    std::vector<BookBookmark> marks;
+    {
+        BookBookmark m;
+        m.id = 5; m.start = {0, 0, 100}; m.end = {0, 0, 109}; m.page = 5;
+        m.type = BookBookmarkType::kHighlight; m.excerpt = "newest";
+        marks.push_back(m);
+        m.id = 4; m.start = {0, 0, 300}; m.end = {0, 0, 309}; m.page = 5;
+        m.type = BookBookmarkType::kBookmark; m.excerpt = "plain";
+        marks.push_back(m);
+        m.id = 3; m.start = {0, 0, 100}; m.end = {0, 0, 109}; m.page = 9;
+        m.type = BookBookmarkType::kHighlight; m.excerpt = "other page";
+        marks.push_back(m);
+        m.id = 2; m.start = {0, 0, 200}; m.end = {0, 0, 209}; m.page = 5;
+        m.type = BookBookmarkType::kNote; m.excerpt = "note"; m.note = "n";
+        marks.push_back(m);
+        m.id = 1; m.start = {0, 0, 100}; m.end = {0, 0, 109}; m.page = 5;
+        m.type = BookBookmarkType::kHighlight; m.excerpt = "oldest";
+        marks.push_back(m);
+    }
+    auto AtId = [&](const BookSourcePosition& pos, int page) {
+        const auto* e = FindBookmarkAtSource(marks, pos, page);
+        return e != nullptr ? e->id : 0u;
+    };
+    auto RangeId = [&](const BookSourceRange& r, bool exact) {
+        const auto* e = FindBookmarkForRange(marks, r, exact);
+        return e != nullptr ? e->id : 0u;
+    };
+    Check("long-press inside highlight finds newest duplicate", AtId({0, 0, 105}, 5) == 5);
+    Check("long-press at range start hits", AtId({0, 0, 100}, 5) == 5);
+    Check("long-press at range end misses (half-open)", AtId({0, 0, 109}, 5) == 0);
+    Check("long-press on other page finds that page entry", AtId({0, 0, 105}, 9) == 3);
+    Check("long-press inside note hits", AtId({0, 0, 205}, 5) == 2);
+    Check("long-press on plain bookmark misses", AtId({0, 0, 305}, 5) == 0);
+    Check("long-press on unmarked text misses", AtId({0, 0, 150}, 5) == 0);
+    Check("exact range finds existing", RangeId({{0, 0, 100}, {0, 0, 109}}, true) == 5);
+    Check("partial range is not exact", RangeId({{0, 0, 102}, {0, 0, 120}}, true) == 0);
+    Check("partial range overlaps existing", RangeId({{0, 0, 102}, {0, 0, 120}}, false) == 5);
+    Check("range touching at boundary does not overlap", RangeId({{0, 0, 90}, {0, 0, 100}}, false) == 0);
+    Check("range overlapping by one byte overlaps", RangeId({{0, 0, 90}, {0, 0, 101}}, false) == 5);
+    Check("disjoint range misses", RangeId({{0, 0, 400}, {0, 0, 409}}, false) == 0);
     // 损坏档案：Load 失败、error_ 非空挡 Save、原档保留。
     FILE* corrupt = std::fopen(bmk.c_str(), "r+b");
     if (corrupt) {

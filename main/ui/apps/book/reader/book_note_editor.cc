@@ -342,6 +342,26 @@ void BookNoteEditorOpenForRange(const BookSourceRange& range, const std::string&
     if (st.reader.session == nullptr || !st.reader.session->IsOpen()) {
         return;
     }
+    // 縱深防禦：同一範圍／重疊範圍已有畫線／備註時不新建，改開既有項目編輯
+    // （SaveAiAnswer 同款去重語意；合併語意未定案，不合併）。
+    const auto& entries = st.reader.session->BookmarkStore().Entries();
+    const BookBookmark* existing = FindBookmarkForRange(entries, range, true);
+    bool partial = false;
+    if (existing == nullptr) {
+        existing = FindBookmarkForRange(entries, range, false);
+        partial = existing != nullptr;
+    }
+    if (existing != nullptr) {
+        s_existing = true;
+        s_entry_id = existing->id;
+        s_entry = *existing;
+        s_on_saved = std::move(on_saved);
+        OpenEditorPanel();
+        if (partial) {
+            ScreenShowToast(LangString_BOOK_SEL_ALREADY_MARKED);
+        }
+        return;
+    }
     s_existing = false;
     s_entry_id = 0;
     s_entry = BookBookmark{};

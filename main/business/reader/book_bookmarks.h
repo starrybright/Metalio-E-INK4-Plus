@@ -36,6 +36,11 @@ inline bool SourceRangesOverlap(const BookSourceRange& a, const BookSourceRange&
            SourceBefore(b.start, a.end);
 }
 
+/** @brief 判断两个源位置是否相同（章节／内容块／块内偏移皆等） */
+inline bool SourceEqual(const BookSourcePosition& a, const BookSourcePosition& b) {
+    return !SourceBefore(a, b) && !SourceBefore(b, a);
+}
+
 /** @brief 书签／画线／备注：备注即画线＋note（P3 写 note 时沿用画线锚点） */
 enum class BookBookmarkType : uint8_t {
     kBookmark = 0,
@@ -61,6 +66,45 @@ struct BookBookmark {
     BookNoteSource note_source = BookNoteSource::kManual;
     std::string person_id;  // 写入时当下的选人；v2 只记录、不分人不过滤
 };
+
+/**
+ * @brief 在画线／备注中找命中 source 的第一则（id 降冪＝最新優先）。
+ *
+ * 半开 [start, end)：命中起点算命中、命中终点不算；只看指定页的
+ * kHighlight／kNote（普通书签不参与正文命中）。长按与点按共用同一语意，
+ * 命中既有项目时开其编辑器，不建新选区。
+ */
+inline const BookBookmark* FindBookmarkAtSource(const std::vector<BookBookmark>& entries,
+                                                const BookSourcePosition& source, int page) {
+    for (const auto& entry : entries) {
+        if ((entry.type == BookBookmarkType::kHighlight || entry.type == BookBookmarkType::kNote) &&
+            static_cast<int>(entry.page) == page && !SourceBefore(source, entry.start) &&
+            SourceBefore(source, entry.end)) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * @brief 在画线／备注中找与 range 相同（exact_only）或相交的第一则（id 降冪＝最新優先）。
+ *
+ * 纵深防御用：画线／加备注送出前再查一次，完全相同范围改走 Update、
+ * 部分重叠改开既有项目编辑，不静默新建重叠纪录（合併语意未定案，不合併）。
+ */
+inline const BookBookmark* FindBookmarkForRange(const std::vector<BookBookmark>& entries,
+                                                const BookSourceRange& range, bool exact_only) {
+    for (const auto& entry : entries) {
+        if (entry.type != BookBookmarkType::kHighlight && entry.type != BookBookmarkType::kNote) {
+            continue;
+        }
+        if (exact_only ? (SourceEqual(range.start, entry.start) && SourceEqual(range.end, entry.end))
+                       : SourceRangesOverlap(range, BookSourceRange{entry.start, entry.end})) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
 
 class BookBookmarkStore {
 public:
