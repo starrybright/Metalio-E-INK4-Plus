@@ -252,7 +252,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_SAVE_NOTE, "存成备注", "Save as note", "存成備註") \
     X(BOOK_AI_NOTE_SAVED, "已存成备注", "Saved as note", "已存成備註") \
     X(BOOK_AI_VIEW_FULL, "看全文", "View full text", "看全文") \
-    X(BOOK_AI_ASK_AGAIN, "再问", "Ask again", "再問") \
+    X(BOOK_AI_ASK_AGAIN, "回对话追问", "Back to chat", "回對話追問") \
     X(BOOK_AI_YOUR_QUESTION, "你的问题：", "Your question: ", "你的問題：") \
     X(BOOK_AI_SESSION_ENDED, "对话已结束，请回书本重新提问", "Conversation ended. Go back to the book to ask again.", "對話已結束，請回書本重新提問") \
     X(BOOK_AI_SESSION_ALIVE, "对话进行中", "Conversation in progress", "對話進行中") \

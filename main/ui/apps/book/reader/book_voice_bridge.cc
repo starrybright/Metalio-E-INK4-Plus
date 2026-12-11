@@ -25,7 +25,7 @@
 //  - D5：答案快照拷貝自 flow（點〔看全文〕時一次快照，不引用）。
 //  - D2/D3：覆蓋頁專屬 1 秒看門計時器（隨面板生死，不常駐）＋
 // 第 3 項（本檔後補）：C4 會話狀態行（UX 評估建議 3、設計 §3.3）。
-// 看門每 1 秒更新狀態行＋〔再問〕可用狀態；剩餘時間估算自
+// 看門每 1 秒更新狀態行＋〔回對話追問〕可用狀態；剩餘時間估算自
 // ConversationController::LastActivityUs()（第 1 項留空的
 // BridgeContext::last_activity_us 在此接上），拿不到時只顯示兩態。
 // 主動通知看守（SetSessionEndedCallback，§3.2 看守二）仍未做：
@@ -56,7 +56,7 @@ static BridgeContext s_ctx;
 static lv_obj_t* s_overlay_panel = nullptr;          // 答案覆蓋頁（對話畫面子物件）
 static lv_obj_t* s_overlay_scroll = nullptr;         // 覆蓋頁可捲動正文容器
 static lv_obj_t* s_overlay_status_label = nullptr;   // 覆蓋頁會話狀態行（第 3 項）
-static lv_obj_t* s_overlay_ask_again_btn = nullptr;  // 覆蓋頁〔再問〕鈕
+static lv_obj_t* s_overlay_ask_again_btn = nullptr;  // 覆蓋頁〔回對話追問〕鈕
 static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
 static lv_obj_t* s_ptt_hint_label = nullptr;         // 第 6 項：C2 常駐提示行（隨畫面生死）
@@ -79,7 +79,7 @@ static void SetAskAgainEnabled(bool enabled) {
     }
 }
 
-// 第 3 項：更新會話狀態行＋〔再問〕可用狀態，回傳本 tick 的權威狀態。
+// 第 3 項：更新會話狀態行＋〔回對話追問〕可用狀態，回傳本 tick 的權威狀態。
 // 活著時先把控制器的最後活動時間接進 BridgeContext::last_activity_us
 // （控制器回 0＝尚未記錄時保留舊值；舊值亦為 0 時狀態行不帶估算）。
 // 只讀本地狀態、不發網路請求；不重連、不重建會話。
@@ -106,7 +106,7 @@ static BridgeSessionState UpdateSessionStatusLine() {
 }
 
 // 覆蓋頁看門：每 1 秒讀一次會話權威狀態（顯示用，可過期 1 秒）；
-// 死了 → 狀態行改「對話已結束」、〔再問〕變灰、停計時器（S5→S6，§3.2／§4.2）。
+// 死了 → 狀態行改「對話已結束」、〔回對話追問〕變灰、停計時器（S5→S6，§3.2／§4.2）。
 static void OnWatchdogTick(lv_timer_t* timer) {
     // 第一行檢查面板有效，無效即自刪並返回（§3.5 第 3 層）。
     if (s_overlay_panel == nullptr || !lv_obj_is_valid(s_overlay_panel)) {
@@ -148,7 +148,7 @@ static void AttachOverlayDeleteGuard() {
         LV_EVENT_DELETE, nullptr);
 }
 
-// 只關覆蓋頁面板（不導覽、不清橋接）：〔再問〕跳回同一會話用（§4.2）。
+// 只關覆蓋頁面板（不導覽、不清橋接）：〔回對話追問〕跳回同一會話用（§4.2）。
 static void CloseOverlayPanelOnly() {
     StopWatchdog();
     if (s_overlay_panel != nullptr && lv_obj_is_valid(s_overlay_panel)) {
@@ -159,7 +159,7 @@ static void CloseOverlayPanelOnly() {
     s_overlay_scroll = nullptr;
     s_overlay_status_label = nullptr;
     s_overlay_ask_again_btn = nullptr;
-    // 第 6 項：覆蓋頁關了（〔再問〕跳回同一會話），提示行依目前狀態重新出現。
+    // 第 6 項：覆蓋頁關了（〔回對話追問〕跳回同一會話），提示行依目前狀態重新出現。
     BridgeRefreshPttHoldHint();
 }
 
@@ -240,7 +240,7 @@ static lv_obj_t* BridgeButton(lv_obj_t* parent, const char* text, lv_event_cb_t 
     lv_obj_set_style_pad_all(button, 0, 0);
     lv_obj_set_style_text_color(button, UiColorForeground(), 0);
     lv_obj_set_style_text_font(button, UiFont(), 0);
-    // 第 3 項：變灰看得出無效——〔再問〕死了時整顆鈕（含文字與邊框）以半透明
+    // 第 3 項：變灰看得出無效——〔回對話追問〕死了時整顆鈕（含文字與邊框）以半透明
     // 呈現（app_store 同款 LV_OPA_50＋LV_STATE_DISABLED 寫法）；LVGL 的
     // DISABLED 狀態本身就不派發點按，變灰＋點了無效兩層都在這裡。
     lv_obj_set_style_opa(button, LV_OPA_50, LV_STATE_DISABLED);
@@ -252,7 +252,7 @@ static lv_obj_t* BridgeButton(lv_obj_t* parent, const char* text, lv_event_cb_t 
     return button;
 }
 
-// 〔再問〕（S5→S7）：權威檢查活著 → 關覆蓋頁回同一會話，歷史不動；
+// 〔回對話追問〕（S5→S7）：權威檢查活著 → 關覆蓋頁回同一會話，歷史不動；
 // 死了 → 不關頁（留 S6 繼續讀答案）、按鈕變灰、Toast、停看門（§4.2）。
 static void OnAskAgain() {
     const auto state = ConversationController::GetInstance().SessionStateForBridge();
@@ -270,7 +270,7 @@ static void OnAskAgain() {
 // 不碰橋接狀態——成功 → Toast「已存成備註」；失敗 → 什麼都不做，
 // 失敗提示沿用 ApplyNoteSave 的現有機制（錯誤字串／BOOK_SEL_SAVE_FAILED），
 // 不另發明。BridgeContext（選取／答案／看門計時器）一律不動：答案文字
-// 還在、〔再問〕變灰／可用照看門邏輯繼續走、1 秒看門繼續跑、選取不清除，
+// 還在、〔回對話追問〕變灰／可用照看門邏輯繼續走、1 秒看門繼續跑、選取不清除，
 // 存完可繼續追問、可重複存（同範圍 Update），不用重選。
 // 註：ApplyNoteSave 成功時會先 Toast 一次 BOOK_SEL_NOTE_SAVED（「備註已
 // 儲存」），隨後才呼叫本回呼；ScreenShowToast 會立刻刪掉舊 Toast 再建新
@@ -417,7 +417,7 @@ void BridgeOverlayOpen() {
     lv_obj_set_flex_grow(ask_again, 1);
     lv_obj_set_flex_grow(close, 1);
 
-    // 第 3 項：開頁先上漆一次狀態行＋〔再問〕可用狀態（S6 開頁即變灰），
+    // 第 3 項：開頁先上漆一次狀態行＋〔回對話追問〕可用狀態（S6 開頁即變灰），
     // 再決定是否啟動看門——會話已結束（S6）即不啟動（已無需再查）。
     const bool overlay_alive = UpdateSessionStatusLine() != BridgeSessionState::kEnded;
     if (overlay_alive) {

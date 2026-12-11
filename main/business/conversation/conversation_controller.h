@@ -21,7 +21,7 @@ enum class ImageQuestionResult {
 /**
  * @brief 橋接查詢用會話狀態（voice-c-bridge-lifecycle-design.md §3.4，D2/D3）。
  *
- * 覆蓋頁〔再問〕跳回與 1 秒看門計時器以此為權威依據；不用
+ * 覆蓋頁〔回對話追問〕跳回與 1 秒看門計時器以此為權威依據；不用
  * ConversationPresentation::IsActive() 冒充會話活著（畫面活著≠會話活著）。
  */
 enum class BridgeSessionState {

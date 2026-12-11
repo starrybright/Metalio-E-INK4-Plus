@@ -8,14 +8,22 @@
 //
 // 本項範圍（第 1 項）：
 //  - 語音問照舊走語音會話；對話畫面〔看全文〕鈕把最新 assistant turn
-//    快照進覆蓋頁；覆蓋頁〔再問〕跳回同一會話（權威檢查，死了變灰＋提示，
+//    快照進覆蓋頁；覆蓋頁〔回對話追問〕跳回同一會話（權威檢查，死了變灰＋提示，
 //    不原地重建）；覆蓋頁〔存成備註〕沿用現行「寫完關頁」行為（第 4 項改留頁）。
 // 第 3 項（本檔後補）：C4 會話狀態行——看門每 1 秒更新「對話進行中
-// （約 X 分鐘／秒後結束）」／「對話已結束」，死了〔再問〕變灰（LV_OPA_50
+// （約 X 分鐘／秒後結束）」／「對話已結束」，死了〔回對話追問〕變灰（LV_OPA_50
 // ＋ LV_STATE_DISABLED，點了無效且看得出無效）；剩餘時間估算自
 // ConversationController::LastActivityUs()（設計 §3.3），拿不到時只顯示
-// 兩態。點〔再問〕的權威檢查＋Toast 仍為第二道防線。
-// 不做：第 6 項 C2 提示、第 7 項關頁 Toast、第 8 項改名。
+// 兩態。點〔回對話追問〕的權威檢查＋Toast 仍為第二道防線。
+// 不做：第 7 項關頁 Toast。
+// 第 8 項（本檔後補）：覆蓋頁追問鈕改名〔回對話追問〕（舊名〔再問〕，UX 評估
+// 建議 8）。只改顯示文字與相關註解：語言字串 BOOK_AI_ASK_AGAIN 三語皆改
+// （繁「回對話追問」／簡「回对话追问」／英 "Back to chat"）；變灰邏輯、
+// 權威檢查、Toast 文字不動。字串鍵名、OnAskAgain()、s_overlay_ask_again_btn
+// 等內部識別子不改（非顯示文字，改名無使用者可見效益）。寬度驗算：UI 字
+// 30px，「回對話追問」五字約 150px；最窄情況為動作列三顆鈕（存成備註＋
+// 追問＋關閉）每顆約 212px，餘裕約 62px，裝得下；英文 "Back to chat"
+// 約 180px 亦裝得下（"Continue in chat" 約 240px 會超 212px，故不取）。
 // 第 5 項（本檔後補）：朗讀／停止鈕顯示閘門——查證結果為 C4 與文字問答案頁
 // 皆無〔朗讀〕／〔停止播音〕鈕（線框圖〔停止 ■〕未實作），故不生隱藏鈕，
 // 只留 BridgeContext::read_aloud_playing 旗標＋BridgeSetReadAloudPlaying()／
@@ -107,7 +115,7 @@ void BridgeAttachPttHoldHint(lv_obj_t* scr, lv_coord_t body_bottom);
  * 唯一呼叫點是對話畫面 PTT 同步（AsyncSyncPttOverlay）：裝置狀態每次翻轉
  * （聆聽／播音／待命／連線中）都會經 UiPresentConversationState →
  * SyncPttOverlay 走到該同步點，故本函式不需另掛計時器或狀態回呼。
- * 〔再問〕跳回（CloseOverlayPanelOnly）後亦呼叫一次（覆蓋頁關了，提示行
+ * 〔回對話追問〕跳回（CloseOverlayPanelOnly）後亦呼叫一次（覆蓋頁關了，提示行
  * 依狀態重新出現）。提示行物件無效（畫面已卸載）時為 no-op。
  */
 void BridgeRefreshPttHoldHint();
