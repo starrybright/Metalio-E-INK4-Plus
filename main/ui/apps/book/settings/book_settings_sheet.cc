@@ -2343,6 +2343,11 @@ static void BuildSheetDuration(lv_obj_t* body) {
     auto* ask_ai = SheetButton(body, LangString_BOOK_AI_ASK, width, ReadingAskAiRowHeight(), OnAskAi, 0, false,
                                UiSx(8));
     lv_obj_set_style_text_font(lv_obj_get_child(ask_ai, 0), Book_ItemFont(), 0);
+    // R12：低干擾可發現性——問 AI 按鈕下一行小字提示長按選取（全功能地基，
+    // 原本零提示）。不做教學遮罩、不每次彈提示。
+    auto* sel_hint = SheetLabel(body, LangString_BOOK_SEL_HINT, Book_ItemFont());
+    lv_obj_set_width(sel_hint, width);
+    lv_obj_set_style_text_align(sel_hint, LV_TEXT_ALIGN_CENTER, 0);
 }
 
 static void SetLiveSheetButton(lv_obj_t* button, bool active) {
@@ -2593,6 +2598,7 @@ void ResizeReadingBottomSheet() {
     const int header_h = ReadingSheetTabHeaderHeight();
     const int nav_h = ReadingSheetNavReserve();
     int desired = compact ? ReadingSummaryHeight() + ReadingProgressControlsHeight() + ReadingAskAiRowHeight() +
+                                Book_ItemFont()->line_height + UiSy(8) +  // R12 長按提示行
                                 2 * ReadingSheetBodyPadding() + nav_h + 2 * kReadingCardBorderWidth
                   : full  ? LV_VER_RES
                   : st.settings.reader_tab == 3

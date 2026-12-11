@@ -381,8 +381,9 @@ static const char* ErrorText(ReadingAiError error) {
             return LangString_BOOK_AI_BUSY;
         case ReadingAiError::kEmpty:
             return LangString_BOOK_AI_NO_ANSWER;
-        case ReadingAiError::kNetwork:
         case ReadingAiError::kServer:
+            return LangString_BOOK_AI_SERVER_ERROR;  // R14：不誤導使用者查自己的網路
+        case ReadingAiError::kNetwork:
         case ReadingAiError::kNone:
         default:
             return LangString_BOOK_AI_OFFLINE;
@@ -637,7 +638,7 @@ bool BookReadingAiHandleBackKey() {
     return false;
 }
 
-static void ShowTranslateLangCard() {
+static void ShowTranslateLangCard(bool show_all = false) {
     if (s_busy) {
         ScreenShowToast(LangString_BOOK_AI_ASKING_WAIT);
         return;
@@ -647,7 +648,7 @@ static void ShowTranslateLangCard() {
         st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
         return;
     }
-    const TextLanguage source = DetectTextLanguage(s_scope_text);
+    const TextLanguage source = show_all ? TextLanguage::kUnknown : DetectTextLanguage(s_scope_text);
     const TranslateLangOption* options = TranslateLangOptions();
     // 攔截層＋卡片掛 read_scr（面板與鍵盤層之後建，浮在兩者之上）：
     // 點選單外任何位置（輸入框、動作列、鍵盤區）都先落在透明攔截層，
@@ -694,6 +695,11 @@ static void ShowTranslateLangCard() {
             }
         },
         LV_EVENT_DELETE, nullptr);
+    // R13：選單標題「翻譯成」，不再直接跳語言按鈕。
+    auto* card_title = lv_label_create(card);
+    lv_label_set_text(card_title, LangString_BOOK_AI_TRANSLATE_TO);
+    lv_obj_set_style_text_font(card_title, UiFont(UiFontRole::Emphasis), 0);
+    lv_obj_set_style_text_color(card_title, UiColorForeground(), 0);
     // 兩欄排列：排除原文後剩三個也正常（第二列一顆＋取消列）。
     lv_obj_t* row = nullptr;
     int in_row = 0;
@@ -712,8 +718,10 @@ static void ShowTranslateLangCard() {
             lv_obj_set_style_pad_column(row, UiSx(8), 0);
             in_row = 0;
         }
+        const std::string button_text =
+            std::string(options[i].label) + (i == s_last_translate_lang ? LangString_BOOK_AI_LAST_SUFFIX : "");
         auto* button = AiButton(
-            row, options[i].label,
+            row, button_text.c_str(),
             [](lv_event_t* event) {
                 const int index = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
                 s_last_translate_lang = index;  // 記住上次選的（僅記憶體）
@@ -725,13 +733,22 @@ static void ShowTranslateLangCard() {
             reinterpret_cast<void*>(static_cast<intptr_t>(i)));
         lv_obj_set_flex_grow(button, 1);
         if (i == s_last_translate_lang) {
-            // 上次選的語言以強調字重標示（不新增字串、不改順序）。
+            // R13：上次選的語言以「（上次）」文字標記＋強調字重（墨水屏可辨識）。
             auto* label = lv_obj_get_child(button, 0);
             if (label != nullptr) {
                 lv_obj_set_style_text_font(label, UiFont(UiFontRole::Emphasis), 0);
             }
         }
         ++in_row;
+    }
+    // R13：原文語言判斷錯誤時的逃生口——排除生效時保留「顯示全部語言」。
+    const bool has_show_all = !show_all && source != TextLanguage::kUnknown;
+    if (has_show_all) {
+        auto* show_all_btn = AiButton(card, LangString_BOOK_AI_SHOW_ALL, [](lv_event_t*) {
+            CloseTranslateLangCard();
+            ShowTranslateLangCard(true);
+        });
+        lv_obj_set_width(show_all_btn, lv_pct(100));
     }
     auto* cancel = AiButton(card, LangString_BOOK_SEL_CANCEL, [](lv_event_t*) { CloseTranslateLangCard(); });
     lv_obj_set_width(cancel, lv_pct(100));
@@ -741,7 +758,12 @@ static void ShowTranslateLangCard() {
     // ＋列間距 UiSy(8)×列數。3 或 4 選項皆兩列語言＋一列取消，
     // 470 上約 34＋237＋24＝295px；最壞情況（原文 4 行）卡片底約
     // y=654，仍在鍵盤頂（y=700）上方，不被鍵盤蓋住。
-    lv_obj_set_height(card, UiSx(12) * 2 + UiSy(52) * (rows_created + 1) + UiSy(8) * rows_created);
+    {
+        const int button_rows = rows_created + (has_show_all ? 1 : 0) + 1;  // 語言列＋顯示全部＋取消
+        const int children = 1 + button_rows;                               // ＋標題列
+        lv_obj_set_height(card, UiSx(12) * 2 + UiFont()->line_height + UiSy(52) * button_rows +
+                                    UiSy(8) * (children - 1));
+    }
     // 定位在快捷列正下方（read_scr 絕對座標，x 對齊面板 content 左緣
     // UiSx(16)、與輸入框同寬，完整覆蓋輸入框不露 placeholder）。
     // 舊版卡片掛面板下又餵絕對座標，被面板 padding 往下右推錯位
@@ -752,6 +774,13 @@ static void ShowTranslateLangCard() {
         lv_area_t area;
         lv_obj_get_coords(s_quick_row, &area);
         top = area.y2 + UiSy(8);
+    }
+    // R13：加標題＋顯示全部後卡片變高，底緣不可被鍵盤（頂約 y=700）蓋住：
+    // 超出就整卡上移貼齊鍵盤上方（模態選單覆蓋快捷列可接受）。
+    const lv_coord_t keyboard_top = LV_VER_RES - 516;
+    const lv_coord_t card_h = lv_obj_get_height(card);
+    if (top + card_h > keyboard_top - UiSy(8)) {
+        top = std::max<lv_coord_t>(UiSy(8), keyboard_top - UiSy(8) - card_h);
     }
     lv_obj_set_pos(card, UiSx(16), top);
 }

@@ -283,6 +283,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_BOOKMARK_PAGE_FMT, "第 %u 页", "Page %u", "第 %u 頁") \
     X(BOOK_BOOKMARK_EDIT, "编辑", "Edit", "編輯") \
     X(BOOK_BOOKMARK_GO, "前往", "Go", "前往") \
+    X(BOOK_SEL_HINT, "长按文字可选取、画线、问 AI", "Long-press text to select, highlight, ask AI", "長按文字可選取、畫線、問 AI") \
+    X(BOOK_AI_SHOW_ALL, "显示全部语言", "Show all languages", "顯示全部語言") \
+    X(BOOK_AI_LAST_SUFFIX, "（上次）", " (last)", "（上次）") \
+    X(BOOK_AI_SERVER_ERROR, "伺服器回应异常，请稍后再试", "Server error. Try again later.", "伺服器回應異常，請稍後再試") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \
