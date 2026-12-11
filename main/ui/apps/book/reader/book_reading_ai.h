@@ -48,3 +48,9 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
  * 顯示），本函式只在 text 非空時建立區塊＋分隔線。
  */
 void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines);
+
+/**
+ * @brief 翻譯語言選單開著時，返回鍵先關選單回問題頁（B 語意分層）。
+ * @return true＝已消費（選單已關）；false＝選單未開，照常關面板。
+ */
+bool BookReadingAiHandleBackKey();

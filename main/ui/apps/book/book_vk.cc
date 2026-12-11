@@ -94,6 +94,9 @@ static bool CancelBookBatchForKey(const char* key) {
 // 備註編輯器〔問 AI〕後兩面板可堆疊（問 AI 在上、編輯器在下）：
 // 第一下關問 AI 回編輯器，第二下關編輯器回閱讀頁。
 static bool CloseTopReaderPanelForBackKey() {
+    if (BookReadingAiHandleBackKey()) {
+        return true;  // 翻譯語言選單開著：先關選單回問題頁
+    }
     if (BookReadingAiIsOpen()) {
         BookReadingAiClose();
         return true;

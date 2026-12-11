@@ -10,6 +10,7 @@
 #include "business/conversation/person_store.h"
 #include "business/conversation/reading_ai.h"
 #include "business/reader/reader_types.h"
+#include "business/reader/translate_language.h"
 #include "ui/apps/book/book_font_runtime.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
@@ -41,6 +42,9 @@ static std::string s_person_id;
 static BookSourceRange s_sel_range;  // P3：選區問答的選取範圍（答案存成備註寫回此處）
 static bool s_has_sel_range = false;
 static std::string s_last_answer;  // P3：目前答案頁的答案文字（〔存成備註〕用）
+static lv_obj_t* s_quick_row = nullptr;   // 問題頁快捷列（翻譯選單定位用）
+static lv_obj_t* s_lang_card = nullptr;   // 翻譯目標語言選單卡（問題頁子物件）
+static int s_last_translate_lang = -1;    // 上次選的目標語言索引（僅記憶體，-1＝未選過）
 
 static void OpenPanel();
 static void DeleteKeyboardLayer();  // 第 7 項：刪鍵盤全屏層（定義在 AttachPanelDeleteGuard 後）
@@ -63,7 +67,7 @@ static void ClosePanel() {
         lv_obj_delete(s_panel);
     }
     s_panel = s_keyboard_layer = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn =
-        nullptr;
+        s_quick_row = s_lang_card = nullptr;
     s_scope_text.clear();
     s_book_title.clear();
     s_person_id.clear();
@@ -166,7 +170,8 @@ static void ClearStalePanel() {
         // 第 7 項：面板被外部刪樹時，鍵盤層是 read_scr 下的兄弟節點、不會
         // 跟著刪，須一併清掉，否則鍵盤孤兒殘留。
         DeleteKeyboardLayer();
-        s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = nullptr;
+        s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
+        s_lang_card = nullptr;
         // 前一輪選區／答案殘留不可漏進下一輪答案頁（否則整頁問答也出現〔存成備註〕）。
         s_sel_range = BookSourceRange{};
         s_has_sel_range = false;
@@ -495,6 +500,125 @@ static bool SubmitJob(ReadingAiRequest request, bool voice) {
     return true;
 }
 
+static void SubmitTextAsk(const std::string& question);
+
+// 翻譯目標語言（Abel 2026-12-11 定案 A＋排除原文語言）：快捷「翻譯」
+// 點了彈出選單卡選目標語言，選了以「翻譯成X」送出（現有 text explain
+// 端點，伺服器不改）。原文語言由 DetectTextLanguage 依字元主導比例判斷，
+// 選單排除對應語言（簡體來源保留繁體中文，簡轉繁有意義）；判斷不確定
+// 四個全顯示。選單卡掛在問題頁面板下、快捷列下方，不被鍵盤蓋住；
+// 取消鈕或返回鍵只關選單回問題頁，不送出、不關面板。
+struct TranslateLangOption {
+    TextLanguage source;  // 原文為此語言時排除
+    const char* label;
+};
+static const TranslateLangOption* TranslateLangOptions() {
+    static const TranslateLangOption kOptions[] = {
+        {TextLanguage::kEnglish, LangString_BOOK_AI_LANG_EN},
+        {TextLanguage::kChineseTraditional, LangString_BOOK_AI_LANG_ZH_TW},
+        {TextLanguage::kJapanese, LangString_BOOK_AI_LANG_JA},
+        {TextLanguage::kKorean, LangString_BOOK_AI_LANG_KO},
+    };
+    return kOptions;
+}
+constexpr int kTranslateLangCount = 4;
+
+static void CloseTranslateLangCard() {
+    if (s_lang_card != nullptr && lv_obj_is_valid(s_lang_card)) {
+        lv_obj_delete(s_lang_card);
+    }
+    s_lang_card = nullptr;
+}
+
+bool BookReadingAiHandleBackKey() {
+    if (s_lang_card == nullptr || !lv_obj_is_valid(s_lang_card)) {
+        s_lang_card = nullptr;
+        return false;
+    }
+    CloseTranslateLangCard();
+    return true;
+}
+
+static void ShowTranslateLangCard() {
+    if (s_panel == nullptr || !lv_obj_is_valid(s_panel) || s_lang_card != nullptr) {
+        return;
+    }
+    const TextLanguage source = DetectTextLanguage(s_scope_text);
+    const TranslateLangOption* options = TranslateLangOptions();
+    auto* card = lv_obj_create(s_panel);
+    s_lang_card = card;
+    lv_obj_remove_style_all(card);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_FLOATING);  // 不進面板 flex，絕對定位
+    lv_obj_set_width(card, LV_HOR_RES - UiSx(32));
+    lv_obj_set_style_bg_color(card, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_border_color(card, UiColorForeground(), 0);
+    lv_obj_set_style_radius(card, UiSx(8), 0);
+    lv_obj_set_style_pad_all(card, UiSx(12), 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(card, UiSy(8), 0);
+    lv_obj_clear_flag(card, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC |
+                                                       LV_OBJ_FLAG_SCROLL_MOMENTUM));
+    lv_obj_set_scrollbar_mode(card, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_event_cb(
+        card,
+        [](lv_event_t* event) {
+            if (lv_event_get_target(event) == s_lang_card) {
+                s_lang_card = nullptr;
+            }
+        },
+        LV_EVENT_DELETE, nullptr);
+    // 兩欄排列：排除原文後剩三個也正常（第二列一顆＋取消列）。
+    lv_obj_t* row = nullptr;
+    int in_row = 0;
+    for (int i = 0; i < kTranslateLangCount; ++i) {
+        if (options[i].source == source) {
+            continue;  // 排除原文語言
+        }
+        if (row == nullptr || in_row == 2) {
+            row = lv_obj_create(card);
+            lv_obj_remove_style_all(row);
+            lv_obj_set_width(row, lv_pct(100));
+            lv_obj_set_height(row, UiSy(52));
+            lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+            lv_obj_set_style_pad_column(row, UiSx(8), 0);
+            in_row = 0;
+        }
+        auto* button = AiButton(
+            row, options[i].label,
+            [](lv_event_t* event) {
+                const int index = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+                s_last_translate_lang = index;  // 記住上次選的（僅記憶體）
+                const std::string question =
+                    std::string(LangString_BOOK_AI_TRANSLATE_TO) + TranslateLangOptions()[index].label;
+                CloseTranslateLangCard();
+                SubmitTextAsk(question);
+            },
+            reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+        lv_obj_set_flex_grow(button, 1);
+        if (i == s_last_translate_lang) {
+            // 上次選的語言以強調字重標示（不新增字串、不改順序）。
+            auto* label = lv_obj_get_child(button, 0);
+            if (label != nullptr) {
+                lv_obj_set_style_text_font(label, UiFont(UiFontRole::Emphasis), 0);
+            }
+        }
+        ++in_row;
+    }
+    auto* cancel = AiButton(card, LangString_BOOK_SEL_CANCEL, [](lv_event_t*) { CloseTranslateLangCard(); });
+    lv_obj_set_width(cancel, lv_pct(100));
+    // 定位在快捷列正下方（面板座標系）；快捷列底緣＋小間距，整卡在鍵盤上方。
+    lv_obj_update_layout(s_panel);
+    lv_coord_t top = UiSy(200);
+    if (s_quick_row != nullptr && lv_obj_is_valid(s_quick_row)) {
+        lv_area_t area;
+        lv_obj_get_coords(s_quick_row, &area);
+        top = area.y2 + UiSy(8);
+    }
+    lv_obj_set_pos(card, UiSx(16), top);
+}
+
 static void SubmitTextAsk(const std::string& question) {
     if (s_busy || s_scope_text.empty()) {
         return;
@@ -639,22 +763,30 @@ static void OpenPanel() {
     AddSelectedTextLine(panel, 4);
 
     auto* quick_row = lv_obj_create(panel);
+    s_quick_row = quick_row;
     lv_obj_remove_style_all(quick_row);
     lv_obj_set_width(quick_row, lv_pct(100));
     lv_obj_set_height(quick_row, UiSy(52));
     lv_obj_set_flex_flow(quick_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(quick_row, UiSx(8), 0);
-    const char* quick_texts[] = {LangString_BOOK_AI_EXPLAIN, LangString_BOOK_AI_TRANSLATE_EN,
-                                 LangString_BOOK_AI_SUMMARY};
-    for (const char* text : quick_texts) {
-        auto* button = AiButton(quick_row, text, [](lv_event_t* event) {
-            auto* label = lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(event)), 0);
-            if (label != nullptr) {
-                SubmitTextAsk(lv_label_get_text(label));
-            }
-        });
-        lv_obj_set_flex_grow(button, 1);
-    }
+    // 快捷列：解釋／翻譯（點了選目標語言）／摘要（Abel 定案 A）。
+    auto* explain = AiButton(quick_row, LangString_BOOK_AI_EXPLAIN, [](lv_event_t* event) {
+        auto* label = lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(event)), 0);
+        if (label != nullptr) {
+            SubmitTextAsk(lv_label_get_text(label));
+        }
+    });
+    auto* translate =
+        AiButton(quick_row, LangString_BOOK_AI_TRANSLATE, [](lv_event_t*) { ShowTranslateLangCard(); });
+    auto* summary = AiButton(quick_row, LangString_BOOK_AI_SUMMARY, [](lv_event_t* event) {
+        auto* label = lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(event)), 0);
+        if (label != nullptr) {
+            SubmitTextAsk(lv_label_get_text(label));
+        }
+    });
+    lv_obj_set_flex_grow(explain, 1);
+    lv_obj_set_flex_grow(translate, 1);
+    lv_obj_set_flex_grow(summary, 1);
 
     auto* textarea = lv_textarea_create(panel);
     s_textarea = textarea;
