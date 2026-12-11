@@ -111,6 +111,8 @@ extern const char* LangString_BOOK_SEL_CONTINUE;
 extern const char* LangString_BOOK_AI_OVERWRITE_NOTE_CONFIRM;
 extern const char* LangString_BOOK_AI_APPEND_NOTE;
 extern const char* LangString_BOOK_AI_REPLACE_NOTE;
+extern const char* LangString_BOOK_AI_BACK_QUESTION;
+extern const char* LangString_BOOK_AI_ASKING_WAIT;
 extern const char* LangString_BOOK_DURATION_HM_FMT;
 extern const char* LangString_BOOK_READING_PROGRESS;
 extern const char* LangString_BOOK_CHAPTER_PREV;

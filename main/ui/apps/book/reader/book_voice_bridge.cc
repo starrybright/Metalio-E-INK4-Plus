@@ -71,6 +71,8 @@ static lv_obj_t* s_overlay_status_label = nullptr;   // 覆蓋頁會話狀態行
 static lv_obj_t* s_overlay_ask_again_btn = nullptr;  // 覆蓋頁〔回對話追問〕鈕
 static lv_obj_t* s_overlay_prev_btn = nullptr;     // 覆蓋頁〔上一頁〕鈕（第 5 項）
 static lv_obj_t* s_overlay_next_btn = nullptr;     // 覆蓋頁〔下一頁〕鈕（第 5 項）
+static lv_obj_t* s_overlay_save_btn = nullptr;     // R6：覆蓋頁〔存成備註〕鈕（已存狀態）
+static std::string s_saved_answer_text;            // R6：已存成備註的答案（同答案不重存）
 static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
 static bool s_session_ended = false;                 // 看守二：本覆蓋頁實例是否已轉 S6（冪等旗標）
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
@@ -228,6 +230,7 @@ static void AttachOverlayDeleteGuard() {
                 s_overlay_ask_again_btn = nullptr;
                 s_overlay_prev_btn = nullptr;
                 s_overlay_next_btn = nullptr;
+                s_overlay_save_btn = nullptr;
                 StopWatchdog();
             }
         },
@@ -252,6 +255,7 @@ static void CloseOverlayPanelOnly() {
     s_overlay_ask_again_btn = nullptr;
     s_overlay_prev_btn = nullptr;
     s_overlay_next_btn = nullptr;
+    s_overlay_save_btn = nullptr;
     // 第 6 項：覆蓋頁關了（〔回對話追問〕跳回同一會話），提示行依目前狀態重新出現。
     BridgeRefreshPttHoldHint();
 }
@@ -384,9 +388,18 @@ static void OnSaveAnswerAsNote() {
     const BookSourceRange range = s_ctx.sel_range;
     const std::string excerpt = s_ctx.scope_text;
     const std::string answer = s_ctx.answer;
-    BookNoteEditorSaveAiAnswer(range, excerpt, answer, [](bool ok) {
+    BookNoteEditorSaveAiAnswer(range, excerpt, answer, [answer](bool ok) {
         if (!ok) {
             return;
+        }
+        // R6：已存狀態改字＋變灰（與文字答案頁一致）。
+        s_saved_answer_text = answer;
+        if (s_overlay_save_btn != nullptr && lv_obj_is_valid(s_overlay_save_btn)) {
+            auto* label = lv_obj_get_child(s_overlay_save_btn, 0);
+            if (label != nullptr) {
+                lv_label_set_text(label, LangString_BOOK_AI_NOTE_SAVED);
+            }
+            lv_obj_add_state(s_overlay_save_btn, LV_STATE_DISABLED);
         }
         ScreenShowToast(LangString_BOOK_AI_NOTE_SAVED);
     });
@@ -518,8 +531,14 @@ void BridgeOverlayOpen() {
     // 選區問答才有〔存成備註〕（整頁／整段問答沒有固定選取範圍可寫回，
     // 與文字答案頁同一守門條件）；答案為空時也不出現。
     if (s_ctx.has_sel_range && !s_ctx.answer.empty()) {
-        auto* save_note =
-            BridgeButton(action_row, LangString_BOOK_AI_SAVE_NOTE, [](lv_event_t*) { OnSaveAnswerAsNote(); });
+        const bool already_saved = !s_saved_answer_text.empty() && s_saved_answer_text == s_ctx.answer;
+        auto* save_note = BridgeButton(
+            action_row, already_saved ? LangString_BOOK_AI_NOTE_SAVED : LangString_BOOK_AI_SAVE_NOTE,
+            [](lv_event_t*) { OnSaveAnswerAsNote(); });
+        if (already_saved) {
+            lv_obj_add_state(save_note, LV_STATE_DISABLED);
+        }
+        s_overlay_save_btn = save_note;
         lv_obj_set_flex_grow(save_note, 1);
     }
     auto* ask_again =

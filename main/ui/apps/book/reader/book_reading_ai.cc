@@ -48,6 +48,10 @@ static lv_obj_t* s_lang_catcher = nullptr;  // 選單外點按收起的透明全
 static int s_last_translate_lang = -1;    // 上次選的目標語言索引（僅記憶體，-1＝未選過）
 static bool s_on_answer_page = false;    // 目前顯示答案頁（關閉分層：答案頁關閉先回問題頁）
 static std::string s_custom_question;    // 自訂問題輸入內容（答案頁回問題頁時保留可再問）
+static lv_obj_t* s_busy_btns[5] = {};    // R4：載入中變灰禁用的按鈕（快捷三顆＋送出＋語音問）
+static lv_obj_t* s_save_note_btn = nullptr;  // R6：答案頁〔存成備註〕鈕（已存狀態）
+static std::string s_last_question;      // R5：目前答案對應的問題（答案頁回顯）
+static std::string s_saved_answer;       // R6：已存成備註的答案文字（同答案不重存）
 
 static void OpenPanel();
 static void BackToQuestionPage();  // 答案頁關閉／返回：回問題頁（定義在 OpenPanel 後）
@@ -75,7 +79,8 @@ static void ClosePanel() {
         lv_obj_delete(s_panel);
     }
     s_panel = s_keyboard_layer = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn =
-        s_quick_row = s_lang_card = nullptr;
+        s_quick_row = s_lang_card = s_save_note_btn = nullptr;
+    for (auto*& btn : s_busy_btns) btn = nullptr;
     s_scope_text.clear();
     s_book_title.clear();
     s_person_id.clear();
@@ -84,6 +89,8 @@ static void ClosePanel() {
     s_last_answer.clear();
     s_on_answer_page = false;
     s_custom_question.clear();
+    s_last_question.clear();
+    s_saved_answer.clear();
     RequestRenderReaderPage();  // 回到原頁，頁面位置不變
 }
 
@@ -184,7 +191,8 @@ static void ClearStalePanel() {
         // 跟著刪，須一併清掉，否則鍵盤孤兒殘留。
         DeleteKeyboardLayer();
         s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
-        s_lang_card = nullptr;
+        s_lang_card = s_save_note_btn = nullptr;
+        for (auto*& btn : s_busy_btns) btn = nullptr;
         // 前一輪選區／答案殘留不可漏進下一輪答案頁（否則整頁問答也出現〔存成備註〕）。
         s_sel_range = BookSourceRange{};
         s_has_sel_range = false;
@@ -222,9 +230,18 @@ static void OnSaveAnswerAsNote() {
     const BookSourceRange range = s_sel_range;
     const std::string excerpt = s_scope_text;
     const std::string answer = s_last_answer;
-    BookNoteEditorSaveAiAnswer(range, excerpt, answer, [](bool ok) {
+    BookNoteEditorSaveAiAnswer(range, excerpt, answer, [answer](bool ok) {
         if (!ok) {
             return;
+        }
+        // R6：已存狀態——按鈕改字「已存成備註」並變灰，不靠 Toast 判斷。
+        s_saved_answer = answer;
+        if (s_save_note_btn != nullptr && lv_obj_is_valid(s_save_note_btn)) {
+            auto* label = lv_obj_get_child(s_save_note_btn, 0);
+            if (label != nullptr) {
+                lv_label_set_text(label, LangString_BOOK_AI_NOTE_SAVED);
+            }
+            lv_obj_add_state(s_save_note_btn, LV_STATE_DISABLED);
         }
         ScreenShowToast(LangString_BOOK_AI_NOTE_SAVED);
     });
@@ -375,6 +392,18 @@ static void SetBusy(bool busy, const char* status) {
     if (s_status != nullptr && lv_obj_is_valid(s_status)) {
         lv_label_set_text(s_status, status != nullptr ? status : "");
     }
+    // R4：載入中快捷／送出／語音問變灰禁用（關閉保留可用，可取消等待），
+    // 使用者分得清忙碌與沒按到；重複點按由 Submit* 的 Toast 回應。
+    for (auto* btn : s_busy_btns) {
+        if (btn == nullptr || !lv_obj_is_valid(btn)) {
+            continue;
+        }
+        if (busy) {
+            lv_obj_add_state(btn, LV_STATE_DISABLED);
+        } else {
+            lv_obj_remove_state(btn, LV_STATE_DISABLED);
+        }
+    }
 }
 
 static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
@@ -417,7 +446,8 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
         lv_obj_delete(s_panel);
     }
     s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
-        s_lang_card = nullptr;
+        s_lang_card = s_save_note_btn = nullptr;
+        for (auto*& btn : s_busy_btns) btn = nullptr;
     s_on_answer_page = true;
     auto& st = Book_State();
     if (st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
@@ -438,6 +468,25 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     lv_label_set_text(title, LangString_BOOK_AI_ASK);
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    // R5：答案頁回顯問題（比照語音覆蓋頁「你的問題」單行截斷），
+    // 連問兩題分得清哪個答案對哪個問題（翻譯含目標語言）。
+    if (!s_last_question.empty()) {
+        const lv_font_t* font = UiFont();
+        const lv_coord_t content_w = LV_HOR_RES - UiSx(32);
+        std::string shown = s_last_question;
+        const std::string fixed = std::string(LangString_BOOK_AI_YOUR_QUESTION) + "「」";
+        if (ScreenMeasureTextWidth(font, (fixed + shown).c_str()) > content_w) {
+            shown = ScreenEllipsizeText(shown, font,
+                                        content_w - ScreenMeasureTextWidth(font, fixed.c_str()));
+        }
+        auto* question_label = lv_label_create(panel);
+        lv_label_set_text(question_label,
+                          (std::string(LangString_BOOK_AI_YOUR_QUESTION) + "「" + shown + "」").c_str());
+        lv_label_set_long_mode(question_label, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(question_label, lv_pct(100));
+        lv_obj_set_style_text_font(question_label, font, 0);
+        lv_obj_set_style_text_color(question_label, UiColorForeground(), 0);
+    }
     // 第 4 項：選區問答的答案頁亦顯示選取原文（整頁問答不顯示）。
     // 限高 12 行（約 531px）：答案捲動區仍保留約 460px 可用。
     AddSelectedTextLine(panel, 12);
@@ -483,13 +532,19 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     // P3：選區問答才有〔存成備註〕（整頁問答沒有固定選取範圍可寫回）。
     lv_obj_t* save_note = nullptr;
     if (s_has_sel_range) {
-        save_note = AiButton(row, LangString_BOOK_AI_SAVE_NOTE, [](lv_event_t*) { OnSaveAnswerAsNote(); });
+        const bool already_saved = !s_saved_answer.empty() && s_saved_answer == s_last_answer;
+        save_note = AiButton(row, already_saved ? LangString_BOOK_AI_NOTE_SAVED : LangString_BOOK_AI_SAVE_NOTE,
+                             [](lv_event_t*) { OnSaveAnswerAsNote(); });
+        if (already_saved) {
+            lv_obj_add_state(save_note, LV_STATE_DISABLED);  // R6：同答案已存
+        }
+        s_save_note_btn = save_note;
         lv_obj_set_flex_grow(save_note, 1);
     }
     // 關閉分層：答案頁〔關閉〕回問題頁（選取原文／快捷列／自訂問題
     // 都還在，可馬上再問）；問題頁〔關閉〕才離開面板。返回鍵同分層
     // （BookReadingAiHandleBackKey），兩者行為一致。
-    auto* close = AiButton(row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { BackToQuestionPage(); });
+    auto* close = AiButton(row, LangString_BOOK_AI_BACK_QUESTION, [](lv_event_t*) { BackToQuestionPage(); });  // R5：標籤對齊分層行為
     lv_obj_set_flex_grow(prev, 1);
     lv_obj_set_flex_grow(next, 1);
     lv_obj_set_flex_grow(close, 1);
@@ -581,6 +636,10 @@ bool BookReadingAiHandleBackKey() {
 }
 
 static void ShowTranslateLangCard() {
+    if (s_busy) {
+        ScreenShowToast(LangString_BOOK_AI_ASKING_WAIT);
+        return;
+    }
     auto& st = Book_State();
     if (s_panel == nullptr || !lv_obj_is_valid(s_panel) || s_lang_card != nullptr ||
         st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
@@ -696,9 +755,14 @@ static void ShowTranslateLangCard() {
 }
 
 static void SubmitTextAsk(const std::string& question) {
-    if (s_busy || s_scope_text.empty()) {
+    if (s_busy) {
+        ScreenShowToast(LangString_BOOK_AI_ASKING_WAIT);  // R4：重按有回應，不無聲忽略
         return;
     }
+    if (s_scope_text.empty()) {
+        return;
+    }
+    s_last_question = question;  // R5：答案頁回顯用
     if (!ReadingAiConfigured()) {
         ScreenShowToast(LangString_BOOK_AI_NOT_CONFIGURED);
         return;
@@ -711,7 +775,11 @@ static void SubmitTextAsk(const std::string& question) {
 }
 
 static void SubmitVoiceAsk() {
-    if (s_busy || s_scope_text.empty()) {
+    if (s_busy) {
+        ScreenShowToast(LangString_BOOK_AI_ASKING_WAIT);
+        return;
+    }
+    if (s_scope_text.empty()) {
         return;
     }
     if (!ReadingAiConfigured()) {
@@ -841,6 +909,13 @@ static void OpenPanel() {
     // 底部鍵盤覆蓋下快捷列／輸入框／動作列／狀態行全留在鍵盤上方。
     AddSelectedTextLine(panel, 4);
 
+    // R4：狀態行移到快捷列上方並加大字重——載入回饋不再是鍵盤頂一行小字。
+    auto* status = lv_label_create(panel);
+    s_status = status;
+    lv_label_set_text(status, "");
+    lv_obj_set_style_text_font(status, UiFont(UiFontRole::Emphasis), 0);
+    lv_obj_set_style_text_color(status, UiColorForeground(), 0);
+
     auto* quick_row = lv_obj_create(panel);
     s_quick_row = quick_row;
     lv_obj_remove_style_all(quick_row);
@@ -866,6 +941,9 @@ static void OpenPanel() {
     lv_obj_set_flex_grow(explain, 1);
     lv_obj_set_flex_grow(translate, 1);
     lv_obj_set_flex_grow(summary, 1);
+    s_busy_btns[0] = explain;
+    s_busy_btns[1] = translate;
+    s_busy_btns[2] = summary;
 
     auto* textarea = lv_textarea_create(panel);
     s_textarea = textarea;
@@ -897,12 +975,11 @@ static void OpenPanel() {
     lv_obj_set_flex_grow(send, 1);
     lv_obj_set_flex_grow(voice, 1);
     lv_obj_set_flex_grow(close, 1);
-
-    auto* status = lv_label_create(panel);
-    s_status = status;
-    lv_label_set_text(status, "");
-    lv_obj_set_style_text_font(status, UiFont(), 0);
-    lv_obj_set_style_text_color(status, UiColorForeground(), 0);
+    s_busy_btns[3] = send;
+    s_busy_btns[4] = voice;
+    if (s_busy) {
+        SetBusy(true, LangString_BOOK_AI_ASKING);  // 回問題頁時若仍忙碌保持禁用
+    }
 
     // 第 7 項：鍵盤改掛無 padding 全屏層（比照書架遮罩），不再掛在
     // pad_all = UiSx(16) 的面板下，否則左右各縮 23px、底部留空 23px。
@@ -937,7 +1014,8 @@ static void BackToQuestionPage() {
     }
     lv_obj_delete(s_panel);
     s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
-        s_lang_card = nullptr;
+        s_lang_card = s_save_note_btn = nullptr;
+        for (auto*& btn : s_busy_btns) btn = nullptr;
     s_last_answer.clear();
     OpenPanel();  // 內部標記 s_on_answer_page=false 並還原自訂問題
 }
