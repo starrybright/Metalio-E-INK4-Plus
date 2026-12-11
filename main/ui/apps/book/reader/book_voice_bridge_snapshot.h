@@ -24,10 +24,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
 constexpr size_t kBridgeMaxAnswerBytes = 16384;  // 與 reading_ai.cc kMaxAnswerBytes 相同
+constexpr size_t kBridgeMaxQuestionBytes = 1024;  // 口述問題短；存進 BridgeContext 的上限
 constexpr size_t kBridgeMaxScanItems = 1024;     // 後向掃描上限（項目數）
 
 // span 唯讀視圖：文字借用（不擁有）、粗體旗標。
@@ -57,8 +59,9 @@ inline std::string BridgeTruncateUtf8(const std::string& text, size_t max_bytes)
 
 namespace bridge_snapshot_detail {
 
-inline bool IsAiPrefixSpan(const BridgeSpanView& span, const char* ai_prefix) {
-    return span.bold && span.text != nullptr && ai_prefix != nullptr && std::strcmp(span.text, ai_prefix) == 0;
+// 粗體前綴 span：文字等於指定前綴且 bold（AI：／使用者：皆同此形狀）。
+inline bool IsBoldPrefixSpan(const BridgeSpanView& span, const char* prefix) {
+    return span.bold && span.text != nullptr && prefix != nullptr && std::strcmp(span.text, prefix) == 0;
 }
 
 // 該項目是否為 assistant turn 的一項（RichText 且首 span 為粗體 AI 前綴）。
@@ -66,7 +69,29 @@ inline bool IsAssistantItem(const BridgeFlowItemView& view, const char* ai_prefi
     if (view.kind != BridgeFlowItemView::Kind::kRichText || view.spans.empty()) {
         return false;
     }
-    return IsAiPrefixSpan(view.spans.front(), ai_prefix);
+    return IsBoldPrefixSpan(view.spans.front(), ai_prefix);
+}
+
+// 該項目是否為使用者 turn 的一項（RichText 且首 span 為粗體使用者前綴）。
+// 來源：伺服器 stt → SetDisplayMessage("user") → AddMessage 建 RichText
+// （conversation_protocol.cc:205-218、assistant_ingest.cc:318-340；
+// 小智與 Yunxin 皆走小智協定分支，ChatCloudUsesXiaozhiProtocol() 含 Yunxin）。
+inline bool IsUserItem(const BridgeFlowItemView& view, const char* user_prefix) {
+    if (view.kind != BridgeFlowItemView::Kind::kRichText || view.spans.empty()) {
+        return false;
+    }
+    return IsBoldPrefixSpan(view.spans.front(), user_prefix);
+}
+
+// 全為 ASCII 空白（或空）即視為無文字：照片提問的 sender 項只有前綴、
+// 無正文 span，須視為「拿不到問題文字」，不可顯示空行。
+inline bool IsBlankText(const std::string& text) {
+    for (const char c : text) {
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace bridge_snapshot_detail
@@ -127,7 +152,7 @@ std::string BridgeSnapshotLatestAssistantTurn(It begin, It end, const char* ai_p
         }
         std::string item_text;
         for (const auto& span : view.spans) {
-            if (bridge_snapshot_detail::IsAiPrefixSpan(span, ai_prefix)) {
+            if (bridge_snapshot_detail::IsBoldPrefixSpan(span, ai_prefix)) {
                 continue;
             }
             if (span.text != nullptr) {
@@ -144,4 +169,69 @@ std::string BridgeSnapshotLatestAssistantTurn(It begin, It end, const char* ai_p
         answer += *it;
     }
     return BridgeTruncateUtf8(answer, max_bytes);
+}
+
+/**
+ * @brief 從 flow 尾端快照「產生最新一則 assistant turn 的那則使用者 turn」
+ * 的正文（拷貝，不引用），即 C4 頂部「你的問題」行的來源（設計 §6.1）。
+ *
+ * 先找最新 assistant 項目，再往回找它之前最近的使用者項目；連續的使用者
+ * 項目（MsgGap 跳過）串起，遇到其他種類即停。找不到 assistant turn、或其前
+ * 無使用者 turn、或使用者項目只有前綴無正文時回傳空字串——呼叫端省略該行，
+ * 絕不拿選取文字或其他文字冒充問題文字。
+ */
+template <typename It, typename Access>
+std::string BridgeSnapshotLatestUserTurn(It begin, It end, const char* user_prefix, const char* ai_prefix,
+                                         Access access, size_t max_bytes = kBridgeMaxQuestionBytes) {
+    // 尋找階段：尾端往回找最新 assistant 項目（與答案快照同一寫法）。
+    size_t scanned = 0;
+    auto rit = std::make_reverse_iterator(end);
+    const auto rend = std::make_reverse_iterator(begin);
+    auto found = rend;
+    for (; rit != rend && scanned < kBridgeMaxScanItems; ++rit, ++scanned) {
+        if (bridge_snapshot_detail::IsAssistantItem(access(*rit), ai_prefix)) {
+            found = rit;
+            break;
+        }
+    }
+    if (found == rend) {
+        return std::string{};
+    }
+    // 收集階段：從該 assistant 項目往回一格，收集連續的使用者項目
+    // （MsgGap 跳過；遇到非使用者項目即停，避免取到更早輪次的問題）。
+    std::vector<std::string> items_rev;
+    size_t collected = 0;
+    for (auto it = std::next(found); it != rend && collected < kBridgeMaxScanItems; ++it, ++collected) {
+        const BridgeFlowItemView view = access(*it);
+        if (view.kind == BridgeFlowItemView::Kind::kGap) {
+            continue;
+        }
+        if (!bridge_snapshot_detail::IsUserItem(view, user_prefix)) {
+            break;
+        }
+        std::string item_text;
+        for (const auto& span : view.spans) {
+            if (bridge_snapshot_detail::IsBoldPrefixSpan(span, user_prefix)) {
+                continue;
+            }
+            if (span.text != nullptr) {
+                item_text += span.text;
+            }
+        }
+        items_rev.push_back(std::move(item_text));
+    }
+    if (items_rev.empty()) {
+        return std::string{};
+    }
+    std::string question;
+    for (auto it = items_rev.rbegin(); it != items_rev.rend(); ++it) {
+        if (!question.empty()) {
+            question += '\n';
+        }
+        question += *it;
+    }
+    if (bridge_snapshot_detail::IsBlankText(question)) {
+        return std::string{};
+    }
+    return BridgeTruncateUtf8(question, max_bytes);
 }

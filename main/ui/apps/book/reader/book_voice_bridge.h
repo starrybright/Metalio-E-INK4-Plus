@@ -10,7 +10,7 @@
 //  - 語音問照舊走語音會話；對話畫面〔看全文〕鈕把最新 assistant turn
 //    快照進覆蓋頁；覆蓋頁〔再問〕跳回同一會話（權威檢查，死了變灰＋提示，
 //    不原地重建）；覆蓋頁〔存成備註〕沿用現行「寫完關頁」行為。
-// 不做：第 2 項「你的問題」行、第 3 項會話狀態行、第 4 項存完留頁、
+// 不做：第 3 項會話狀態行、第 4 項存完留頁、
 // 第 5 項朗讀鈕、第 6 項 C2 提示、第 7 項關頁 Toast、第 8 項改名。
 
 #include <string>
@@ -25,9 +25,9 @@ struct BridgeContext {
     std::string book_title;
     std::string person_id;
     std::string answer;          // 拷貝：答案快照（D5，點〔看全文〕時從 flow 取）
-    // 分階段欄位（設計 §5.2，尚無第 1 項消費者，後續項次再接）：
-    //   question（第 2 項「你的問題」行）、session_generation、
-    //   last_activity_us（第 3 項剩餘時間估算）。
+    std::string question;        // 拷貝：最近一則使用者 turn（stt），無則空（第 2 項）
+    // 分階段欄位（設計 §5.2，尚無消費者，後續項次再接）：
+    //   session_generation、last_activity_us（第 3 項剩餘時間估算）。
 };
 
 /**
@@ -102,3 +102,11 @@ void BridgeRefreshFullTextButton();
  * 供 BridgeOverlayOpen() 使用；回傳是否快照到非空答案。
  */
 bool BridgeSnapshotAnswer();
+
+/**
+ * @brief 第 2 項：從 flow 快照「產生最新一則 assistant turn 的那則使用者
+ * turn」（stt 辨識文字）進 BridgeContext::question（D5，同答案快照路徑）。
+ * 供 BridgeOverlayOpen() 使用；拿不到時 question 留空、回傳 false，
+ * 覆蓋頁省略「你的問題」行，不拿選取文字冒充。
+ */
+bool BridgeSnapshotQuestion();

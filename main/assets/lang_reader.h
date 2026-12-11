@@ -86,6 +86,7 @@ extern const char* LangString_BOOK_SEL_NOTE_PLACEHOLDER;
 extern const char* LangString_BOOK_AI_SAVE_NOTE;
 extern const char* LangString_BOOK_AI_VIEW_FULL;
 extern const char* LangString_BOOK_AI_ASK_AGAIN;
+extern const char* LangString_BOOK_AI_YOUR_QUESTION;
 extern const char* LangString_BOOK_AI_SESSION_ENDED;
 extern const char* LangString_BOOK_AI_NO_ANSWER_TEXT;
 extern const char* LangString_BOOK_DURATION_HM_FMT;

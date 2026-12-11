@@ -13,6 +13,7 @@
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/runtime/screen_common_nav.h"
 #include "ui/common/widgets/screen_common.h"
+#include "ui/common/widgets/screen_text.h"
 
 // C 混合橋接第 1 項（voice-c-bridge-lifecycle-design.md）：
 //  - D1：答案覆蓋頁掛在對話畫面 scr 之下（與閱讀頁 s_panel 不同棵樹）。
@@ -26,6 +27,9 @@
 //  - §9：BridgeReset() 冪等，掛在 ReleaseReaderSessionForLeave() 與
 //    對話畫面 UNLOADED；DELETE guard 只清面板指標與計時器，不清字串。
 //  - 第 7 項未定案前，關頁走 §8 選項 (a)（關頁＝結束本輪），不加 Toast。
+// 第 2 項（本檔後補）：C4 頂部「你的問題」行——問題文字與答案同一路徑、
+// 同一次快照自 flow 取用（Assistant_SnapshotLatestQuestion，D5）；
+// 拿不到時該行省略，不拿選取文字冒充。
 
 static constexpr const char* kBridgeLogTag = "VoiceBridge";
 
@@ -151,6 +155,13 @@ bool BridgeSnapshotAnswer() {
     return Assistant_SnapshotLatestAnswer(s_ctx.answer);
 }
 
+// 第 2 項：與答案快照同一路徑、同一把鎖，快照產生最新答案的那則使用者
+// turn（stt 辨識文字）。拿不到時 question 留空（BridgeOverlayOpen 省略
+// 該行，不拿選取文字冒充）。
+bool BridgeSnapshotQuestion() {
+    return Assistant_SnapshotLatestQuestion(s_ctx.question);
+}
+
 static lv_obj_t* BridgeButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, void* user_data = nullptr) {
     auto* button = lv_button_create(parent);
     lv_obj_remove_style_all(button);
@@ -214,6 +225,9 @@ void BridgeOverlayOpen() {
     // 顯示「尚未收到答案文字」，不顯示上一輪殘留（§6.5）。
     s_ctx.answer.clear();
     BridgeSnapshotAnswer();
+    // 第 2 項：同一次快照問題文字；拿不到時 question 留空，C4 省略該行。
+    s_ctx.question.clear();
+    BridgeSnapshotQuestion();
 
     auto* panel = lv_obj_create(scr);
     s_overlay_panel = panel;
@@ -230,6 +244,36 @@ void BridgeOverlayOpen() {
     lv_label_set_text(title, LangString_BOOK_AI_ASK);
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    // 第 2 項：C4 頂部「你的問題」行（標題下方、分隔線之上）。問題文字
+    // 來自 flow 的 stt（§6.1）；拿不到時整行省略，不影響答案與按鈕。
+    if (!s_ctx.question.empty()) {
+        const lv_font_t* font = UiFont();
+        const lv_coord_t content_w = LV_HOR_RES - UiSx(32);  // 面板左右各 16px 內距
+        std::string shown = s_ctx.question;
+        const std::string line =
+            std::string(LangString_BOOK_AI_YOUR_QUESTION) + "「" + shown + "」";
+        if (ScreenMeasureTextWidth(font, line.c_str()) > content_w) {
+            // 只截問題本身，保留前綴與收尾引號；截斷用現成像素寬度慣例
+            // ScreenEllipsizeText（末尾加單字「…」，UTF-8 安全）。
+            const std::string fixed = std::string(LangString_BOOK_AI_YOUR_QUESTION) + "「」";
+            const lv_coord_t budget = content_w - ScreenMeasureTextWidth(font, fixed.c_str());
+            shown = ScreenEllipsizeText(s_ctx.question, font, budget);
+        }
+        const std::string display =
+            std::string(LangString_BOOK_AI_YOUR_QUESTION) + "「" + shown + "」";
+        auto* question_label = lv_label_create(panel);
+        lv_label_set_text(question_label, display.c_str());
+        lv_label_set_long_mode(question_label, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(question_label, lv_pct(100));
+        lv_obj_set_style_text_font(question_label, font, 0);
+        lv_obj_set_style_text_color(question_label, UiColorForeground(), 0);
+        auto* divider = lv_obj_create(panel);
+        lv_obj_remove_style_all(divider);
+        lv_obj_set_width(divider, lv_pct(100));
+        lv_obj_set_height(divider, 1);
+        lv_obj_set_style_bg_color(divider, UiColorForeground(), 0);
+        lv_obj_set_style_bg_opa(divider, LV_OPA_COVER, 0);
+    }
     auto* scroll = lv_obj_create(panel);
     s_overlay_scroll = scroll;
     lv_obj_remove_style_all(scroll);

@@ -58,6 +58,10 @@ static bool Has(const std::vector<StubItem>& flow, const char* prefix = "AI：")
     return BridgeHasAssistantTurn(flow.begin(), flow.end(), prefix, Access);
 }
 
+static std::string SnapQ(const std::vector<StubItem>& flow, size_t max_bytes = kBridgeMaxQuestionBytes) {
+    return BridgeSnapshotLatestUserTurn(flow.begin(), flow.end(), "使用者：", "AI：", Access, max_bytes);
+}
+
 int main() {
     const std::vector<StubItem> empty;
     Check("empty flow -> empty", Snap(empty).empty());
@@ -146,6 +150,88 @@ int main() {
     const std::vector<StubItem> small = {Rich({{"AI：", true}, {"第一句。第二句。", false}})};
     Check("custom max bytes",
           BridgeSnapshotLatestAssistantTurn(small.begin(), small.end(), "AI：", Access, 9) == "第一句");
+
+    // ── 第 2 項：問題快照（BridgeSnapshotLatestUserTurn）──
+    // 單一使用者 turn 在答案前：取問題正文，跳過粗體「使用者：」前綴。
+    const std::vector<StubItem> q_single = {
+        Rich({{"使用者：", true}, {"這段在講什麼", false}}),
+        Gap(),
+        Rich({{"AI：", true}, {"答案。", false}}),
+    };
+    Check("question single turn", SnapQ(q_single) == "這段在講什麼");
+
+    // 尾端追問（答案未到）不算：取產生最新答案的那一則問題。
+    const std::vector<StubItem> q_tail_user = {
+        Rich({{"使用者：", true}, {"舊問題", false}}),
+        Gap(),
+        Rich({{"AI：", true}, {"舊答案。", false}}),
+        Gap(),
+        Rich({{"使用者：", true}, {"再問一次", false}}),
+    };
+    Check("question ignores trailing user turn", SnapQ(q_tail_user) == "舊問題");
+
+    // 兩輪：只取最新一輪的問題。
+    const std::vector<StubItem> q_two = {
+        Rich({{"使用者：", true}, {"第一問", false}}),
+        Gap(),
+        Rich({{"AI：", true}, {"第一答。", false}}),
+        Gap(),
+        Rich({{"使用者：", true}, {"第二問", false}}),
+        Gap(),
+        Rich({{"AI：", true}, {"第二答。", false}}),
+    };
+    Check("question latest turn only", SnapQ(q_two) == "第二問");
+
+    // 只有使用者 turn、無答案：回傳空（覆蓋頁只在有答案時開）。
+    Check("question user only -> empty", SnapQ(user_only).empty());
+
+    // 只有答案、無使用者 turn：回傳空，該行省略。
+    const std::vector<StubItem> q_no_user = {Rich({{"AI：", true}, {"答案。", false}})};
+    Check("question answer only -> empty", SnapQ(q_no_user).empty());
+
+    // 連續兩則使用者項目串起（句間換行）。
+    const std::vector<StubItem> q_multi = {
+        Rich({{"使用者：", true}, {"前半句", false}}),
+        Gap(),
+        Rich({{"使用者：", true}, {"後半句", false}}),
+        Gap(),
+        Rich({{"AI：", true}, {"答案。", false}}),
+    };
+    Check("question multi items joined", SnapQ(q_multi) == "前半句\n後半句");
+
+    // 卡片／其他種類為邊界：答案前不是使用者 turn 時不取更早輪次。
+    const std::vector<StubItem> q_card = {
+        Rich({{"使用者：", true}, {"舊問題", false}}),
+        Gap(),
+        Rich({{"卡片標題", true}, {"卡片內文", false}}),
+        Gap(),
+        Rich({{"AI：", true}, {"答案。", false}}),
+    };
+    Check("question card boundary -> empty", SnapQ(q_card).empty());
+
+    // 只有前綴、無正文的項目（照片提問 sender 項）：視為拿不到，省略該行。
+    const std::vector<StubItem> q_prefix_only = {
+        Rich({{"使用者：", true}}),
+        Gap(),
+        Rich({{"AI：", true}, {"答案。", false}}),
+    };
+    Check("question prefix-only -> empty", SnapQ(q_prefix_only).empty());
+
+    // 非粗體「使用者：」正文 span 不跳過。
+    const std::vector<StubItem> q_literal = {
+        Rich({{"使用者：", true}, {"他說 使用者：你好", false}}),
+        Gap(),
+        Rich({{"AI：", true}, {"答案。", false}}),
+    };
+    Check("question non-bold prefix literal kept", SnapQ(q_literal) == "他說 使用者：你好");
+
+    // UTF-8 安全截斷：上限 9 bytes 取「第一句」（3 字 × 3 bytes）。
+    const std::vector<StubItem> q_long = {
+        Rich({{"使用者：", true}, {"第一句第二句第三句", false}}),
+        Gap(),
+        Rich({{"AI：", true}, {"答案。", false}}),
+    };
+    Check("question truncation utf8 safe", SnapQ(q_long, 9) == "第一句");
 
     std::printf("bridge snapshot: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

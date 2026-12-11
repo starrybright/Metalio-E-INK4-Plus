@@ -22,6 +22,16 @@ void Assistant_ClearSession();
  */
 bool Assistant_SnapshotLatestAnswer(std::string& out);
 
+/**
+ * @brief 89.36 橋接第 2 項：從 flow 尾端快照「產生最新一則 assistant turn
+ * 的那則使用者 turn」（stt 辨識文字）的正文進 out。
+ *
+ * 拷貝，不引用 flow；持 session_mu 防語音任務在途追加（§6.5）。
+ * 找不到 assistant turn、其前無使用者 turn、或使用者項目無正文時 out
+ * 留空、回傳 false（呼叫端省略「你的問題」行，不冒充）。
+ */
+bool Assistant_SnapshotLatestQuestion(std::string& out);
+
 /** @brief 89.36 橋接：flow 是否含已完成的 assistant turn（〔看全文〕鈕顯示條件） */
 bool Assistant_FlowHasAssistantTurn();
 

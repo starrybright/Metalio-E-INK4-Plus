@@ -152,6 +152,24 @@ bool Assistant_SnapshotLatestAnswer(std::string& out) {
     return true;
 }
 
+bool Assistant_SnapshotLatestQuestion(std::string& out) {
+    // 與答案快照同一路徑、同一把鎖：快照在 LVGL 執行緒讀 flow，結果拷貝
+    // 進呼叫端自有 std::string，不引用 flow（D5）。
+    std::string question;
+    {
+        std::lock_guard<std::mutex> g(Assistant_State().stream.session_mu);
+        question = BridgeSnapshotLatestUserTurn(Assistant_State().layout.flow.begin(),
+                                                Assistant_State().layout.flow.end(),
+                                                LangString_ASSISTANT_USER_PREFIX, LangString_ASSISTANT_AI_PREFIX,
+                                                BridgeFlowAccess{});
+    }
+    if (question.empty()) {
+        return false;
+    }
+    out = std::move(question);
+    return true;
+}
+
 bool Assistant_FlowHasAssistantTurn() {
     std::lock_guard<std::mutex> g(Assistant_State().stream.session_mu);
     return BridgeHasAssistantTurn(Assistant_State().layout.flow.begin(), Assistant_State().layout.flow.end(),
