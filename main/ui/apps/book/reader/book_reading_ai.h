@@ -36,3 +36,13 @@ void BookReadingAiClose();
 
 /** @brief P2：以選取文字為固定範圍開問答頁（範圍不顯示切換列） */
 void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRange& range);
+
+/**
+ * @brief 選取原文區塊（問題頁／答案頁／語音橋接覆蓋頁共用）。
+ *
+ * 多行換行完整顯示、不截斷（Abel 2026-12-11 定案 A，取代 89.37 第 4 項
+ * 的單行「…」截斷）；區塊限高 5 行，短選取自動縮小不佔空位，超過上限
+ * 在區塊內捲動看完全文。呼叫端負責守門（has_sel_range 且文字非空才呼叫；
+ * 整頁問答不顯示），本函式只在 text 非空時建立區塊＋分隔線。
+ */
+void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text);

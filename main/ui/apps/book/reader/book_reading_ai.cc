@@ -259,40 +259,72 @@ static void UpdateAnswerNavButtons() {
 }
 
 /**
- * @brief 第 4 項：選取原文行（問題頁與答案頁共用）。
+ * @brief 選取原文區塊（問題頁／答案頁／語音橋接覆蓋頁共用，見標頭）。
  *
- * 只在選區問答（s_has_sel_range）且選取文字非空時建立；整頁問答
- * （BookReadingAiOpen）絕對不顯示。文字取進問答頁當下傳入的 s_scope_text，
- * 不回頭用 s_sel_range 向頁面重取（選區已由 BookSelectionExit() 退出，
- * 頁面狀態不可靠）。過長時只截原文本身、保留前綴標籤與收尾引號（橋接
- * 「你的問題」行同款像素寬度做法，ScreenEllipsizeText 末尾加單字「…」）。
+ * 多行換行完整顯示、不截斷、不加「…」（Abel 2026-12-11 定案 A，取代
+ * 89.37 第 4 項的單行截斷——一行幾乎必被截，原文看不全）。區塊限高
+ * 5 行：問題頁底部有 516px 鍵盤覆蓋，5 行是動作列與狀態行仍留在鍵盤
+ * 上方的上限；答案頁／覆蓋頁的答案捲動區是 flex_grow 可吸收，同限高
+ * 保持三處一致。短選取區塊依實際行數縮小不佔空位；超過 5 行在區塊內
+ * 捲動看完全文。捲動關彈性／慣性／鏈式傳播（電子紙拖捲不彈跳、不把
+ * 捲動傳給面板；第 2 項動作列下移即彈性超捲所致）；未超高時連
+ * SCROLLABLE 一併關，避免無內容可捲還能拖動。
  */
-static void AddSelectedTextLine(lv_obj_t* panel) {
-    if (!s_has_sel_range || s_scope_text.empty()) {
+void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text) {
+    if (panel == nullptr || text.empty()) {
         return;
     }
     const lv_font_t* font = UiFont();
-    const lv_coord_t content_w = LV_HOR_RES - UiSx(32);  // 面板左右各 16px 內距
-    std::string shown = s_scope_text;
-    const std::string line = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + shown + "」";
-    if (ScreenMeasureTextWidth(font, line.c_str()) > content_w) {
-        const std::string fixed = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「」";
-        const lv_coord_t budget = content_w - ScreenMeasureTextWidth(font, fixed.c_str());
-        shown = ScreenEllipsizeText(s_scope_text, font, budget);
-    }
-    const std::string display = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + shown + "」";
-    auto* label = lv_label_create(panel);
+    auto* block = lv_obj_create(panel);
+    lv_obj_remove_style_all(block);
+    lv_obj_set_width(block, lv_pct(100));
+    lv_obj_set_style_bg_opa(block, LV_OPA_TRANSP, 0);
+    const std::string display = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + text + "」";
+    auto* label = lv_label_create(block);
     lv_label_set_text(label, display.c_str());
     lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(label, lv_pct(100));
     lv_obj_set_style_text_font(label, font, 0);
     lv_obj_set_style_text_color(label, UiColorForeground(), 0);
+    // 先以限高建置並強制排版量出 label 實際高度，再收區塊高度：
+    // 未超高＝實際高度（不佔空位），超高＝限高＋區塊內捲動。
+    constexpr int kMaxLines = 5;
+    const lv_coord_t cap = static_cast<lv_coord_t>(font->line_height * kMaxLines);
+    lv_obj_set_height(block, cap);
+    lv_obj_update_layout(block);
+    const lv_coord_t natural = lv_obj_get_height(label);
+    lv_obj_clear_flag(block, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLL_ELASTIC |
+                                                        LV_OBJ_FLAG_SCROLL_MOMENTUM |
+                                                        LV_OBJ_FLAG_SCROLL_CHAIN));
+    if (natural > cap) {
+        lv_obj_set_scroll_dir(block, LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(block, LV_SCROLLBAR_MODE_AUTO);
+    } else {
+        lv_obj_set_height(block, natural);
+        lv_obj_clear_flag(block, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollbar_mode(block, LV_SCROLLBAR_MODE_OFF);
+    }
     auto* divider = lv_obj_create(panel);
     lv_obj_remove_style_all(divider);
     lv_obj_set_width(divider, lv_pct(100));
     lv_obj_set_height(divider, 1);
     lv_obj_set_style_bg_color(divider, UiColorForeground(), 0);
     lv_obj_set_style_bg_opa(divider, LV_OPA_COVER, 0);
+}
+
+/**
+ * @brief 第 4 項：選區問答才顯示選取原文（問題頁與答案頁共用守門）。
+ *
+ * 只在選區問答（s_has_sel_range）且選取文字非空時建立；整頁問答
+ * （BookReadingAiOpen）絕對不顯示。文字取進問答頁當下傳入的 s_scope_text，
+ * 不回頭用 s_sel_range 向頁面重取（選區已由 BookSelectionExit() 退出，
+ * 頁面狀態不可靠）。
+ */
+static void AddSelectedTextLine(lv_obj_t* panel) {
+    if (!s_has_sel_range || s_scope_text.empty()) {
+        return;
+    }
+    BookReadingAiAddSelectedTextBlock(panel, s_scope_text);
 }
 
 static const char* ErrorText(ReadingAiError error) {

@@ -10,6 +10,7 @@
 #include "ui/apps/assistant/assistant_flow.h"
 #include "ui/apps/assistant/assistant_screen.h"
 #include "ui/apps/book/reader/book_note_editor.h"
+#include "ui/apps/book/reader/book_reading_ai.h"  // 選取原文區塊共用 helper
 #include "ui/apps/book/reader/book_voice_bridge_snapshot.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
@@ -56,7 +57,8 @@
 // 第 4 項（本檔後補）：覆蓋頁選取原文行——文字取 BridgeContext::scope_text
 // （ApplyAskResult(voice) 成功分支、ClosePanel() 之前深拷貝的選取原文），
 // 與 stt「你的問題」行來源不同、標籤不同；stt 拿不到時原文行仍顯示；
-// 整頁／整段問答 has_sel_range 為 false，不顯示。過長截斷同「你的問題」行。
+// 整頁問答 has_sel_range 為 false，不顯示。多行完整顯示、限高 5 行
+// 區塊內捲動（Abel 2026-12-11 定案 A），與問題頁／答案頁共用 helper。
 // 後端完成時的接線點見 BridgeOverlayOpen() action_row 註解。
 
 static constexpr const char* kBridgeLogTag = "VoiceBridge";
@@ -462,36 +464,14 @@ void BridgeOverlayOpen() {
         lv_obj_set_style_bg_color(divider, UiColorForeground(), 0);
         lv_obj_set_style_bg_opa(divider, LV_OPA_COVER, 0);
     }
-    // 第 4 項：選取原文行（「你的問題」行下方、答案捲動區上方）。文字取
+    // 第 4 項：選取原文區塊（「你的問題」行下方、答案捲動區上方）。文字取
     // BridgeCaptureFromReadingAi 深拷貝進 s_ctx.scope_text 的選取原文，與
     // stt「你的問題」來源不同、標籤不同，不可互相代用；stt 拿不到（「你的
-    // 問題」行省略）時原文行仍顯示。整頁／整段問答 has_sel_range 為 false，
-    // 不顯示。過長只截原文本身、保留前綴與收尾引號（同上像素寬度做法）。
+    // 問題」行省略）時原文區塊仍顯示。整頁問答 has_sel_range 為 false，
+    // 不顯示。多行完整顯示、限高捲動與問題頁／答案頁共用同一 helper
+    // （Abel 2026-12-11 定案 A，取代單行「…」截斷）。
     if (s_ctx.has_sel_range && !s_ctx.scope_text.empty()) {
-        const lv_font_t* font = UiFont();
-        const lv_coord_t content_w = LV_HOR_RES - UiSx(32);  // 面板左右各 16px 內距
-        std::string shown = s_ctx.scope_text;
-        const std::string line =
-            std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + shown + "」";
-        if (ScreenMeasureTextWidth(font, line.c_str()) > content_w) {
-            const std::string fixed = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「」";
-            const lv_coord_t budget = content_w - ScreenMeasureTextWidth(font, fixed.c_str());
-            shown = ScreenEllipsizeText(s_ctx.scope_text, font, budget);
-        }
-        const std::string display =
-            std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + shown + "」";
-        auto* selected_label = lv_label_create(panel);
-        lv_label_set_text(selected_label, display.c_str());
-        lv_label_set_long_mode(selected_label, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(selected_label, lv_pct(100));
-        lv_obj_set_style_text_font(selected_label, font, 0);
-        lv_obj_set_style_text_color(selected_label, UiColorForeground(), 0);
-        auto* divider = lv_obj_create(panel);
-        lv_obj_remove_style_all(divider);
-        lv_obj_set_width(divider, lv_pct(100));
-        lv_obj_set_height(divider, 1);
-        lv_obj_set_style_bg_color(divider, UiColorForeground(), 0);
-        lv_obj_set_style_bg_opa(divider, LV_OPA_COVER, 0);
+        BookReadingAiAddSelectedTextBlock(panel, s_ctx.scope_text);
     }
     auto* scroll = lv_obj_create(panel);
     s_overlay_scroll = scroll;
