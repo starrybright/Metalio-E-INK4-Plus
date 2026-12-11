@@ -47,7 +47,6 @@ extern const char* LangString_BOOK_LAYOUT_WAIT;
 extern const char* LangString_BOOK_BOOKMARKS_EMPTY;
 extern const char* LangString_BOOK_AI_ASK;
 extern const char* LangString_BOOK_AI_ASK_PAGE;
-extern const char* LangString_BOOK_AI_ASK_PARA;
 extern const char* LangString_BOOK_AI_EXPLAIN;
 extern const char* LangString_BOOK_AI_TRANSLATE_EN;
 extern const char* LangString_BOOK_AI_SUMMARY;

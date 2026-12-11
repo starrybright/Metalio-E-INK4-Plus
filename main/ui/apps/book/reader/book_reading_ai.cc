@@ -23,25 +23,18 @@
 #include "ui/common/widgets/screen_common.h"
 #include "ui/common/widgets/screen_text.h"
 
-static constexpr size_t kParaPreviewBytes = 42;  // 段落按鈕顯示的前綴長度
-static constexpr size_t kMaxParagraphs = 12;     // 問這段清單上限
-
 static lv_obj_t* s_panel = nullptr;      // 問答覆蓋頁（問題頁與答案頁共用）
 static lv_obj_t* s_keyboard_layer = nullptr;  // 第 7 項：鍵盤全屏層（無 padding，鍵盤貼底）
 static lv_obj_t* s_scroll = nullptr;     // 答案頁可捲動正文容器
 static lv_obj_t* s_answer_label = nullptr;
 static lv_obj_t* s_textarea = nullptr;
 static lv_obj_t* s_status = nullptr;
-static lv_obj_t* s_para_list = nullptr;  // 段落清單容器（問這段時顯示）
-static lv_obj_t* s_page_btn = nullptr;
-static lv_obj_t* s_para_btn = nullptr;
 static lv_obj_t* s_prev_btn = nullptr;  // 答案頁〔上一頁〕鈕（第 5 項：留存以便按邊界變灰）
 static lv_obj_t* s_next_btn = nullptr;  // 答案頁〔下一頁〕鈕（第 5 項）
 static lv_timer_t* s_poll_timer = nullptr;  // 輪詢背景請求完成（比照記憶服務）
 static ReadingAiRequest s_pending_request;
 static bool s_pending_voice = false;
 static bool s_busy = false;        // 已有進行中的請求
-static bool s_scope_is_page = true;
 static std::string s_scope_text;   // 目前範圍文字（整頁或一段）
 static std::string s_book_title;
 static std::string s_person_id;
@@ -49,23 +42,8 @@ static BookSourceRange s_sel_range;  // P3：選區問答的選取範圍（答�
 static bool s_has_sel_range = false;
 static std::string s_last_answer;  // P3：目前答案頁的答案文字（〔存成備註〕用）
 
-struct ReadingAiParaPreview {
-    std::string preview;
-};
-
-static void OpenPanel(const std::vector<ReadingAiParaPreview>& paras, bool show_scope);
+static void OpenPanel();
 static void DeleteKeyboardLayer();  // 第 7 項：刪鍵盤全屏層（定義在 AttachPanelDeleteGuard 後）
-
-static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
-    if (text.size() <= max_bytes) {
-        return text;
-    }
-    size_t end = max_bytes;
-    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
-        --end;
-    }
-    return text.substr(0, end);
-}
 
 static void StopPoll() {
     if (s_poll_timer != nullptr) {
@@ -84,8 +62,8 @@ static void ClosePanel() {
     if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
         lv_obj_delete(s_panel);
     }
-    s_panel = s_keyboard_layer = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn =
-        s_para_btn = s_prev_btn = s_next_btn = nullptr;
+    s_panel = s_keyboard_layer = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn =
+        nullptr;
     s_scope_text.clear();
     s_book_title.clear();
     s_person_id.clear();
@@ -188,8 +166,7 @@ static void ClearStalePanel() {
         // 第 7 項：面板被外部刪樹時，鍵盤層是 read_scr 下的兄弟節點、不會
         // 跟著刪，須一併清掉，否則鍵盤孤兒殘留。
         DeleteKeyboardLayer();
-        s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn =
-            s_prev_btn = s_next_btn = nullptr;
+        s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = nullptr;
         // 前一輪選區／答案殘留不可漏進下一輪答案頁（否則整頁問答也出現〔存成備註〕）。
         s_sel_range = BookSourceRange{};
         s_has_sel_range = false;
@@ -254,17 +231,6 @@ static lv_obj_t* AiButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, 
     return button;
 }
 
-static void SetSelected(lv_obj_t* button, bool selected) {
-    if (button == nullptr || !lv_obj_is_valid(button)) {
-        return;
-    }
-    lv_obj_set_style_bg_color(button, selected ? UiColorForeground() : UiColorBackground(), 0);
-    lv_obj_set_style_text_color(button, selected ? UiColorBackground() : UiColorForeground(), 0);
-    if (auto* label = lv_obj_get_child(button, 0)) {
-        lv_obj_set_style_text_color(label, selected ? UiColorBackground() : UiColorForeground(), 0);
-    }
-}
-
 // 第 5 項：按捲動邊界更新答案頁〔上一頁〕／〔下一頁〕可用狀態。
 // can_prev ＝ 頂端還有內容（scroll_top > 0）；can_next ＝ 底端還有內容
 // （scroll_bottom > 0）；兩者皆為 0 即只有一頁，兩顆全灰。判據與
@@ -295,7 +261,7 @@ static void UpdateAnswerNavButtons() {
 /**
  * @brief 第 4 項：選取原文行（問題頁與答案頁共用）。
  *
- * 只在選區問答（s_has_sel_range）且選取文字非空時建立；整頁／整段問答
+ * 只在選區問答（s_has_sel_range）且選取文字非空時建立；整頁問答
  * （BookReadingAiOpen）絕對不顯示。文字取進問答頁當下傳入的 s_scope_text，
  * 不回頭用 s_sel_range 向頁面重取（選區已由 BookSelectionExit() 退出，
  * 頁面狀態不可靠）。過長時只截原文本身、保留前綴標籤與收尾引號（橋接
@@ -385,8 +351,7 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
         lv_obj_delete(s_panel);
     }
-    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn =
-        s_prev_btn = s_next_btn = nullptr;
+    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = nullptr;
     auto& st = Book_State();
     if (st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
         return;
@@ -406,7 +371,7 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     lv_label_set_text(title, LangString_BOOK_AI_ASK);
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
-    // 第 4 項：選區問答的答案頁亦顯示選取原文（整頁／整段問答不顯示）。
+    // 第 4 項：選區問答的答案頁亦顯示選取原文（整頁問答不顯示）。
     AddSelectedTextLine(panel);
     auto* scroll = lv_obj_create(panel);
     s_scroll = scroll;
@@ -447,7 +412,7 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     });
     s_prev_btn = prev;
     s_next_btn = next;
-    // P3：選區問答才有〔存成備註〕（整頁／整段問答沒有固定選取範圍可寫回）。
+    // P3：選區問答才有〔存成備註〕（整頁問答沒有固定選取範圍可寫回）。
     lv_obj_t* save_note = nullptr;
     if (s_has_sel_range) {
         save_note = AiButton(row, LangString_BOOK_AI_SAVE_NOTE, [](lv_event_t*) { OnSaveAnswerAsNote(); });
@@ -536,90 +501,6 @@ static void OnCustomQuestion() {
     SubmitTextAsk(text);
 }
 
-static void OnScopePage(lv_event_t*) {
-    s_scope_is_page = true;
-    SetSelected(s_page_btn, true);
-    SetSelected(s_para_btn, false);
-    if (s_para_list != nullptr && lv_obj_is_valid(s_para_list)) {
-        lv_obj_add_flag(s_para_list, LV_OBJ_FLAG_HIDDEN);
-    }
-    auto& st = Book_State();
-    if (st.reader.session == nullptr) {
-        return;
-    }
-    const Page* page = st.reader.session->CurrentPageData();
-    if (page == nullptr) {
-        return;
-    }
-    std::string text;
-    for (const auto& item : page->items) {
-        if (item.kind != ContentKind::kText || item.text.empty()) {
-            continue;
-        }
-        if (!text.empty()) {
-            text += "\n";
-        }
-        text += item.text;
-    }
-    s_scope_text = std::move(text);
-}
-
-static void OnScopePara(lv_event_t*) {
-    s_scope_is_page = false;
-    SetSelected(s_page_btn, false);
-    SetSelected(s_para_btn, true);
-    if (s_para_list != nullptr && lv_obj_is_valid(s_para_list)) {
-        lv_obj_remove_flag(s_para_list, LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
-static void OnParaPicked(lv_event_t* event) {
-    auto* button = static_cast<lv_obj_t*>(lv_event_get_target(event));
-    if (button == nullptr) {
-        return;
-    }
-    const auto index = static_cast<size_t>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(button)));
-    auto& st = Book_State();
-    if (st.reader.session == nullptr) {
-        return;
-    }
-    const Page* page = st.reader.session->CurrentPageData();
-    if (page == nullptr) {
-        return;
-    }
-    // 段落以 source_block 分組，與清單按鈕同一順序取第 index 段。
-    std::string current;
-    uint32_t current_block = UINT32_MAX;
-    size_t para_index = 0;
-    bool found = false;
-    for (const auto& item : page->items) {
-        if (item.kind != ContentKind::kText || item.text.empty()) {
-            continue;
-        }
-        if (item.source_block != current_block) {
-            if (!current.empty() && para_index == index) {
-                found = true;
-                break;
-            }
-            if (!current.empty()) {
-                ++para_index;
-            }
-            current.clear();
-            current_block = item.source_block;
-        }
-        current += item.text;
-    }
-    if (!found && !current.empty() && para_index == index) {
-        found = true;
-    }
-    if (found) {
-        s_scope_text = std::move(current);
-    }
-    if (s_para_list != nullptr && lv_obj_is_valid(s_para_list)) {
-        lv_obj_add_flag(s_para_list, LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
 void BookReadingAiOpen() {
     auto& st = Book_State();
     ClearStalePanel();
@@ -638,31 +519,17 @@ void BookReadingAiOpen() {
         ScreenShowToast(LangString_BOOK_AI_NO_TEXT);
         return;
     }
+    // 第 6 項 B：選單入口直接問整頁（「問這段」已移除，問整段改靠
+    // 長按選取擴到整段）。
     std::string page_text;
-    std::vector<ReadingAiParaPreview> paras;
-    {
-        std::string current;
-        uint32_t current_block = UINT32_MAX;
-        for (const auto& item : page->items) {
-            if (item.kind != ContentKind::kText || item.text.empty()) {
-                continue;
-            }
-            if (!page_text.empty()) {
-                page_text += "\n";
-            }
-            page_text += item.text;
-            if (item.source_block != current_block) {
-                if (!current.empty() && paras.size() < kMaxParagraphs) {
-                    paras.push_back(ReadingAiParaPreview{TruncateUtf8(current, kParaPreviewBytes)});
-                }
-                current.clear();
-                current_block = item.source_block;
-            }
-            current += item.text;
+    for (const auto& item : page->items) {
+        if (item.kind != ContentKind::kText || item.text.empty()) {
+            continue;
         }
-        if (!current.empty() && paras.size() < kMaxParagraphs) {
-            paras.push_back(ReadingAiParaPreview{TruncateUtf8(current, kParaPreviewBytes)});
+        if (!page_text.empty()) {
+            page_text += "\n";
         }
+        page_text += item.text;
     }
     if (page_text.empty()) {
         ScreenShowToast(LangString_BOOK_AI_NO_TEXT);
@@ -674,7 +541,6 @@ void BookReadingAiOpen() {
     }
     HideReadChrome();
     s_busy = false;
-    s_scope_is_page = true;
     // 第 4 項：整頁問答沒有選取——明確清掉上一輪殘留，否則面板若經外部
     // 刪樹、下一輪整頁問可能誤帶殘留選取而誤顯示原文行。
     s_has_sel_range = false;
@@ -682,10 +548,10 @@ void BookReadingAiOpen() {
     s_scope_text = page_text;
     s_book_title = st.reader.session->Info().title;
     s_person_id = PersonStore::GetInstance().CurrentPersonId();
-    OpenPanel(paras, true);
+    OpenPanel();
 }
 
-/** @brief P2：以选区文字为范围开问答页（范围固定，不显示问这页／问这段） */
+/** @brief P2：以選區文字為範圍開問答頁（範圍固定） */
 void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRange& range) {
     auto& st = Book_State();
     ClearStalePanel();
@@ -705,18 +571,16 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
     }
     HideReadChrome();
     s_busy = false;
-    s_scope_is_page = false;
     s_scope_text = text;
     s_book_title = st.reader.session->Info().title;
     s_person_id = PersonStore::GetInstance().CurrentPersonId();
     // P3：記住選取範圍，答案頁〔存成備註〕寫回同一段選取。
     s_sel_range = range;
     s_has_sel_range = SourceBefore(range.start, range.end);
-    static const std::vector<ReadingAiParaPreview> kEmptyParas;
-    OpenPanel(kEmptyParas, false);
+    OpenPanel();
 }
 
-static void OpenPanel(const std::vector<ReadingAiParaPreview>& paras, bool show_scope) {
+static void OpenPanel() {
     auto& st = Book_State();
     auto* panel = lv_obj_create(st.reader.read_scr);
     s_panel = panel;
@@ -734,43 +598,8 @@ static void OpenPanel(const std::vector<ReadingAiParaPreview>& paras, bool show_
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
     // 第 4 項：選區問答的問題頁顯示選取原文（標題下方、快捷問句列上方；
-    // 整頁／整段問答 s_has_sel_range 為 false，不顯示）。
+    // 整頁問答 s_has_sel_range 為 false，不顯示）。
     AddSelectedTextLine(panel);
-
-    // 选区问答范围固定，不显示问这页／问这段。
-    if (show_scope) {
-        auto* scope_row = lv_obj_create(panel);
-        lv_obj_remove_style_all(scope_row);
-        lv_obj_set_width(scope_row, lv_pct(100));
-        lv_obj_set_height(scope_row, UiSy(52));
-        lv_obj_set_flex_flow(scope_row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(scope_row, UiSx(8), 0);
-        s_page_btn = AiButton(scope_row, LangString_BOOK_AI_ASK_PAGE, OnScopePage);
-        s_para_btn = AiButton(scope_row, LangString_BOOK_AI_ASK_PARA, OnScopePara);
-        lv_obj_set_flex_grow(s_page_btn, 1);
-        lv_obj_set_flex_grow(s_para_btn, 1);
-        SetSelected(s_page_btn, true);
-
-        auto* para_list = lv_obj_create(panel);
-        s_para_list = para_list;
-        lv_obj_remove_style_all(para_list);
-        lv_obj_set_width(para_list, lv_pct(100));
-        lv_obj_set_height(para_list, UiSy(52 * 4));
-        lv_obj_set_flex_flow(para_list, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_style_pad_row(para_list, UiSy(6), 0);
-        lv_obj_add_flag(para_list, LV_OBJ_FLAG_HIDDEN);
-        for (size_t i = 0; i < paras.size(); ++i) {
-            auto* button = AiButton(para_list, paras[i].preview.c_str(), OnParaPicked);
-            lv_obj_set_width(button, lv_pct(100));
-            lv_obj_set_height(button, UiSy(48));
-            lv_obj_set_user_data(button, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
-            if (auto* label = lv_obj_get_child(button, 0)) {
-                lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
-                lv_obj_set_width(label, lv_pct(92));
-                lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
-            }
-        }
-    }
 
     auto* quick_row = lv_obj_create(panel);
     lv_obj_remove_style_all(quick_row);

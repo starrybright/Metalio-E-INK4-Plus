@@ -213,7 +213,6 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_BOOKMARKS_EMPTY, "暂无书签", "No bookmarks", "尚無書籤") \
     X(BOOK_AI_ASK, "问 AI", "Ask AI", "問 AI") \
     X(BOOK_AI_ASK_PAGE, "问这页", "Ask about this page", "問這頁") \
-    X(BOOK_AI_ASK_PARA, "问这段", "Ask about this paragraph", "問這段") \
     X(BOOK_AI_EXPLAIN, "解释", "Explain", "解釋") \
     X(BOOK_AI_TRANSLATE_EN, "翻译成英文", "Translate to English", "翻譯成英文") \
     X(BOOK_AI_SUMMARY, "摘要", "Summarize", "摘要") \
