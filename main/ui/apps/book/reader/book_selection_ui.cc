@@ -29,6 +29,8 @@
 
 static constexpr const char* kTag = "BookSelection";
 static lv_obj_t* s_bar = nullptr;                 // 动作列面板
+static bool s_footer_hidden_by_bar = false;       // 選取中由動作列隱藏書名列（Abel 定案 A）
+static bool s_footer_was_hidden = false;          // 隱藏前書名列的 HIDDEN 狀態（恢復用）
 static bool s_auto_turn_was_enabled = false;      // 进入选区前自动翻页是否开着
 static bool s_saving = false;                     // 画线写盘进行中，不接第二次
 static SelectionRange s_range;                    // 进行中的选区（含文字）
@@ -247,6 +249,18 @@ static void OnCancel(lv_event_t*) {
     BookSelectionExit();
 }
 
+/** @brief 恢復被動作列隱藏的書名列（冪等；HideBar 與面板 DELETE 自清共用） */
+static void RestoreFooterAfterBar() {
+    if (!s_footer_hidden_by_bar) {
+        return;
+    }
+    s_footer_hidden_by_bar = false;
+    auto* footer = Book_State().reader.footer_host;
+    if (footer != nullptr && lv_obj_is_valid(footer)) {
+        lv_obj_set_flag(footer, LV_OBJ_FLAG_HIDDEN, s_footer_was_hidden);
+    }
+}
+
 static void ShowBar() {
     auto& st = Book_State();
     if (s_bar != nullptr || st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
@@ -262,7 +276,18 @@ static void ShowBar() {
     lv_obj_set_size(panel, LV_HOR_RES, UiSy(52 * 2 + 8 * 3));
     lv_obj_clear_flag(panel, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM));
     lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_align(panel, LV_ALIGN_BOTTOM_MID, 0, -ReaderFooterHeight());
+    // Abel 2026-12-11 定案 A：選取時隱藏下方書名列，動作列推到最下方，
+    // 只留 UiSy(8)（約 12px）安全邊距不貼死邊緣（最底緣觸控採樣不可靠，
+    // 89.29；面板內 pad 另有約 11px，下排按鈕底緣距螢幕底約 23px，
+    // 比鍵盤 pad_bottom 的 18px 更保守）。書名列恢復走 HideBar／面板
+    // DELETE 自清（RestoreFooterAfterBar），幾何同步期間由 book_geom.cc
+    // 依 selection_active 保持隱藏，不會中途冒出來。
+    lv_obj_align(panel, LV_ALIGN_BOTTOM_MID, 0, -UiSy(8));
+    if (st.reader.footer_host != nullptr && lv_obj_is_valid(st.reader.footer_host)) {
+        s_footer_was_hidden = lv_obj_has_flag(st.reader.footer_host, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(st.reader.footer_host, LV_OBJ_FLAG_HIDDEN);
+        s_footer_hidden_by_bar = true;
+    }
     lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(panel, 1, 0);
@@ -278,6 +303,8 @@ static void ShowBar() {
         [](lv_event_t* event) {
             if (lv_event_get_target(event) == s_bar) {
                 s_bar = nullptr;
+                // 面板被外部刪樹（離開閱讀器等）也要恢復書名列，不留消失狀態。
+                RestoreFooterAfterBar();
             }
         },
         LV_EVENT_DELETE, nullptr);
@@ -313,9 +340,10 @@ static void ShowBar() {
 
 static void HideBar() {
     if (s_bar != nullptr && lv_obj_is_valid(s_bar)) {
-        lv_obj_delete(s_bar);
+        lv_obj_delete(s_bar);  // DELETE 自清會恢復書名列
     }
     s_bar = nullptr;
+    RestoreFooterAfterBar();  // 面板已不在時的保險（冪等）
 }
 
 /** @brief 命中坐标换算与进入选区共用的前置检查 */

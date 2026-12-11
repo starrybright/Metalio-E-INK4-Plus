@@ -105,7 +105,10 @@ static lv_coord_t ResizeReaderContainers(bool show_footer) {
     if (reader.footer_host && lv_obj_is_valid(reader.footer_host)) {
         lv_obj_set_size(reader.footer_host, ReaderLayoutWidth(), footer_h);
         lv_obj_align(reader.footer_host, LV_ALIGN_TOP_LEFT, left, body_h);
-        lv_obj_set_flag(reader.footer_host, LV_OBJ_FLAG_HIDDEN, footer_h == 0);
+        // 選取中書名列由動作列隱藏（Abel 定案 A）：幾何同步不可把它顯示回來，
+        // 恢復由選取結束的 RestoreFooterAfterBar 負責。
+        lv_obj_set_flag(reader.footer_host, LV_OBJ_FLAG_HIDDEN,
+                        footer_h == 0 || reader.selection_active);
     }
     if (reader.page_label && lv_obj_is_valid(reader.page_label)) {
         lv_obj_set_width(reader.page_label, ReaderLayoutWidth() - UiSx(16));
