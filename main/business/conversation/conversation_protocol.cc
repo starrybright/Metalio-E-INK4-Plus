@@ -113,7 +113,10 @@ void ConversationController::EnsureProtocolReady() {
         }
     });
     auto* session = protocol_.get();
-    protocol_->OnAudioChannelOpened([session]() {
+    protocol_->OnAudioChannelOpened([this, session]() {
+        // 橋接鏡像（§3.4）：通道開了才算會話活著；供 LVGL 執行緒的
+        // SessionStateForBridge() 讀，不直接碰 protocol_。
+        audio_channel_open_.store(true, std::memory_order_release);
         FirmwareMemoryCheckpoint("chat-channel-open");
         auto& board = Board::GetInstance();
         auto codec = board.GetAudioCodec();
@@ -126,6 +129,9 @@ void ConversationController::EnsureProtocolReady() {
         }
     });
     protocol_->OnAudioChannelClosed([this, current_session]() {
+        // 橋接鏡像（§3.4）：通道關了即視為會話結束（不斷線重建，由橋接
+        // 看門／權威檢查接手）；伺服器端 150 秒閒置／拜拜都走這裡。
+        audio_channel_open_.store(false, std::memory_order_release);
         PowerPolicy::GetInstance().Release(PowerNeed::AudioSession);
         auto after = [this, current_session]() {
             if (!current_session()) {
@@ -354,6 +360,9 @@ void ConversationController::TeardownProtocol() {
     if (yunxin_text_timer_handle_ != nullptr) {
         esp_timer_stop(yunxin_text_timer_handle_);
     }
+    // 橋接鏡像（§3.4）：CloseAudioChannel 不一定觸發 OnAudioChannelClosed
+    // 回呼（WebSocket 手動 reset 不走 OnDisconnected），拆協定時一律清掉。
+    audio_channel_open_.store(false, std::memory_order_release);
     if (protocol_ && protocol_->IsAudioChannelOpened()) {
         protocol_->CloseAudioChannel();
     }

@@ -78,13 +78,13 @@ public:
     }
 
     /** @brief 查询系统暂停前是否存在尚未兑现的启动意图 */
-    bool HasStart() {
+    bool HasStart() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return pending_;
     }
 
 private:
-    std::mutex mutex_;                     // 保护复合请求，回调判代只读取原子值
+    mutable std::mutex mutex_;             // 保护复合请求，回调判代只读取原子值
     std::atomic<uint32_t> generation_{0};  // 取消时递增
     bool pending_ = false;                 // 待建立会话
     bool listen_ = false;                  // 待开始聆听

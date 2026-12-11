@@ -1,0 +1,365 @@
+#include "ui/apps/book/reader/book_voice_bridge.h"
+
+#include <utility>
+#include <esp_log.h>
+#include <lvgl.h>
+#include "assets/lang_reader.h"
+#include "business/conversation/conversation_controller.h"
+#include "ui/apps/assistant/assistant_flow.h"
+#include "ui/apps/assistant/assistant_screen.h"
+#include "ui/apps/book/reader/book_note_editor.h"
+#include "ui/common/drawing/font/ui_fonts.h"
+#include "ui/common/drawing/ui_theme.h"
+#include "ui/common/runtime/haptic_feedback.h"
+#include "ui/common/runtime/screen_common_nav.h"
+#include "ui/common/widgets/screen_common.h"
+
+// C 混合橋接第 1 項（voice-c-bridge-lifecycle-design.md）：
+//  - D1：答案覆蓋頁掛在對話畫面 scr 之下（與閱讀頁 s_panel 不同棵樹）。
+//  - D4：BridgeContext 持有選取拷貝；接手點在 ApplyAskResult(voice) 成功
+//    分支、ClosePanel() 之前（book_reading_ai.cc）。
+//  - D5：答案快照拷貝自 flow（點〔看全文〕時一次快照，不引用）。
+//  - D2/D3：覆蓋頁專屬 1 秒看門計時器（隨面板生死，不常駐）＋
+//    SessionStateForBridge() 權威檢查；不用 IsActive() 冒充會話活著。
+//    主動通知看守（SetSessionEndedCallback，§3.2 看守二）本項未做：
+//    1 秒輪詢是底線（§3.5 第 3 層），狀態翻轉最多落後 1 秒。
+//  - §9：BridgeReset() 冪等，掛在 ReleaseReaderSessionForLeave() 與
+//    對話畫面 UNLOADED；DELETE guard 只清面板指標與計時器，不清字串。
+//  - 第 7 項未定案前，關頁走 §8 選項 (a)（關頁＝結束本輪），不加 Toast。
+
+static constexpr const char* kBridgeLogTag = "VoiceBridge";
+
+static BridgeContext s_ctx;
+static lv_obj_t* s_overlay_panel = nullptr;          // 答案覆蓋頁（對話畫面子物件）
+static lv_obj_t* s_overlay_scroll = nullptr;         // 覆蓋頁可捲動正文容器
+static lv_obj_t* s_overlay_ask_again_btn = nullptr;  // 覆蓋頁〔再問〕鈕
+static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
+static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
+
+static void StopWatchdog() {
+    if (s_watchdog_timer != nullptr) {
+        lv_timer_delete(s_watchdog_timer);
+        s_watchdog_timer = nullptr;
+    }
+}
+
+static void SetAskAgainEnabled(bool enabled) {
+    if (s_overlay_ask_again_btn == nullptr || !lv_obj_is_valid(s_overlay_ask_again_btn)) {
+        return;
+    }
+    if (enabled) {
+        lv_obj_remove_state(s_overlay_ask_again_btn, LV_STATE_DISABLED);
+    } else {
+        lv_obj_add_state(s_overlay_ask_again_btn, LV_STATE_DISABLED);
+    }
+}
+
+// 覆蓋頁看門：每 1 秒讀一次會話權威狀態（顯示用，可過期 1 秒）；
+// 死了 → 〔再問〕變灰、停計時器（S5→S6，§3.2／§4.2）。
+static void OnWatchdogTick(lv_timer_t* timer) {
+    // 第一行檢查面板有效，無效即自刪並返回（§3.5 第 3 層）。
+    if (s_overlay_panel == nullptr || !lv_obj_is_valid(s_overlay_panel)) {
+        if (timer != nullptr) {
+            lv_timer_delete(timer);
+        }
+        if (s_watchdog_timer == timer) {
+            s_watchdog_timer = nullptr;
+        }
+        return;
+    }
+    const auto state = ConversationController::GetInstance().SessionStateForBridge();
+    if (state == BridgeSessionState::kEnded) {
+        SetAskAgainEnabled(false);
+        StopWatchdog();
+        return;
+    }
+    SetAskAgainEnabled(true);
+}
+
+static void StartWatchdog() {
+    StopWatchdog();
+    s_watchdog_timer = lv_timer_create(OnWatchdogTick, 1000, nullptr);
+    if (s_watchdog_timer == nullptr) {
+        ESP_LOGW(kBridgeLogTag, "watchdog timer create failed");
+    }
+}
+
+// 覆蓋頁掛 LV_EVENT_DELETE 自清（89.35 同款）：只清面板指標與計時器，
+// 不清 BridgeContext 字串（§9：DELETE 只保證「面板死了」，不保證「本輪結束了」）。
+static void AttachOverlayDeleteGuard() {
+    lv_obj_add_event_cb(
+        s_overlay_panel,
+        [](lv_event_t* event) {
+            if (lv_event_get_target(event) == s_overlay_panel) {
+                s_overlay_panel = nullptr;
+                s_overlay_scroll = nullptr;
+                s_overlay_ask_again_btn = nullptr;
+                StopWatchdog();
+            }
+        },
+        LV_EVENT_DELETE, nullptr);
+}
+
+// 只關覆蓋頁面板（不導覽、不清橋接）：〔再問〕跳回同一會話用（§4.2）。
+static void CloseOverlayPanelOnly() {
+    StopWatchdog();
+    if (s_overlay_panel != nullptr && lv_obj_is_valid(s_overlay_panel)) {
+        lv_obj_delete(s_overlay_panel);
+        // DELETE guard 已歸空面板／捲動／按鈕指標。
+    }
+    s_overlay_panel = nullptr;
+    s_overlay_scroll = nullptr;
+    s_overlay_ask_again_btn = nullptr;
+}
+
+void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, const std::string& scope_text,
+                                const std::string& book_title, const std::string& person_id) {
+    // 接手是深拷貝；接手失敗（記憶體不足）時寧可無範圍，也不可讓
+    // ClosePanel() 之後才去讀已清空的 s_sel_range（§5.2）。
+    try {
+        BridgeContext next;
+        next.sel_range = range;
+        next.has_sel_range = has_range && SourceBefore(range.start, range.end);
+        next.scope_text = scope_text;
+        next.book_title = book_title;
+        next.person_id = person_id;
+        s_ctx = std::move(next);
+    } catch (...) {
+        ESP_LOGE(kBridgeLogTag, "capture failed: out of memory, selection dropped");
+        s_ctx = BridgeContext{};
+    }
+}
+
+void BridgeReset() {
+    StopWatchdog();
+    s_ctx = BridgeContext{};
+    // 〔看全文〕鈕物件隨對話畫面生死；此處只歸空快取指標，不刪物件。
+    s_fulltext_btn = nullptr;
+}
+
+bool BridgeOverlayIsOpen() {
+    return s_overlay_panel != nullptr && lv_obj_is_valid(s_overlay_panel);
+}
+
+// 橋接不直接碰 assistant_screen_priv.h（私有標頭，僅同目錄可用）：
+// flow 快照與有無答案 turn 經 Assistant_SnapshotLatestAnswer()／
+// Assistant_FlowHasAssistantTurn()（assistant_flow.h），對話畫面 scr
+// 經 AssistantScreen::ScreenObject()（assistant_screen.h）。
+bool BridgeSnapshotAnswer() {
+    // 快照在 LVGL 執行緒讀 flow（assistant 側持 session_mu）；結果拷貝
+    // 進橋接自有 std::string，不引用 flow（D5）。
+    return Assistant_SnapshotLatestAnswer(s_ctx.answer);
+}
+
+static lv_obj_t* BridgeButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, void* user_data = nullptr) {
+    auto* button = lv_button_create(parent);
+    lv_obj_remove_style_all(button);
+    lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_height(button, UiSy(52));
+    lv_obj_set_style_bg_color(button, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(button, UiSx(8), 0);
+    lv_obj_set_style_border_color(button, UiColorForeground(), 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_set_style_shadow_width(button, 0, 0);
+    lv_obj_set_style_pad_all(button, 0, 0);
+    lv_obj_set_style_text_color(button, UiColorForeground(), 0);
+    lv_obj_set_style_text_font(button, UiFont(), 0);
+    auto* label = lv_label_create(button);
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+    HapticAttachClick(button);
+    lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, user_data);
+    return button;
+}
+
+// 〔再問〕（S5→S7）：權威檢查活著 → 關覆蓋頁回同一會話，歷史不動；
+// 死了 → 不關頁（留 S6 繼續讀答案）、按鈕變灰、Toast、停看門（§4.2）。
+static void OnAskAgain() {
+    const auto state = ConversationController::GetInstance().SessionStateForBridge();
+    if (state == BridgeSessionState::kEnded) {
+        SetAskAgainEnabled(false);
+        StopWatchdog();
+        ScreenShowToast(LangString_BOOK_AI_SESSION_ENDED);
+        return;
+    }
+    CloseOverlayPanelOnly();
+}
+
+// 〔存成備註〕：本項沿用現行「寫完關頁」行為（改留頁是第 4 項）。
+// SaveAiAnswer 進背景寫盤前已把範圍／摘錄／答案拷貝進自有 entry，
+// 隨後 BridgeCloseOverlay() 清橋接是安全的。
+static void OnSaveAnswerAsNote() {
+    if (!s_ctx.has_sel_range || s_ctx.answer.empty()) {
+        return;
+    }
+    const BookSourceRange range = s_ctx.sel_range;
+    const std::string excerpt = s_ctx.scope_text;
+    const std::string answer = s_ctx.answer;
+    BookNoteEditorSaveAiAnswer(range, excerpt, answer);
+    BridgeCloseOverlay();
+}
+
+void BridgeOverlayOpen() {
+    if (BridgeOverlayIsOpen()) {
+        ESP_LOGW(kBridgeLogTag, "overlay open: already open, ignored");
+        return;
+    }
+    auto* scr = AssistantScreen::ScreenObject();
+    if (scr == nullptr) {
+        ESP_LOGW(kBridgeLogTag, "overlay open: no assistant screen");
+        return;
+    }
+    // 快照（§6.1：點〔看全文〕的當下一次快照）；失敗時答案留空，覆蓋頁
+    // 顯示「尚未收到答案文字」，不顯示上一輪殘留（§6.5）。
+    s_ctx.answer.clear();
+    BridgeSnapshotAnswer();
+
+    auto* panel = lv_obj_create(scr);
+    s_overlay_panel = panel;
+    AttachOverlayDeleteGuard();
+    lv_obj_remove_style_all(panel);
+    lv_obj_set_size(panel, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_pos(panel, 0, 0);
+    lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(panel, UiSx(16), 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(panel, UiSy(10), 0);
+    auto* title = lv_label_create(panel);
+    lv_label_set_text(title, LangString_BOOK_AI_ASK);
+    lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
+    lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    auto* scroll = lv_obj_create(panel);
+    s_overlay_scroll = scroll;
+    lv_obj_remove_style_all(scroll);
+    lv_obj_set_width(scroll, lv_pct(100));
+    lv_obj_set_flex_grow(scroll, 1);
+    lv_obj_set_style_bg_opa(scroll, LV_OPA_TRANSP, 0);
+    auto* label = lv_label_create(scroll);
+    lv_label_set_text(label, s_ctx.answer.empty() ? LangString_BOOK_AI_NO_ANSWER_TEXT : s_ctx.answer.c_str());
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(label, lv_pct(100));
+    lv_obj_set_style_text_font(label, UiFont(), 0);
+    lv_obj_set_style_text_color(label, UiColorForeground(), 0);
+    lv_obj_set_style_text_line_space(label, UiSy(6), 0);
+
+    auto* nav_row = lv_obj_create(panel);
+    lv_obj_remove_style_all(nav_row);
+    lv_obj_set_width(nav_row, lv_pct(100));
+    lv_obj_set_height(nav_row, UiSy(52));
+    lv_obj_set_flex_flow(nav_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(nav_row, UiSx(8), 0);
+    auto* prev = BridgeButton(nav_row, LangString_BOOK_AI_PREV, [](lv_event_t*) { BridgeOverlayScrollBy(-1); });
+    auto* next = BridgeButton(nav_row, LangString_BOOK_AI_NEXT, [](lv_event_t*) { BridgeOverlayScrollBy(1); });
+    lv_obj_set_flex_grow(prev, 1);
+    lv_obj_set_flex_grow(next, 1);
+
+    auto* action_row = lv_obj_create(panel);
+    lv_obj_remove_style_all(action_row);
+    lv_obj_set_width(action_row, lv_pct(100));
+    lv_obj_set_height(action_row, UiSy(52));
+    lv_obj_set_flex_flow(action_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(action_row, UiSx(8), 0);
+    // 選區問答才有〔存成備註〕（整頁／整段問答沒有固定選取範圍可寫回，
+    // 與文字答案頁同一守門條件）；答案為空時也不出現。
+    if (s_ctx.has_sel_range && !s_ctx.answer.empty()) {
+        auto* save_note =
+            BridgeButton(action_row, LangString_BOOK_AI_SAVE_NOTE, [](lv_event_t*) { OnSaveAnswerAsNote(); });
+        lv_obj_set_flex_grow(save_note, 1);
+    }
+    auto* ask_again =
+        BridgeButton(action_row, LangString_BOOK_AI_ASK_AGAIN, [](lv_event_t*) { OnAskAgain(); });
+    s_overlay_ask_again_btn = ask_again;
+    auto* close = BridgeButton(action_row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { BridgeCloseOverlay(); });
+    lv_obj_set_flex_grow(ask_again, 1);
+    lv_obj_set_flex_grow(close, 1);
+
+    // 看門計時器：開頁時會話已結束（S6）即不啟動（已無需再查），〔再問〕
+    // 直接變灰；否則 1 秒輪詢，死了再轉 S6（§3.2／§4.3）。
+    if (ConversationController::GetInstance().SessionStateForBridge() == BridgeSessionState::kEnded) {
+        SetAskAgainEnabled(false);
+    } else {
+        StartWatchdog();
+    }
+}
+
+void BridgeCloseOverlay() {
+    if (!BridgeOverlayIsOpen()) {
+        return;
+    }
+    CloseOverlayPanelOnly();
+    BridgeReset();
+    ScreenNavigateBack();  // UNLOADED → StopSession()，結束會話回閱讀頁
+}
+
+void BridgeCloseOverlayForStandby() {
+    if (!BridgeOverlayIsOpen()) {
+        return;
+    }
+    CloseOverlayPanelOnly();
+    BridgeReset();
+}
+
+bool BridgeOverlayScrollBy(int dir) {
+    if (s_overlay_scroll == nullptr || !lv_obj_is_valid(s_overlay_scroll)) {
+        return false;
+    }
+    if (dir < 0) {
+        // 已在頂端：再按上一頁即返回（B 語意，呼叫端關覆蓋頁）。
+        if (lv_obj_get_scroll_top(s_overlay_scroll) <= 0) {
+            return false;
+        }
+        lv_obj_scroll_by(s_overlay_scroll, 0, lv_obj_get_height(s_overlay_scroll), LV_ANIM_OFF);
+        return true;
+    }
+    lv_obj_scroll_by(s_overlay_scroll, 0, -lv_obj_get_height(s_overlay_scroll), LV_ANIM_OFF);
+    return true;
+}
+
+void BridgeAttachFullTextButton(lv_obj_t* scr, lv_coord_t body_bottom) {
+    if (scr == nullptr || !lv_obj_is_valid(scr)) {
+        return;
+    }
+    if (s_fulltext_btn != nullptr && lv_obj_is_valid(s_fulltext_btn)) {
+        return;
+    }
+    auto* button = lv_button_create(scr);
+    lv_obj_remove_style_all(button);
+    lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(button, UiSx(160), UiSy(52));
+    // 正文區右下角：底緣在正文底（body_bottom，呼叫端傳入 VER - FooterH -
+    // PageIndH）之上 8px，高於 PTT 熱區頂緣（VER - 68）32px，點按不會
+    // 被熱區吃掉。
+    lv_obj_set_pos(button, LV_HOR_RES - UiSx(8) - UiSx(160), body_bottom - UiSy(52) - UiSy(8));
+    lv_obj_set_style_bg_color(button, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(button, UiSx(8), 0);
+    lv_obj_set_style_border_color(button, UiColorForeground(), 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_set_style_shadow_width(button, 0, 0);
+    lv_obj_set_style_pad_all(button, 0, 0);
+    lv_obj_set_style_text_color(button, UiColorForeground(), 0);
+    lv_obj_set_style_text_font(button, UiFont(), 0);
+    auto* label = lv_label_create(button);
+    lv_label_set_text(label, LangString_BOOK_AI_VIEW_FULL);
+    lv_obj_center(label);
+    HapticAttachClick(button);
+    lv_obj_add_event_cb(button, [](lv_event_t*) { BridgeOverlayOpen(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_flag(button, LV_OBJ_FLAG_HIDDEN);  // 初始隱藏；有答案 turn 時才顯示
+    lv_obj_move_foreground(button);               // 抬到 page_hit／PTT 熱區之上
+    s_fulltext_btn = button;
+}
+
+void BridgeRefreshFullTextButton() {
+    if (s_fulltext_btn == nullptr || !lv_obj_is_valid(s_fulltext_btn)) {
+        return;
+    }
+    const bool has_answer = Assistant_FlowHasAssistantTurn();
+    if (has_answer) {
+        lv_obj_remove_flag(s_fulltext_btn, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_fulltext_btn);
+    } else {
+        lv_obj_add_flag(s_fulltext_btn, LV_OBJ_FLAG_HIDDEN);
+    }
+}

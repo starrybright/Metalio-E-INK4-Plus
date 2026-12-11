@@ -19,6 +19,9 @@
 #include "ui/common/drawing/a2ui/a2ui_image.h"
 #include "business/conversation/assistant_chat_store.h"
 #include "ui/apps/assistant/assistant_screen.h"
+#include "ui/apps/book/reader/book_voice_bridge.h"
+#include "ui/apps/book/reader/book_voice_bridge_snapshot.h"
+#include "assets/lang_screen.h"
 #include "boards/common/board/board.h"
 #include "ui/common/drawing/display.h"
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
@@ -107,6 +110,52 @@ void Assistant_ClearSession() {
     a2ui_image_clear();
     a2ui_image_clear_local();
     Assistant_UpdatePageIndicator();
+    // 89.36：flow 已清空，〔看全文〕鈕同步隱藏。
+    BridgeRefreshFullTextButton();
+}
+
+// 89.36 橋接：flow → 快照視圖的轉接器（純演算法見
+// book_voice_bridge_snapshot.h；此處是唯一讀 FlowItem 的地方，
+// 橋接側只經下方兩個公開函式取用，不碰 assistant_screen_priv.h）。
+struct BridgeFlowAccess {
+    BridgeFlowItemView operator()(const FlowItem& item) const {
+        BridgeFlowItemView view;
+        if (item.kind == FlowKind::MsgGap) {
+            view.kind = BridgeFlowItemView::Kind::kGap;
+        } else if (item.kind == FlowKind::RichText) {
+            view.kind = BridgeFlowItemView::Kind::kRichText;
+            view.spans.reserve(item.spans.size());
+            for (const auto& span : item.spans) {
+                view.spans.push_back(BridgeSpanView{span.text.c_str(), span.bold});
+            }
+        } else {
+            view.kind = BridgeFlowItemView::Kind::kOther;
+        }
+        return view;
+    }
+};
+
+bool Assistant_SnapshotLatestAnswer(std::string& out) {
+    // flow 是 UI 狀態：快照須在 LVGL 執行緒讀，並持 session_mu 防語音
+    // 任務在途追加（§6.5）；結果拷貝進呼叫端自有 std::string，不引用 flow。
+    std::string answer;
+    {
+        std::lock_guard<std::mutex> g(Assistant_State().stream.session_mu);
+        answer = BridgeSnapshotLatestAssistantTurn(Assistant_State().layout.flow.begin(),
+                                                   Assistant_State().layout.flow.end(),
+                                                   LangString_ASSISTANT_AI_PREFIX, BridgeFlowAccess{});
+    }
+    if (answer.empty()) {
+        return false;
+    }
+    out = std::move(answer);
+    return true;
+}
+
+bool Assistant_FlowHasAssistantTurn() {
+    std::lock_guard<std::mutex> g(Assistant_State().stream.session_mu);
+    return BridgeHasAssistantTurn(Assistant_State().layout.flow.begin(), Assistant_State().layout.flow.end(),
+                                  LangString_ASSISTANT_AI_PREFIX, BridgeFlowAccess{});
 }
 
 void PresentAppendUi(bool jump_to_new, int reflow_from_page, bool show_content) {
@@ -153,6 +202,9 @@ void PresentAppendUi(bool jump_to_new, int reflow_from_page, bool show_content) 
     } else {
         Assistant_UpdatePageIndicator();
     }
+    // 89.36：flow 有已完成的 assistant turn 時顯示〔看全文〕鈕（顯示鎖內，
+    // 與 Assistant_UpdatePageIndicator 同款呼叫位置）。
+    BridgeRefreshFullTextButton();
 }
 
 void Assistant_AppendFlowAndShow(FlowList&& chunk, bool jump_to_new) {

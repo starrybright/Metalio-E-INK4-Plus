@@ -14,6 +14,17 @@ void Assistant_ReplayHistoryFromStore(const std::string& person_id);
 /** @brief 清空当前会话 flow/pages 与相关 UI */
 void Assistant_ClearSession();
 
+/**
+ * @brief 89.36 橋接：從 flow 尾端快照最新一則 assistant turn 的正文進 out。
+ *
+ * 拷貝，不引用 flow；持 session_mu 防語音任務在途追加（§6.5）。
+ * 找不到 assistant turn 時 out 留空、回傳 false。
+ */
+bool Assistant_SnapshotLatestAnswer(std::string& out);
+
+/** @brief 89.36 橋接：flow 是否含已完成的 assistant turn（〔看全文〕鈕顯示條件） */
+bool Assistant_FlowHasAssistantTurn();
+
 /** @brief 流式分片：排队或立即展示；epoch 不符目前內容世代時丟棄 */
 void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new, uint32_t epoch);
 

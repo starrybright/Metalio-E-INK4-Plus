@@ -18,6 +18,18 @@ enum class ImageQuestionResult {
     Failed,    // 当前会话发送失败
 };
 
+/**
+ * @brief 橋接查詢用會話狀態（voice-c-bridge-lifecycle-design.md §3.4，D2/D3）。
+ *
+ * 覆蓋頁〔再問〕跳回與 1 秒看門計時器以此為權威依據；不用
+ * ConversationPresentation::IsActive() 冒充會話活著（畫面活著≠會話活著）。
+ */
+enum class BridgeSessionState {
+    kStarting,  // 有未兌現的啟動意圖（建立中，視為活著的過渡態）
+    kAlive,     // 音訊通道已開且會話標誌仍有效
+    kEnded,     // 已停／通道已關／代次已取消
+};
+
 class ConversationController {
 public:
     /** @brief 获取对话会话的唯一所有者 */
@@ -61,6 +73,9 @@ public:
 
     /** @brief 请求停止播报并回到空闲状态 */
     void AbortSpeakingToIdle();
+
+    /** @brief 橋接查詢：目前會話對橋接而言是建立中／活著／已結束（§3.4） */
+    BridgeSessionState SessionStateForBridge() const;
 
     /** @brief 保存播报开关；会话线程返回提交结果，其他线程返回请求是否成功接纳 */
     bool SetLocalTtsEnabled(bool enabled);
@@ -130,6 +145,11 @@ private:
         bool stop_waiting = false;  // 已松手，等待上传后提交结束消息
     } question_;
     ConversationRequests requests_;                     // 启动、聆听参数与取消代次的复合所有者
+    std::atomic<bool> audio_channel_open_{false};     // 音訊通道開關鏡像：協定回呼
+                                                      // （OnAudioChannelOpened／Closed）與
+                                                      // TeardownProtocol 維護；protocol_ 只
+                                                      // 活在語音任務執行緒，LVGL 執行緒不可
+                                                      // 直接讀它，橋接改讀此鏡像（§3.4）。
     std::atomic<bool> audio_mode_wait_pending_{false};  // 合并硬件就绪等待
     uint32_t voice_session_generation_ = 0;             // 当前协议所属会话，控制线程访问
     std::atomic<uint32_t> voice_events_{0};             // 合并待处理命令

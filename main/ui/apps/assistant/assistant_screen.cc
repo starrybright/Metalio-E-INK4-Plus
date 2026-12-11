@@ -10,6 +10,7 @@
 #include "ui/common/widgets/binding_panel.h"
 #include "ui/apps/assistant/assistant_screen.h"
 #include "assets/lang_screen.h"
+#include "ui/apps/book/reader/book_voice_bridge.h"
 #include "ui/apps/assistant/assistant_boot_photo.h"
 #include "ui/apps/assistant/assistant_flow.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
@@ -54,6 +55,27 @@ bool Assistant_OnVkKey(const char* key) {
         return false;
     }
     if (AssistantPhoto_ClosePreview()) {
+        return true;
+    }
+
+    // 89.36（§7 R2）：橋接覆蓋頁開著時第一次返回先關覆蓋頁、吃掉按鍵
+    // （B 語意在對話畫面側的對應實作）；vk_prev 在覆蓋頁內平時是翻頁，
+    // 已在頂端再按才關頁；vk_next 捲動，不關頁。
+    if (BridgeOverlayIsOpen()) {
+        if (std::strcmp(key, "vk_home") == 0) {
+            BridgeCloseOverlay();
+            return true;
+        }
+        if (std::strcmp(key, "vk_prev") == 0) {
+            if (!BridgeOverlayScrollBy(-1)) {
+                BridgeCloseOverlay();
+            }
+            return true;
+        }
+        if (std::strcmp(key, "vk_next") == 0) {
+            BridgeOverlayScrollBy(1);
+            return true;
+        }
         return true;
     }
 
@@ -158,7 +180,15 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
             disp->SetIdleStatusMode(IdleStatusMode::kClock);
         }
         ConversationController::GetInstance().StopSession();
+        // 89.36（§9／§7 R12）：UNLOADED 是最後防線——覆蓋頁隨畫面刪除，
+        // 橋接字串必須在這裡清，不可依賴面板 DELETE guard（見 §9）。
+        BridgeReset();
     }
+}
+
+lv_obj_t* AssistantScreen::ScreenObject() {
+    auto* scr = Assistant_State().chrome.scr;
+    return (scr != nullptr && lv_obj_is_valid(scr)) ? scr : nullptr;
 }
 
 void Assistant_OpenAssistantAsync(void* /*arg*/) {
@@ -187,6 +217,11 @@ bool Assistant_OnBootLongPress() {
     // 仅开听；打断说话由 StartListening(Speaking) 内部处理，不走 AbortSpeakingToIdle
     ESP_LOGD(TAG, "boot long-press (%ums) -> StartListening", static_cast<unsigned>(kBootLongPressMs));
     ScreenLvAsync([](void*) {
+        // 89.36（§2.4）：覆蓋頁開著時 BOOT 長按不開聽（觸控 PTT 已被全屏
+        // 覆蓋頁蓋住，BOOT 須由橋接守門擋下，不可依賴畫面蓋住）。
+        if (BridgeOverlayIsOpen()) {
+            return;
+        }
         if (!ConversationPresentation::IsActive() || !BootKey_IsHeld()) {
             return;
         }
@@ -215,6 +250,18 @@ bool Assistant_OnBootDoubleClick() {
 }
 
 static bool Assistant_OnPageKey(const char* key, bool long_press) {
+    // 89.36（§2.4／§7 R2）：覆蓋頁開著時翻頁鍵捲動覆蓋頁內文，不翻對話頁；
+    // 已在頂端再按上一頁即關覆蓋頁（B 語意）；長按連翻本項不接（單步捲動）。
+    if (BridgeOverlayIsOpen()) {
+        if (std::strcmp(key, "vk_prev") == 0) {
+            if (!BridgeOverlayScrollBy(-1)) {
+                BridgeCloseOverlay();
+            }
+        } else {
+            BridgeOverlayScrollBy(1);
+        }
+        return true;
+    }
     if (!Assistant_State().layout.has_a2ui_content || Assistant_State().layout.pages.empty()) {
         return false;
     }
@@ -574,6 +621,9 @@ lv_obj_t* AssistantScreen::Create() {
     lv_obj_add_event_cb(scr, Assistant_OnAssistantLifecycle, LV_EVENT_SCREEN_UNLOADED, nullptr);
     s_page_lifecycle.Bind(scr, {nullptr, [](UiPagePowerEvent event) {
         if (event == UiPagePowerEvent::PauseApplications) {
+            // 89.36（§7 R6）：待機前先關覆蓋頁（不經導覽），否則喚醒後新會話
+            // 配舊答案覆蓋頁是假狀態；舊答案與選取已清，不恢復覆蓋頁。
+            BridgeCloseOverlayForStandby();
             ConversationPresentation::SetStandby(true);
         } else if (event == UiPagePowerEvent::ResumeApplications) {
             ConversationPresentation::SetStandby(false);
@@ -583,6 +633,10 @@ lv_obj_t* AssistantScreen::Create() {
         lv_obj_set_size(binding, LV_HOR_RES, body_h);
         lv_obj_set_pos(binding, 0, header_h + person_strip_h);
     }
+    // 89.36：對話畫面〔看全文〕鈕（正文區右下角、PTT 熱區之上；初始隱藏，
+    // 有答案 turn 時才顯示）。放最後建立並抬到最前景，避免被 page_hit／
+    // PTT 熱區／綁定面板蓋住；正文底緣 = VER - FooterH - PageIndH。
+    BridgeAttachFullTextButton(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
     FirmwareMemoryCheckpoint("assistant-screen-ready");
     return scr;
 }

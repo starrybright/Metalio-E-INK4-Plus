@@ -1,0 +1,104 @@
+#pragma once
+
+// C 混合橋接第 1 項（橋接本體）：voice-c-bridge-lifecycle-design.md。
+//
+// 橋接專屬狀態 BridgeContext（選取範圍拷貝＋答案快照，皆為值／std::string，
+// 不引用 flow、不持有 LVGL 指標），以及對話畫面下的答案覆蓋頁（掛在
+// AssistantScreen scr 之下，不是閱讀頁 s_panel；D1）。
+//
+// 本項範圍（第 1 項）：
+//  - 語音問照舊走語音會話；對話畫面〔看全文〕鈕把最新 assistant turn
+//    快照進覆蓋頁；覆蓋頁〔再問〕跳回同一會話（權威檢查，死了變灰＋提示，
+//    不原地重建）；覆蓋頁〔存成備註〕沿用現行「寫完關頁」行為。
+// 不做：第 2 項「你的問題」行、第 3 項會話狀態行、第 4 項存完留頁、
+// 第 5 項朗讀鈕、第 6 項 C2 提示、第 7 項關頁 Toast、第 8 項改名。
+
+#include <string>
+#include <lvgl.h>
+#include "business/reader/book_bookmarks.h"
+
+/** @brief D4：橋接專屬狀態，唯一的選取持有者（接手點見 BridgeCaptureFromReadingAi） */
+struct BridgeContext {
+    BookSourceRange sel_range;   // 拷貝（值型別，非指標）
+    bool has_sel_range = false;
+    std::string scope_text;      // 拷貝：選取文字本身（存備註的 excerpt 用）
+    std::string book_title;
+    std::string person_id;
+    std::string answer;          // 拷貝：答案快照（D5，點〔看全文〕時從 flow 取）
+    // 分階段欄位（設計 §5.2，尚無第 1 項消費者，後續項次再接）：
+    //   question（第 2 項「你的問題」行）、session_generation、
+    //   last_activity_us（第 3 項剩餘時間估算）。
+};
+
+/**
+ * @brief D4 唯一接手點：在 ApplyAskResult(voice) 成功分支、ClosePanel() 之前呼叫。
+ *
+ * 深拷貝選取範圍＋範圍文字＋書名＋人員進 BridgeContext；接手完成後
+ * ClosePanel() 愛清什麼清什麼，橋接不受影響。接手失敗（拷貝異常）時
+ * has_sel_range = false、語音問答照常進行、〔存成備註〕不出現，並記 log。
+ */
+void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, const std::string& scope_text,
+                                const std::string& book_title, const std::string& person_id);
+
+/**
+ * @brief 冪等清除整份 BridgeContext（字串＋選取＋答案），並停看門計時器。
+ *
+ * 掛接點（§9）：ReleaseReaderSessionForLeave()（與 BookReadingAiClose()
+ * 並列）、對話畫面 UNLOADED、覆蓋頁關閉（選項 (a)）。不刪覆蓋頁面板
+ * （面板生命週期歸畫面／DELETE guard 管）；不碰〔看全文〕鈕物件本身，
+ * 只把快取指標歸空（鈕隨對話畫面生死）。
+ */
+void BridgeReset();
+
+/** @brief 橋接覆蓋頁是否開著（面板指標非空且 LVGL 物件仍有效） */
+bool BridgeOverlayIsOpen();
+
+/**
+ * @brief 〔看全文〕入口：從 flow 快照最新 assistant turn，開答案覆蓋頁。
+ *
+ * 快照不到（flow 為空／無 assistant turn）時答案留空，覆蓋頁顯示
+ * 「尚未收到答案文字」（§6.5），不 crash、不顯示上一輪殘留。
+ * 開頁前做防重檢查（面板已開著即返回）。
+ */
+void BridgeOverlayOpen();
+
+/**
+ * @brief 覆蓋頁〔關閉〕／第一次返回（選項 (a) 預設語意，§8.1）：
+ * 停看門計時器 → 刪面板 → BridgeReset() → ScreenNavigateBack()
+ * 回閱讀頁（UNLOADED → StopSession() 結束會話）。不加 Toast（第 7 項）。
+ */
+void BridgeCloseOverlay();
+
+/**
+ * @brief 待機前關覆蓋頁（§7 R6）：停看門計時器 → 刪面板 → BridgeReset()，
+ * 不導覽（待機收尾本身會 StopSession()；喚醒是新會話，不恢復覆蓋頁）。
+ * 覆蓋頁未開時為 no-op。
+ */
+void BridgeCloseOverlayForStandby();
+
+/**
+ * @brief 覆蓋頁內翻頁（vk_prev／vk_next，§2.4）。
+ * dir < 0 上一頁、> 0 下一頁。已在頂端再按上一頁時回傳 false
+ * （呼叫端依 B 語意關閉覆蓋頁）；其餘回傳 true。
+ */
+bool BridgeOverlayScrollBy(int dir);
+
+/**
+ * @brief 在對話畫面建立〔看全文〕鈕（AssistantScreen::Create 末尾呼叫）。
+ *
+ * 放在正文區右下角、PTT 熱區之上（底部 64px 為 PTT 熱區且在最前景，
+ * 鈕底緣須高於熱區頂緣）；body_bottom 由呼叫端傳入正文底緣
+ * （VER - FooterH - PageIndH），橋接不碰對話畫面的私有版面常數。
+ * 初始隱藏，依 flow 是否有 assistant turn 由 BridgeRefreshFullTextButton()
+ * 顯示／隱藏。防重：已建立即返回。
+ */
+void BridgeAttachFullTextButton(lv_obj_t* scr, lv_coord_t body_bottom);
+
+/** @brief 依 flow 是否有已完成的 assistant turn，顯示／隱藏〔看全文〕鈕 */
+void BridgeRefreshFullTextButton();
+
+/**
+ * @brief 從 flow 快照最新 assistant turn 進 BridgeContext::answer（D5）。
+ * 供 BridgeOverlayOpen() 使用；回傳是否快照到非空答案。
+ */
+bool BridgeSnapshotAnswer();

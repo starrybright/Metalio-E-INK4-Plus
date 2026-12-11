@@ -15,6 +15,7 @@
 #include "ui/apps/book/book_screen_priv.h"
 #include "ui/apps/book/reader/book_note_editor.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
+#include "ui/apps/book/reader/book_voice_bridge.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/runtime/haptic_feedback.h"
@@ -213,6 +214,9 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
             return;
         }
         // 上下文已暫存：關閉問答頁，沿用長按 AI 鍵的現成路徑開語音會話。
+        // D4 接手點（89.36）：ClosePanel() 會清 s_sel_range，必須先把選取
+        // 拷貝進 BridgeContext，否則語音問答的〔存成備註〕永遠拿不到範圍。
+        BridgeCaptureFromReadingAi(s_sel_range, s_has_sel_range, s_scope_text, s_book_title, s_person_id);
         ClosePanel();
         RequestOpenAssistantFromReader();
         return;

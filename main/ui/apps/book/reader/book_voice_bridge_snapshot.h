@@ -1,0 +1,147 @@
+#pragma once
+
+// C 混合橋接：答案快照純函式（voice-c-bridge-lifecycle-design.md §6.1、D5）。
+//
+// 無 ESP-IDF、無 LVGL 依賴，主機可測（tools/tests/test_bridge_snapshot.cc）。
+// 韌體端以 FlowItem 轉接（book_voice_bridge.cc 的 FlowAccess），測試端以 stub
+// 項目轉接；演算法本體同一份。
+//
+// 規則：
+//  - 從 flow 尾端往回找最新一則 assistant turn：首個 span 為粗體 AI 前綴
+//   （"AI："）的 RichText 項目。尾端若是使用者 turn（已追問、答案未到），
+//    繼續往回找上一則已完成的 assistant turn（§6.2：顯示最新一則）。
+//  - 找到後往回收集連續的 assistant 項目（播音中一句一項，MsgGap 分隔），
+//    直到使用者前綴項目或其他種類（Header、Text、Image、無前綴 RichText
+//    如卡片）為止；MsgGap 跳過。
+//  - 跳過粗體前綴 span（"AI："），只取正文 span；項目之間以 "\n" 連接，
+//    span 之間直接串接。
+//  - UTF-8 安全截斷到 max_bytes（預設 16384，與 reading_ai.cc 同一上限）。
+//  - 找不到 assistant turn 時回傳空字串（呼叫端顯示「尚未收到答案文字」）。
+//  - 後向掃描上限 kBridgeMaxScanItems（防禦：flow 理論可達 1500 頁，
+//    正常最新 turn 都在尾端數項內；超過上限視為找不到）。
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+constexpr size_t kBridgeMaxAnswerBytes = 16384;  // 與 reading_ai.cc kMaxAnswerBytes 相同
+constexpr size_t kBridgeMaxScanItems = 1024;     // 後向掃描上限（項目數）
+
+// span 唯讀視圖：文字借用（不擁有）、粗體旗標。
+struct BridgeSpanView {
+    const char* text = nullptr;  // UTF-8，可為 nullptr（視為空）
+    bool bold = false;
+};
+
+// flow 項目唯讀視圖（由轉接器從 FlowItem 或 stub 項目產生）。
+struct BridgeFlowItemView {
+    enum class Kind : uint8_t { kOther, kGap, kRichText };
+    Kind kind = Kind::kOther;
+    std::vector<BridgeSpanView> spans;  // 僅 kRichText 有意義
+};
+
+// UTF-8 安全截斷：不把多位元組字元切一半（與 book_reading_ai.cc 同款寫法）。
+inline std::string BridgeTruncateUtf8(const std::string& text, size_t max_bytes) {
+    if (text.size() <= max_bytes) {
+        return text;
+    }
+    size_t end = max_bytes;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
+        --end;
+    }
+    return text.substr(0, end);
+}
+
+namespace bridge_snapshot_detail {
+
+inline bool IsAiPrefixSpan(const BridgeSpanView& span, const char* ai_prefix) {
+    return span.bold && span.text != nullptr && ai_prefix != nullptr && std::strcmp(span.text, ai_prefix) == 0;
+}
+
+// 該項目是否為 assistant turn 的一項（RichText 且首 span 為粗體 AI 前綴）。
+inline bool IsAssistantItem(const BridgeFlowItemView& view, const char* ai_prefix) {
+    if (view.kind != BridgeFlowItemView::Kind::kRichText || view.spans.empty()) {
+        return false;
+    }
+    return IsAiPrefixSpan(view.spans.front(), ai_prefix);
+}
+
+}  // namespace bridge_snapshot_detail
+
+/**
+ * @brief flow 是否含 assistant turn（供〔看全文〕按鈕顯示／隱藏）。
+ *
+ * 只做尋找階段：尾端往回第一個 assistant 項目即回傳 true；掃描上限內
+ * 找不到回傳 false。不拷貝任何文字。
+ */
+template <typename It, typename Access>
+bool BridgeHasAssistantTurn(It begin, It end, const char* ai_prefix, Access access) {
+    size_t scanned = 0;
+    auto rit = std::make_reverse_iterator(end);
+    const auto rend = std::make_reverse_iterator(begin);
+    for (; rit != rend && scanned < kBridgeMaxScanItems; ++rit, ++scanned) {
+        if (bridge_snapshot_detail::IsAssistantItem(access(*rit), ai_prefix)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief 從 flow 尾端快照最新一則 assistant turn 的正文（拷貝，不引用）。
+ *
+ * Access 為可呼叫物：access(item) 回傳 BridgeFlowItemView（by value）。
+ * 找不到時回傳空字串。
+ */
+template <typename It, typename Access>
+std::string BridgeSnapshotLatestAssistantTurn(It begin, It end, const char* ai_prefix, Access access,
+                                              size_t max_bytes = kBridgeMaxAnswerBytes) {
+    // 尋找階段：尾端往回找最新 assistant 項目。
+    size_t scanned = 0;
+    auto rit = std::make_reverse_iterator(end);
+    const auto rend = std::make_reverse_iterator(begin);
+    auto found = rend;
+    for (; rit != rend && scanned < kBridgeMaxScanItems; ++rit, ++scanned) {
+        if (bridge_snapshot_detail::IsAssistantItem(access(*rit), ai_prefix)) {
+            found = rit;
+            break;
+        }
+    }
+    if (found == rend) {
+        return std::string{};
+    }
+    // 收集階段：從該項目往回收集連續 assistant 項目（MsgGap 跳過，遇到
+    // 使用者項目或其他種類即停）。
+    std::vector<std::string> items_rev;
+    size_t collected = 0;
+    for (auto it = found; it != rend && collected < kBridgeMaxScanItems; ++it, ++collected) {
+        const BridgeFlowItemView view = access(*it);
+        if (view.kind == BridgeFlowItemView::Kind::kGap) {
+            continue;
+        }
+        if (!bridge_snapshot_detail::IsAssistantItem(view, ai_prefix)) {
+            break;
+        }
+        std::string item_text;
+        for (const auto& span : view.spans) {
+            if (bridge_snapshot_detail::IsAiPrefixSpan(span, ai_prefix)) {
+                continue;
+            }
+            if (span.text != nullptr) {
+                item_text += span.text;
+            }
+        }
+        items_rev.push_back(std::move(item_text));
+    }
+    std::string answer;
+    for (auto it = items_rev.rbegin(); it != items_rev.rend(); ++it) {
+        if (!answer.empty()) {
+            answer += '\n';
+        }
+        answer += *it;
+    }
+    return BridgeTruncateUtf8(answer, max_bytes);
+}

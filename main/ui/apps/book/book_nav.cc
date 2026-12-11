@@ -36,6 +36,7 @@
 #include "ui/apps/book/reader/book_note_editor.h"
 #include "ui/apps/book/reader/book_open_worker.h"
 #include "ui/apps/book/reader/book_reading_ai.h"
+#include "ui/apps/book/reader/book_voice_bridge.h"
 #include "ui/apps/book/reader/book_page_work.h"
 #include "ui/apps/book/reader/book_page_image.h"
 #include "ui/apps/book/reader/book_reader_body.h"
@@ -454,6 +455,9 @@ void ReleaseReaderSessionForLeave() {
     // 所有離開閱讀器的路徑（回書單／回書架／回系統首頁）皆經此函式，一次覆蓋。
     BookReadingAiClose();
     BookNoteEditorClose();
+    // 89.36（§9）：橋接狀態與 BookReadingAiClose() 並列清掉（先關面板、再清
+    // 橋接，順序固定）；BridgeReset() 冪等，正常流程到這裡橋接已空。
+    BridgeReset();
     CancelReaderPageWork();
     EndReadingTimeTracking();
     StopReaderAutoOrient();

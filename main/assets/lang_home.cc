@@ -250,6 +250,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_SEL_NOTE_GOTO, "前往该页", "Go to page", "前往該頁") \
     X(BOOK_SEL_NOTE_PLACEHOLDER, "输入备注", "Write a note", "輸入備註") \
     X(BOOK_AI_SAVE_NOTE, "存成备注", "Save as note", "存成備註") \
+    X(BOOK_AI_VIEW_FULL, "看全文", "View full text", "看全文") \
+    X(BOOK_AI_ASK_AGAIN, "再问", "Ask again", "再問") \
+    X(BOOK_AI_SESSION_ENDED, "对话已结束，请回书本重新提问", "Conversation ended. Go back to the book to ask again.", "對話已結束，請回書本重新提問") \
+    X(BOOK_AI_NO_ANSWER_TEXT, "尚未收到答案文字", "No answer text yet", "尚未收到答案文字") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \

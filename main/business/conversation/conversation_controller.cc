@@ -133,6 +133,24 @@ void ConversationController::StopSession() {
     PostEvents(MAIN_EVENT_STOP_VOICE);
 }
 
+BridgeSessionState ConversationController::SessionStateForBridge() const {
+    // 判定按設計 §3.4 優先順序。只讀原子狀態與 requests_（自帶互斥鎖），
+    // 不跨執行緒讀 protocol_（它只活在語音任務執行緒）：通道開關改讀
+    // audio_channel_open_ 鏡像（協定回呼＋TeardownProtocol 維護）。
+    // 注意：設計表的第二條 kStarting 判據（protocol_ == nullptr 但代次
+    // 未被取消）在 TakeStart 已兌現、協定尚未建立的短暫窗口內無法以
+    // 無鎖讀數區分；該窗口發生在進頁建立會話之初、覆蓋頁尚無答案打不開，
+    // 本項不另追蹤（見 89.36 實作報告）。
+    if (requests_.HasStart()) {
+        return BridgeSessionState::kStarting;
+    }
+    if (SystemState::GetInstance().IsVoiceActive() &&
+        audio_channel_open_.load(std::memory_order_acquire)) {
+        return BridgeSessionState::kAlive;
+    }
+    return BridgeSessionState::kEnded;
+}
+
 void ConversationController::SwitchPerson(const std::string& person_id) {
     PersonStore::GetInstance().SelectCurrent(person_id);
     // 先收尾舊工作階段再啟新代次：DispatchVoiceEvents 依序處理 STOP→PREPARE，
