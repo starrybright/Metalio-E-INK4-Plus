@@ -66,6 +66,8 @@ static lv_obj_t* s_overlay_panel = nullptr;          // 答案覆蓋頁（對話
 static lv_obj_t* s_overlay_scroll = nullptr;         // 覆蓋頁可捲動正文容器
 static lv_obj_t* s_overlay_status_label = nullptr;   // 覆蓋頁會話狀態行（第 3 項）
 static lv_obj_t* s_overlay_ask_again_btn = nullptr;  // 覆蓋頁〔回對話追問〕鈕
+static lv_obj_t* s_overlay_prev_btn = nullptr;     // 覆蓋頁〔上一頁〕鈕（第 5 項）
+static lv_obj_t* s_overlay_next_btn = nullptr;     // 覆蓋頁〔下一頁〕鈕（第 5 項）
 static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
 static bool s_session_ended = false;                 // 看守二：本覆蓋頁實例是否已轉 S6（冪等旗標）
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
@@ -86,6 +88,31 @@ static void SetAskAgainEnabled(bool enabled) {
         lv_obj_remove_state(s_overlay_ask_again_btn, LV_STATE_DISABLED);
     } else {
         lv_obj_add_state(s_overlay_ask_again_btn, LV_STATE_DISABLED);
+    }
+}
+
+// 第 5 項：按捲動邊界更新覆蓋頁〔上一頁〕／〔下一頁〕可用狀態（SetAskAgainEnabled
+// 同款寫法）。can_prev ＝ 頂端還有內容（scroll_top > 0）；can_next ＝ 底端
+// 還有內容（scroll_bottom > 0）；兩者皆為 0 即只有一頁，兩顆全灰。
+static void UpdateOverlayNavButtons() {
+    if (s_overlay_scroll == nullptr || !lv_obj_is_valid(s_overlay_scroll)) {
+        return;
+    }
+    const bool can_prev = lv_obj_get_scroll_top(s_overlay_scroll) > 0;
+    const bool can_next = lv_obj_get_scroll_bottom(s_overlay_scroll) > 0;
+    if (s_overlay_prev_btn != nullptr && lv_obj_is_valid(s_overlay_prev_btn)) {
+        if (can_prev) {
+            lv_obj_remove_state(s_overlay_prev_btn, LV_STATE_DISABLED);
+        } else {
+            lv_obj_add_state(s_overlay_prev_btn, LV_STATE_DISABLED);
+        }
+    }
+    if (s_overlay_next_btn != nullptr && lv_obj_is_valid(s_overlay_next_btn)) {
+        if (can_next) {
+            lv_obj_remove_state(s_overlay_next_btn, LV_STATE_DISABLED);
+        } else {
+            lv_obj_add_state(s_overlay_next_btn, LV_STATE_DISABLED);
+        }
     }
 }
 
@@ -196,6 +223,8 @@ static void AttachOverlayDeleteGuard() {
                 s_overlay_scroll = nullptr;
                 s_overlay_status_label = nullptr;
                 s_overlay_ask_again_btn = nullptr;
+                s_overlay_prev_btn = nullptr;
+                s_overlay_next_btn = nullptr;
                 StopWatchdog();
             }
         },
@@ -218,6 +247,8 @@ static void CloseOverlayPanelOnly() {
     s_overlay_scroll = nullptr;
     s_overlay_status_label = nullptr;
     s_overlay_ask_again_btn = nullptr;
+    s_overlay_prev_btn = nullptr;
+    s_overlay_next_btn = nullptr;
     // 第 6 項：覆蓋頁關了（〔回對話追問〕跳回同一會話），提示行依目前狀態重新出現。
     BridgeRefreshPttHoldHint();
 }
@@ -475,6 +506,8 @@ void BridgeOverlayOpen() {
     lv_obj_set_style_text_font(label, UiFont(), 0);
     lv_obj_set_style_text_color(label, UiColorForeground(), 0);
     lv_obj_set_style_text_line_space(label, UiSy(6), 0);
+    // 第 5 項：捲動即更新翻頁鈕狀態（手勢／硬體鍵捲動也走這裡）。
+    lv_obj_add_event_cb(scroll, [](lv_event_t*) { UpdateOverlayNavButtons(); }, LV_EVENT_SCROLL, nullptr);
 
     auto* nav_row = lv_obj_create(panel);
     lv_obj_remove_style_all(nav_row);
@@ -484,6 +517,8 @@ void BridgeOverlayOpen() {
     lv_obj_set_style_pad_column(nav_row, UiSx(8), 0);
     auto* prev = BridgeButton(nav_row, LangString_BOOK_AI_PREV, [](lv_event_t*) { BridgeOverlayScrollBy(-1); });
     auto* next = BridgeButton(nav_row, LangString_BOOK_AI_NEXT, [](lv_event_t*) { BridgeOverlayScrollBy(1); });
+    s_overlay_prev_btn = prev;
+    s_overlay_next_btn = next;
     lv_obj_set_flex_grow(prev, 1);
     lv_obj_set_flex_grow(next, 1);
 
@@ -525,6 +560,11 @@ void BridgeOverlayOpen() {
     if (overlay_alive) {
         StartWatchdog();
     }
+    // 第 5 項：建頁即上漆一次翻頁鈕狀態——單頁答案開頁即兩顆全灰。
+    // 先強制排版，否則 flex 尚未算出捲動區尺寸、scroll_bottom 讀到 0，
+    // 多頁答案也會被誤判為單頁。
+    lv_obj_update_layout(panel);
+    UpdateOverlayNavButtons();
 }
 
 void BridgeCloseOverlay() {
@@ -559,10 +599,18 @@ bool BridgeOverlayScrollBy(int dir) {
         if (lv_obj_get_scroll_top(s_overlay_scroll) <= 0) {
             return false;
         }
-        lv_obj_scroll_by(s_overlay_scroll, 0, lv_obj_get_height(s_overlay_scroll), LV_ANIM_OFF);
+        lv_obj_scroll_by_bounded(s_overlay_scroll, 0, lv_obj_get_height(s_overlay_scroll), LV_ANIM_OFF);
+        UpdateOverlayNavButtons();
         return true;
     }
-    lv_obj_scroll_by(s_overlay_scroll, 0, -lv_obj_get_height(s_overlay_scroll), LV_ANIM_OFF);
+    // 第 5 項：下一頁補底端檢查（與上一頁頂端檢查對稱）——已在底端再按
+    // 即不捲動、回傳 false，不翻出空頁。捲動改有界：lv_obj_scroll_by()
+    // 不 clamp，單頁答案點下一頁會把內容整個移出視口。
+    if (lv_obj_get_scroll_bottom(s_overlay_scroll) <= 0) {
+        return false;
+    }
+    lv_obj_scroll_by_bounded(s_overlay_scroll, 0, -lv_obj_get_height(s_overlay_scroll), LV_ANIM_OFF);
+    UpdateOverlayNavButtons();
     return true;
 }
 

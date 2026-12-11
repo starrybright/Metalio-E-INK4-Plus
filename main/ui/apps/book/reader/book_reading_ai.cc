@@ -34,6 +34,8 @@ static lv_obj_t* s_status = nullptr;
 static lv_obj_t* s_para_list = nullptr;  // 段落清單容器（問這段時顯示）
 static lv_obj_t* s_page_btn = nullptr;
 static lv_obj_t* s_para_btn = nullptr;
+static lv_obj_t* s_prev_btn = nullptr;  // 答案頁〔上一頁〕鈕（第 5 項：留存以便按邊界變灰）
+static lv_obj_t* s_next_btn = nullptr;  // 答案頁〔下一頁〕鈕（第 5 項）
 static lv_timer_t* s_poll_timer = nullptr;  // 輪詢背景請求完成（比照記憶服務）
 static ReadingAiRequest s_pending_request;
 static bool s_pending_voice = false;
@@ -77,7 +79,8 @@ static void ClosePanel() {
     if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
         lv_obj_delete(s_panel);
     }
-    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn = nullptr;
+    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn =
+        s_prev_btn = s_next_btn = nullptr;
     s_scope_text.clear();
     s_book_title.clear();
     s_person_id.clear();
@@ -127,7 +130,8 @@ static void ClearStalePanel() {
         ESP_LOGW(TAG, "reading-ai open: stale panel, clearing");
         StopPoll();
         s_busy = false;
-        s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn = nullptr;
+        s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn =
+            s_prev_btn = s_next_btn = nullptr;
         // 前一輪選區／答案殘留不可漏進下一輪答案頁（否則整頁問答也出現〔存成備註〕）。
         s_sel_range = BookSourceRange{};
         s_has_sel_range = false;
@@ -176,6 +180,9 @@ static lv_obj_t* AiButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, 
     lv_obj_set_style_pad_all(button, 0, 0);
     lv_obj_set_style_text_color(button, UiColorForeground(), 0);
     lv_obj_set_style_text_font(button, UiFont(), 0);
+    // 第 5 項：變灰看得出無效——LV_STATE_DISABLED 時整顆鈕以半透明呈現
+    // （BridgeButton 同款寫法）；LVGL 的 DISABLED 狀態本身就不派發點按。
+    lv_obj_set_style_opa(button, LV_OPA_50, LV_STATE_DISABLED);
     auto* label = lv_label_create(button);
     lv_label_set_text(label, text);
     lv_obj_center(label);
@@ -192,6 +199,33 @@ static void SetSelected(lv_obj_t* button, bool selected) {
     lv_obj_set_style_text_color(button, selected ? UiColorBackground() : UiColorForeground(), 0);
     if (auto* label = lv_obj_get_child(button, 0)) {
         lv_obj_set_style_text_color(label, selected ? UiColorBackground() : UiColorForeground(), 0);
+    }
+}
+
+// 第 5 項：按捲動邊界更新答案頁〔上一頁〕／〔下一頁〕可用狀態。
+// can_prev ＝ 頂端還有內容（scroll_top > 0）；can_next ＝ 底端還有內容
+// （scroll_bottom > 0）；兩者皆為 0 即只有一頁，兩顆全灰。判據與
+// settings_common.cc 的無捲動檢查（scroll_top + scroll_bottom <= 0）同款。
+// 變灰用 LV_STATE_DISABLED＋LV_OPA_50（SetAskAgainEnabled 同款）。
+static void UpdateAnswerNavButtons() {
+    if (s_scroll == nullptr || !lv_obj_is_valid(s_scroll)) {
+        return;
+    }
+    const bool can_prev = lv_obj_get_scroll_top(s_scroll) > 0;
+    const bool can_next = lv_obj_get_scroll_bottom(s_scroll) > 0;
+    if (s_prev_btn != nullptr && lv_obj_is_valid(s_prev_btn)) {
+        if (can_prev) {
+            lv_obj_remove_state(s_prev_btn, LV_STATE_DISABLED);
+        } else {
+            lv_obj_add_state(s_prev_btn, LV_STATE_DISABLED);
+        }
+    }
+    if (s_next_btn != nullptr && lv_obj_is_valid(s_next_btn)) {
+        if (can_next) {
+            lv_obj_remove_state(s_next_btn, LV_STATE_DISABLED);
+        } else {
+            lv_obj_add_state(s_next_btn, LV_STATE_DISABLED);
+        }
     }
 }
 
@@ -286,7 +320,8 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
         lv_obj_delete(s_panel);
     }
-    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn = nullptr;
+    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn =
+        s_prev_btn = s_next_btn = nullptr;
     auto& st = Book_State();
     if (st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
         return;
@@ -322,22 +357,31 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     lv_obj_set_style_text_font(label, UiFont(), 0);
     lv_obj_set_style_text_color(label, UiColorForeground(), 0);
     lv_obj_set_style_text_line_space(label, UiSy(6), 0);
+    // 第 5 項：捲動即更新翻頁鈕狀態（手勢／硬體鍵捲動也走這裡）。
+    lv_obj_add_event_cb(scroll, [](lv_event_t*) { UpdateAnswerNavButtons(); }, LV_EVENT_SCROLL, nullptr);
     auto* row = lv_obj_create(panel);
     lv_obj_remove_style_all(row);
     lv_obj_set_width(row, lv_pct(100));
     lv_obj_set_height(row, UiSy(52));
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(row, UiSx(8), 0);
+    // 第 5 項：翻頁改有界捲動——lv_obj_scroll_by() 不 clamp，單頁答案點
+    // 下一頁會把內容整個移出視口（空頁）；lv_obj_scroll_by_bounded()  clamp
+    // 在 scroll_max 內，翻不出空頁。翻完更新按鈕狀態。
     auto* prev = AiButton(row, LangString_BOOK_AI_PREV, [](lv_event_t*) {
         if (s_scroll != nullptr && lv_obj_is_valid(s_scroll)) {
-            lv_obj_scroll_by(s_scroll, 0, lv_obj_get_height(s_scroll), LV_ANIM_OFF);
+            lv_obj_scroll_by_bounded(s_scroll, 0, lv_obj_get_height(s_scroll), LV_ANIM_OFF);
+            UpdateAnswerNavButtons();
         }
     });
     auto* next = AiButton(row, LangString_BOOK_AI_NEXT, [](lv_event_t*) {
         if (s_scroll != nullptr && lv_obj_is_valid(s_scroll)) {
-            lv_obj_scroll_by(s_scroll, 0, -lv_obj_get_height(s_scroll), LV_ANIM_OFF);
+            lv_obj_scroll_by_bounded(s_scroll, 0, -lv_obj_get_height(s_scroll), LV_ANIM_OFF);
+            UpdateAnswerNavButtons();
         }
     });
+    s_prev_btn = prev;
+    s_next_btn = next;
     // P3：選區問答才有〔存成備註〕（整頁／整段問答沒有固定選取範圍可寫回）。
     lv_obj_t* save_note = nullptr;
     if (s_has_sel_range) {
@@ -348,6 +392,11 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     lv_obj_set_flex_grow(prev, 1);
     lv_obj_set_flex_grow(next, 1);
     lv_obj_set_flex_grow(close, 1);
+    // 第 5 項：建頁即上漆一次翻頁鈕狀態——單頁答案開頁即兩顆全灰。
+    // 先強制排版，否則 flex 尚未算出捲動區尺寸、scroll_bottom 讀到 0，
+    // 多頁答案也會被誤判為單頁。
+    lv_obj_update_layout(panel);
+    UpdateAnswerNavButtons();
 }
 
 static void OnAskPoll(lv_timer_t*) {
