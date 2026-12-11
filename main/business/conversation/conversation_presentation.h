@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include "business/conversation/conversation_controller.h"  // SessionEndedReason（看守二 PostSessionEnded 簽名用）
 #include "sysmgmt/device_state.h"
 
 // 会话表现端口：业务仅交付状态和意图，实现由UI应用提供，不暴露LVGL对象。
@@ -74,6 +75,17 @@ public:
 
     /** @brief 向有界UI队列投递不持有控件的通知回调。 */
     static bool Dispatch(void (*callback)(void*), bool urgent = false);
+
+    /**
+     * @brief 看守二（設計 §3.2）：會話結束時把原因投遞到 LVGL 執行緒。
+     *
+     * 由 ConversationController::NotifySessionEnded() 呼叫（業務層不可
+     * 直接 include ui 層標頭，故投遞經本表現層埠）。實作在對話畫面側：以
+     * ScreenLvAsync（先試 urgent，失敗再試一般）把原因帶到 LVGL 執行緒，
+     * 再呼叫 ConversationController::InvokeSessionEndedCallback()。
+     * 投遞失敗即丟棄、不重試：看門 1 秒輪詢是底線。
+     */
+    static void PostSessionEnded(SessionEndedReason reason);
 
     /** @brief 查询用于对话按住说话的BOOT输入状态。 */
     static bool IsBootHeld();

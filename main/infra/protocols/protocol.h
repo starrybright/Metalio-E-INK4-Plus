@@ -64,6 +64,11 @@ public:
     /** @brief 设置音频通道关闭通知 */
     void OnAudioChannelClosed(std::function<void()> callback);
 
+    /** @brief 设置服务端 goodbye 通知（MQTT：伺服器主動結束對話，如使用者說拜拜
+     * 或伺服器端關閉；WebSocket 無 goodbye JSON 分支，見設計 U4）。
+     * 收到 goodbye 後協定層隨即關通道，OnAudioChannelClosed 另行觸發。 */
+    void OnServerGoodbye(std::function<void()> callback);
+
     /** @brief 设置网络错误通知 */
     void OnNetworkError(std::function<void(const std::string& message)> callback);
 
@@ -122,6 +127,7 @@ protected:
     std::function<void(std::unique_ptr<AudioStreamPacket> packet)> on_incoming_audio_;
     std::function<void()> on_audio_channel_opened_;
     std::function<void()> on_audio_channel_closed_;
+    std::function<void()> on_server_goodbye_;
     std::function<void(const std::string& message)> on_network_error_;
     std::function<void()> on_connected_;
     std::function<void()> on_disconnected_;

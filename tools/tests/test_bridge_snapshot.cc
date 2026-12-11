@@ -283,6 +283,38 @@ int main() {
     Check("hint general idle hidden", !Hint(false, false, false, true));
     Check("hint overlay open hides", !Hint(true, true, true, false));
 
+    // ── 看守二（設計 §3.2）：BridgeSessionEndedShouldTransition ──
+    // 轉 S6 的閘門＋冪等判定（純函式）。註冊／註銷與原因映射走控制器／
+    // LVGL（ESP-IDF），主機無法編譯該層，列入實機測卡；此處測決策本體。
+    auto ShouldTransition = [](bool overlay_open, bool already_ended) {
+        return BridgeSessionEndedShouldTransition(overlay_open, already_ended);
+    };
+    // 覆蓋頁開著、尚未轉 S6 → 轉 S6。
+    Check("watchdog2 overlay open transitions to S6", ShouldTransition(true, false));
+    // 覆蓋頁沒開 → 什麼都不做（對話畫面自己的狀態列本來就會回到待命）。
+    Check("watchdog2 overlay closed does nothing", !ShouldTransition(false, false));
+    // 已是 S6 → 重複投遞不重複轉態（冪等）。
+    Check("watchdog2 already S6 ignores repeat", !ShouldTransition(true, true));
+    // 覆蓋頁沒開且已是 S6 → 什麼都不做。
+    Check("watchdog2 closed and ended does nothing", !ShouldTransition(false, true));
+    // 序列模擬：同一會話結束多路到達（網路錯誤→通道關閉→裝置端收尾），
+    // 只有第一次轉態，之後皆丟棄；關頁後到達亦丟棄。
+    {
+        bool overlay_open = true;
+        bool ended = false;
+        bool first = ShouldTransition(overlay_open, ended);
+        if (first) {
+            ended = true;  // BridgeOnSessionEnded 立旗
+        }
+        Check("watchdog2 first delivery transitions", first && ended);
+        Check("watchdog2 second delivery dropped", !ShouldTransition(overlay_open, ended));
+        Check("watchdog2 third delivery dropped", !ShouldTransition(overlay_open, ended));
+        overlay_open = false;  // 關頁後到達的在途投遞
+        Check("watchdog2 delivery after close dropped", !ShouldTransition(overlay_open, ended));
+    }
+    // 新一輪開頁：旗標歸零後同一判定重新生效（開頁即重新註冊）。
+    Check("watchdog2 reopened overlay transitions again", ShouldTransition(true, false));
+
     std::printf("bridge snapshot: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

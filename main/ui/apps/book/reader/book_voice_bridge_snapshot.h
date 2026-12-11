@@ -129,6 +129,22 @@ inline bool BridgeShowReadAloudStopButton(bool read_aloud_playing) {
     return read_aloud_playing;
 }
 
+/**
+ * @brief 看守二：會話結束回呼是否應使覆蓋頁轉 S6（設計 §3.2、§3.5）。
+ *
+ * 純函式，主機可測；韌體端 BridgeOnSessionEnded()（book_voice_bridge.cc）
+ * 以此為閘門。原因不影響判定（四種原因皆轉 S6，狀態行同為「對話已結束」，
+ * 原因僅記 log），故不取原因參數。
+ *  - 覆蓋頁沒開 → false（什麼都不做；對話畫面自己的狀態列本來就會回到待命）。
+ *  - 已轉 S6（already_ended）→ false（冪等：同一會話結束重複投遞——
+ *    網路錯誤＋通道關閉、goodbye＋通道關閉、裝置端收尾＋通道關閉——
+ *    不重複轉態、不重複 Toast）。
+ *  - 覆蓋頁開著且尚未轉 S6 → true。
+ */
+inline bool BridgeSessionEndedShouldTransition(bool overlay_open, bool already_ended) {
+    return overlay_open && !already_ended;
+}
+
 // span 唯讀視圖：文字借用（不擁有）、粗體旗標。
 struct BridgeSpanView {
     const char* text = nullptr;  // UTF-8，可為 nullptr（視為空）

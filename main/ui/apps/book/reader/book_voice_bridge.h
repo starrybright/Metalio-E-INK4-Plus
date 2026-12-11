@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <string>
 #include <lvgl.h>
+#include "business/conversation/conversation_controller.h"  // SessionEndedReason（看守二，BridgeOnSessionEnded 簽名用）
 #include "business/reader/book_bookmarks.h"
 
 /** @brief D4：橋接專屬狀態，唯一的選取持有者（接手點見 BridgeCaptureFromReadingAi） */
@@ -138,7 +139,19 @@ bool BridgeReadAloudPlaying();
  */
 void BridgeReset();
 
-/** @brief 橋接覆蓋頁是否開著（面板指標非空且 LVGL 物件仍有效） */
+/**
+ * @brief 看守二（設計 §3.2）：會話結束回呼的 LVGL 執行緒端。
+ *
+ * 只由 ConversationController 經 ScreenLvAsync 投遞呼叫（控制器在三條
+ * 會話結束路徑收尾時發：通道關閉／網路錯誤／裝置端主動停）。收到時：
+ * 覆蓋頁開著且尚未轉 S6 → 轉 S6（狀態行「對話已結束」、〔回對話追問〕
+ * 變灰、看門計時器停）；覆蓋頁沒開或已是 S6 → 什麼都不做（冪等）。
+ * 原因僅記 log，狀態行沿用既有 BOOK_AI_SESSION_ENDED_SHORT，不新增三語字串。
+ */
+void BridgeOnSessionEnded(SessionEndedReason reason);
+
+/**
+ * @brief 橋接覆蓋頁是否開著（面板指標非空且 LVGL 物件仍有效） */
 bool BridgeOverlayIsOpen();
 
 /**

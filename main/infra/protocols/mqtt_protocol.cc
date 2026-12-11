@@ -359,6 +359,13 @@ bool MqttProtocol::StartMqttClient(bool report_error) {
                 if (session_id == nullptr || (cJSON_IsString(session_id) && session_id_ == session_id->valuestring)) {
                     schedule_([this, alive = alive_]() {
                         if (alive->load()) {
+                            // 看守二（設計 §3.2 (a)）：伺服器 goodbye 先於通道關閉
+                            // 通知控制器（原因 kGoodbye）；隨後的 CloseAudioChannel
+                            // 另觸發 OnAudioChannelClosed（kDisconnected），
+                            // 橋接收端冪等、先到者勝出。
+                            if (on_server_goodbye_ != nullptr) {
+                                on_server_goodbye_();
+                            }
                             CloseAudioChannel();
                         }
                     });

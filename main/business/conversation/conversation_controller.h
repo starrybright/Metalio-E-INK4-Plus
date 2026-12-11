@@ -30,6 +30,35 @@ enum class BridgeSessionState {
     kEnded,     // 已停／通道已關／代次已取消
 };
 
+/**
+ * @brief 看守二：會話結束原因（voice-c-bridge-lifecycle-design.md §3.2）。
+ *
+ * 原因映射表（不可謊報原因——分不出的路徑映射到最接近者，見各呼叫點註解）：
+ *  - kGoodbye：收到伺服器 goodbye 訊息（MQTT；WebSocket 無 goodbye JSON
+ *    分支，見設計 U4）。注意：伺服器閒置逾時關閉前若送 goodbye，也落在
+ *    此處——裝置只知「伺服器說了 goodbye」，不知其關閉動機。
+ *  - kDisconnected：音訊通道關閉（OnAudioChannelClosed）或網路錯誤
+ *    （OnNetworkError），且裝置當時仍認為會話活著。伺服器 150 秒閒置關閉
+ *    若未送 goodbye，即以此原因呈現——裝置端唯一可觀測的是「通道關了」，
+ *    無法區分閒置逾時與網路斷線，故不推測為逾時。
+ *  - kStoppedByDevice：裝置端主動停（StopSessionOnTask 收尾：離開對話畫面、
+ *    待機、切換人員、系統關閉）。通道在收尾中關閉時不另發 kDisconnected，
+ *    以此原因為準（見 conversation_protocol.cc 守門）。
+ *  - kTimeout：保留值。目前沒有任何可觀測訊號能把「伺服器閒置逾時關通道」
+ *    與「網路斷線」區分開（設計 §3.3：韌體內沒有 150 秒計時器），故不以
+ *    「距最後活動 ≥150 秒」之類的推測產生；逾時以 kDisconnected 或
+ *    kGoodbye（有 goodbye 時）呈現。狀態行只顯示「對話已結束」，原因僅記 log。
+ */
+enum class SessionEndedReason {
+    kTimeout,         // 保留值：見上表，現無可觀測訊號可產生
+    kGoodbye,         // 收到伺服器 goodbye
+    kDisconnected,    // 通道關閉／網路錯誤（裝置仍認為會話活著時）
+    kStoppedByDevice, // 裝置端主動停（StopSessionOnTask 收尾）
+};
+
+/** @brief 看守二回呼：會話結束時（經 ScreenLvAsync 投遞到 LVGL 執行緒後）呼叫 */
+using SessionEndedCallback = std::function<void(SessionEndedReason)>;
+
 class ConversationController {
 public:
     /** @brief 获取对话会话的唯一所有者 */
@@ -78,6 +107,31 @@ public:
     BridgeSessionState SessionStateForBridge() const;
 
     /**
+     * @brief 看守二（設計 §3.2）：註冊／註銷會話結束回呼。
+     *
+     * 橋接覆蓋頁開頁時註冊（傳入回呼）、關頁／BridgeReset() 時傳 nullptr
+     * 註銷。現成 presentation 回呼機制（ConversationPresentation）無合適
+     * 掛點可複用：其 Dispatch 只接受無參數的函式指標、無法攜帶原因，且
+     * 其餘回呼（狀態／訊息）皆非「會話已結束」事件，故新增本專用回呼。
+     * 回呼本身不在語音任務執行緒執行：NotifySessionEnded() 經表現層
+     * ConversationPresentation::PostSessionEnded() 投遞到 LVGL 執行緒，
+     * 再由 InvokeSessionEndedCallback() 呼叫（業務層不可直接 include
+     * ui 層標頭，check_dependencies 的 business_ui 規則無例外）。重複投遞由
+     * 橋接收端冪等處理。註冊／註銷可由 LVGL 執行緒呼叫，投遞可由任何
+     * 執行緒觸發，內部以 session_ended_mutex_ 保護。
+     */
+    void SetSessionEndedCallback(SessionEndedCallback callback);
+
+    /**
+     * @brief 看守二：由表現層投遞呼叫（限 LVGL 執行緒）。
+     *
+     * ConversationPresentation::PostSessionEnded() 的 trampoline 在 LVGL
+     * 執行緒呼叫本函式；本函式在 mutex 下拷貝當下註冊的回呼並呼叫（若
+     * 已註銷則什麼都不做，在途投遞即丟棄）。業務層其他位置不得直接呼叫。
+     */
+    void InvokeSessionEndedCallback(SessionEndedReason reason);
+
+    /**
      * @brief 橋接查詢：會話最後活動時間（esp_timer_get_time()，微秒）。
      *
      * 設計 §3.3：由控制器集中維護，不由橋接在 UI 層猜測。更新點：
@@ -121,6 +175,7 @@ private:
     ConversationController() = default;
     void PostEvents(uint32_t bits);
     void NoteBridgeActivity();  // 記一筆橋接用最後活動時間（設計 §3.3）
+    void NotifySessionEnded(SessionEndedReason reason);  // 看守二：收尾時經 ScreenLvAsync 投遞到 LVGL 執行緒
     void DispatchVoiceEvents();
     void StartSessionOnTask(bool enter_listening, uint32_t generation);
     void StopSessionOnTask();
@@ -146,6 +201,8 @@ private:
     ChatActivation activation_;           // 配置请求与绑定状态
     std::unique_ptr<Protocol> protocol_;  // 仅会话控制线程创建、访问及释放
     std::mutex error_mutex_;              // 保护网络回调交付的错误快照
+    std::mutex session_ended_mutex_;      // 保護看守二回呼（LVGL 執行緒註冊／註銷、語音任務投遞）
+    SessionEndedCallback session_ended_callback_;  // 看守二：橋接覆蓋頁開頁時註冊，關頁／BridgeReset() 時清掉
     std::string last_error_message_;
     uint32_t last_error_generation_ = 0;  // 错误所属会话
     void (*wake_)() = nullptr;            // 启动时绑定，运行期间不更换

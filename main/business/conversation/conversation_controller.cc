@@ -160,6 +160,38 @@ void ConversationController::NoteBridgeActivity() {
     last_activity_us_.store(esp_timer_get_time(), std::memory_order_release);
 }
 
+void ConversationController::SetSessionEndedCallback(SessionEndedCallback callback) {
+    std::lock_guard<std::mutex> lock(session_ended_mutex_);
+    session_ended_callback_ = std::move(callback);
+}
+
+// 看守二投遞（設計 §3.2）：業務層不可直接 include ui 層標頭（check_dependencies
+// 的 business_ui 規則無例外），故投遞走表現層埠
+// ConversationPresentation::PostSessionEnded()——實作在對話畫面側
+// （assistant_screen.cc），以 ScreenLvAsync 把原因帶到 LVGL 執行緒才呼叫
+// InvokeSessionEndedCallback()。投遞失敗即丟棄、不重試：看門 1 秒輪詢是
+// 底線（設計 §3.5 第 3 層）。
+void ConversationController::NotifySessionEnded(SessionEndedReason reason) {
+    {
+        std::lock_guard<std::mutex> lock(session_ended_mutex_);
+        if (!session_ended_callback_) {
+            return;  // 橋接未註冊（覆蓋頁沒開）：什麼都不做，看門仍為底線
+        }
+    }
+    ConversationPresentation::PostSessionEnded(reason);
+}
+
+void ConversationController::InvokeSessionEndedCallback(SessionEndedReason reason) {
+    SessionEndedCallback callback;
+    {
+        std::lock_guard<std::mutex> lock(session_ended_mutex_);
+        callback = session_ended_callback_;
+    }
+    if (callback) {
+        callback(reason);
+    }
+}
+
 void ConversationController::SwitchPerson(const std::string& person_id) {
     PersonStore::GetInstance().SelectCurrent(person_id);
     // 先收尾舊工作階段再啟新代次：DispatchVoiceEvents 依序處理 STOP→PREPARE，
@@ -533,6 +565,14 @@ void ConversationController::StopSessionOnTask() {
 
     // 须走 SetDeviceState，否则 PowerPolicy 仍停在 Connecting → NetActive 不断网
     SetDeviceState(kDeviceStateIdle);
+
+    // 看守二（設計 §3.2 (c)）：收尾位置——會話確實已結束（語音標誌已清、
+    // 音訊已釋放、協定已拆、裝置狀態已回 Idle）才通知；不是在 StopSession()
+    // 貼 MAIN_EVENT_STOP_VOICE 事件時。經 ScreenLvAsync 投遞到 LVGL 執行緒；
+    // 橋接收端冪等（重複投遞不重複轉態）。StopSessionOnTask 跑在語音任務
+    // 執行緒（DispatchVoiceEvents 經 TaskExecutor::Schedule 投遞；
+    // CloseForSystem() 亦由此函式收尾，故升級／重啟路徑同樣覆蓋）。
+    NotifySessionEnded(SessionEndedReason::kStoppedByDevice);
 }
 
 bool ConversationController::RejectUnactivatedListening() {

@@ -23,13 +23,15 @@
 //  - D4：BridgeContext 持有選取拷貝；接手點在 ApplyAskResult(voice) 成功
 //    分支、ClosePanel() 之前（book_reading_ai.cc）。
 //  - D5：答案快照拷貝自 flow（點〔看全文〕時一次快照，不引用）。
-//  - D2/D3：覆蓋頁專屬 1 秒看門計時器（隨面板生死，不常駐）＋
+//  - D2/D3：覆蓋頁專屬 1 秒看門計時器（隨面板生死，不常駐）。
+// 看守二（本檔後補，設計 §3.2）：ConversationController::SetSessionEndedCallback
+// ——會話結束（逾時／拜拜／斷線／主動離開）經 ScreenLvAsync 投遞到 LVGL
+// 執行緒，BridgeOnSessionEnded() 轉 S6；看守二與 1 秒看門互為備援（看門
+// 是底線，通知遺失時最多 1 秒後翻轉，§3.5 第 3 層）。
 // 第 3 項（本檔後補）：C4 會話狀態行（UX 評估建議 3、設計 §3.3）。
 // 看門每 1 秒更新狀態行＋〔回對話追問〕可用狀態；剩餘時間估算自
 // ConversationController::LastActivityUs()（第 1 項留空的
 // BridgeContext::last_activity_us 在此接上），拿不到時只顯示兩態。
-// 主動通知看守（SetSessionEndedCallback，§3.2 看守二）仍未做：
-// 1 秒輪詢是底線（§3.5 第 3 層），狀態翻轉最多落後 1 秒。
 // 估算歸零時不自行宣判死亡（權威檢查本 tick 已說活著，只退回不帶估算
 // 的「對話進行中」）；「確認對話狀態中…」的中間態不另顯示——
 // 看門每 tick 本來就重讀權威狀態，1 秒一閃的過渡文字在電子紙上只會徒增刷新。
@@ -61,6 +63,7 @@ static lv_obj_t* s_overlay_scroll = nullptr;         // 覆蓋頁可捲動正文
 static lv_obj_t* s_overlay_status_label = nullptr;   // 覆蓋頁會話狀態行（第 3 項）
 static lv_obj_t* s_overlay_ask_again_btn = nullptr;  // 覆蓋頁〔回對話追問〕鈕
 static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
+static bool s_session_ended = false;                 // 看守二：本覆蓋頁實例是否已轉 S6（冪等旗標）
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
 static lv_obj_t* s_ptt_hint_label = nullptr;         // 第 6 項：C2 常駐提示行（隨畫面生死）
 
@@ -122,6 +125,8 @@ static void OnWatchdogTick(lv_timer_t* timer) {
         return;
     }
     if (UpdateSessionStatusLine() == BridgeSessionState::kEnded) {
+        // 看守二冪等旗標：看門先轉 S6，後到的結束回呼即丟棄（不重複轉態）。
+        s_session_ended = true;
         StopWatchdog();
     }
 }
@@ -132,6 +137,48 @@ static void StartWatchdog() {
     if (s_watchdog_timer == nullptr) {
         ESP_LOGW(kBridgeLogTag, "watchdog timer create failed");
     }
+}
+
+// 看守二（設計 §3.2）：會話結束回呼的 LVGL 執行緒端。
+//
+// 本函式只在 LVGL 執行緒執行（控制器經 ScreenLvAsync 投遞，見
+// ConversationController::NotifySessionEnded），可直接碰 LVGL 物件與橋接字串。
+// 轉 S6 的條件（純函式 BridgeSessionEndedShouldTransition，主機可測）：
+// 覆蓋頁開著且本實例尚未轉 S6。覆蓋頁沒開（對話畫面自己的狀態列本來就會
+// 回到待命）或已是 S6（同一會話結束重複投遞：網路錯誤＋通道關閉、goodbye＋
+// 通道關閉、裝置端收尾＋通道關閉，皆為同一事件的多路到達）時什麼都不做——
+// 不重複轉態、不重複 Toast（本函式本來就不發 Toast）。
+// 注意：狀態行不經 UpdateSessionStatusLine() 重讀——通知到達時權威狀態
+// 可能尚未翻轉（例如網路錯誤先於通道關閉到達），重讀會把「對話已結束」
+// 蓋回「對話進行中」；直接寫既有結束字串。原因僅記 log：狀態行沿用既有
+// BOOK_AI_SESSION_ENDED_SHORT「對話已結束」，不新增三語字串（原因四種
+// 各需三語新字串＋缺字稽核，超出本項範圍；映射表見 conversation_controller.h）。
+void BridgeOnSessionEnded(SessionEndedReason reason) {
+    if (!BridgeSessionEndedShouldTransition(BridgeOverlayIsOpen(), s_session_ended)) {
+        return;
+    }
+    s_session_ended = true;
+    const char* reason_name = "unknown";
+    switch (reason) {
+        case SessionEndedReason::kTimeout:
+            reason_name = "timeout";
+            break;
+        case SessionEndedReason::kGoodbye:
+            reason_name = "goodbye";
+            break;
+        case SessionEndedReason::kDisconnected:
+            reason_name = "disconnected";
+            break;
+        case SessionEndedReason::kStoppedByDevice:
+            reason_name = "stopped-by-device";
+            break;
+    }
+    ESP_LOGI(kBridgeLogTag, "session ended: %s -> S6", reason_name);
+    if (s_overlay_status_label != nullptr && lv_obj_is_valid(s_overlay_status_label)) {
+        lv_label_set_text(s_overlay_status_label, LangString_BOOK_AI_SESSION_ENDED_SHORT);
+    }
+    SetAskAgainEnabled(false);
+    StopWatchdog();
 }
 
 // 覆蓋頁掛 LV_EVENT_DELETE 自清（89.35 同款）：只清面板指標與計時器，
@@ -154,6 +201,11 @@ static void AttachOverlayDeleteGuard() {
 // 只關覆蓋頁面板（不導覽、不清橋接）：〔回對話追問〕跳回同一會話用（§4.2）。
 static void CloseOverlayPanelOnly() {
     StopWatchdog();
+    // 看守二：覆蓋頁關了即註銷回呼（89.35 同類殘留不許重演）。投遞在途的
+    // 回呼不受註銷影響，但到達時 BridgeOverlayIsOpen() 已為 false，
+    // BridgeOnSessionEnded() 直接丟棄，不碰已刪面板。
+    ConversationController::GetInstance().SetSessionEndedCallback(nullptr);
+    s_session_ended = false;
     if (s_overlay_panel != nullptr && lv_obj_is_valid(s_overlay_panel)) {
         lv_obj_delete(s_overlay_panel);
         // DELETE guard 已歸空面板／捲動／按鈕指標。
@@ -201,6 +253,11 @@ bool BridgeIsReadingVoiceSession() {
 
 void BridgeReset() {
     StopWatchdog();
+    // 看守二：註銷回呼＋冪等旗標歸零。此處是最後防線：UNLOADED／離書路徑
+    // 面板經 DELETE guard 死亡，不經 CloseOverlayPanelOnly；無論哪條路徑
+    // 到這裡，回呼都不許殘留（否則下次開頁前投遞的結束通知會指到已清的橋接狀態）。
+    ConversationController::GetInstance().SetSessionEndedCallback(nullptr);
+    s_session_ended = false;
     s_ctx = BridgeContext{};
     // 〔看全文〕鈕物件隨對話畫面生死；此處只歸空快取指標，不刪物件。
     s_fulltext_btn = nullptr;
@@ -423,6 +480,13 @@ void BridgeOverlayOpen() {
     // 第 3 項：開頁先上漆一次狀態行＋〔回對話追問〕可用狀態（S6 開頁即變灰），
     // 再決定是否啟動看門——會話已結束（S6）即不啟動（已無需再查）。
     const bool overlay_alive = UpdateSessionStatusLine() != BridgeSessionState::kEnded;
+    // 看守二（設計 §3.2）：開頁即註冊會話結束回呼（S6 開頁亦註冊：無害，
+    // 投遞到達時冪等旗標已立，直接丟棄）；關頁／BridgeReset() 時註銷（見
+    // CloseOverlayPanelOnly／BridgeReset）。註冊的 lambda 不捕獲任何物件，
+    // 只調靜態橋接函式，故殘留回呼也不會懸空（防線在註銷，不在捕獲）。
+    s_session_ended = !overlay_alive;
+    ConversationController::GetInstance().SetSessionEndedCallback(
+        [](SessionEndedReason reason) { BridgeOnSessionEnded(reason); });
     if (overlay_alive) {
         StartWatchdog();
     }

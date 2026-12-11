@@ -819,6 +819,23 @@ bool ConversationPresentation::Dispatch(void (*callback)(void*), bool urgent) {
     return urgent ? ScreenLvAsyncUrgent(callback) : ScreenLvAsync(callback);
 }
 
+void ConversationPresentation::PostSessionEnded(SessionEndedReason reason) {
+    // 看守二（設計 §3.2）：原因以 user_data 指針寬度帶過去，不堆上配置
+    // （對照 BeginPhotoListening 的寫法）；trampoline 在 LVGL 執行緒把
+    // 原因交回控制器，由其讀取當下註冊的回呼並呼叫（已註銷即丟棄）。
+    auto trampoline = [](void* value) {
+        ConversationController::GetInstance().InvokeSessionEndedCallback(
+            static_cast<SessionEndedReason>(reinterpret_cast<uintptr_t>(value)));
+    };
+    void* payload = reinterpret_cast<void*>(static_cast<uintptr_t>(reason));
+    if (ScreenLvAsyncUrgent(trampoline, payload)) {
+        return;
+    }
+    if (!ScreenLvAsync(trampoline, payload)) {
+        ESP_LOGW(TAG, "session-ended notify dropped: LVGL queue full; watchdog backstop applies");
+    }
+}
+
 bool ConversationPresentation::IsBootHeld() {
     return BootKey_IsHeld();
 }

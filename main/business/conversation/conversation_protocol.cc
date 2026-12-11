@@ -105,6 +105,13 @@ void ConversationController::EnsureProtocolReady() {
             last_error_generation_ = generation;
         }
         PostEvents(MAIN_EVENT_ERROR);
+        // 看守二（設計 §3.2 (b)）：網路錯誤視為會話結束（設計 U9：斷線即
+        // 轉 S6，不自動重連）。只在裝置仍認為會話活著時發：裝置端收尾中
+        // （StopSessionOnTask 已清 IsVoiceActive）不發，收尾的
+        // kStoppedByDevice 才是正確原因。
+        if (SystemState::GetInstance().IsVoiceActive()) {
+            NotifySessionEnded(SessionEndedReason::kDisconnected);
+        }
     });
     protocol_->OnIncomingAudio([this, current_session](std::unique_ptr<AudioStreamPacket> packet) {
         if (current_session() && SystemState::GetInstance().Device() == kDeviceStateSpeaking &&
@@ -129,11 +136,33 @@ void ConversationController::EnsureProtocolReady() {
                 session->server_sample_rate(), codec->output_sample_rate());
         }
     });
+    protocol_->OnServerGoodbye([this, current_session]() {
+        // 看守二（設計 §3.2 (a) 之 goodbye）：收到伺服器 goodbye 即為會話
+        // 結束，原因 kGoodbye。MQTT 在收到 goodbye 後隨即關通道，隨後的
+        // OnAudioChannelClosed 還會發一次 kDisconnected，橋接收端冪等
+        // （先到的 kGoodbye 勝出）。只在裝置仍認為會話活著時發（收尾中的
+        // 裝置端關通道不適用，見 OnAudioChannelClosed 守門）。
+        if (!current_session() || !SystemState::GetInstance().IsVoiceActive()) {
+            return;
+        }
+        NotifySessionEnded(SessionEndedReason::kGoodbye);
+    });
     protocol_->OnAudioChannelClosed([this, current_session]() {
         // 橋接鏡像（§3.4）：通道關了即視為會話結束（不斷線重建，由橋接
         // 看門／權威檢查接手）；伺服器端 150 秒閒置／拜拜都走這裡。
         audio_channel_open_.store(false, std::memory_order_release);
         PowerPolicy::GetInstance().Release(PowerNeed::AudioSession);
+        // 看守二（設計 §3.2 (a)）：通道關閉＝會話結束，原因 kDisconnected
+        // （原因映射表見 conversation_controller.h：150 秒閒置關閉若未送
+        // goodbye 也落在這裡，裝置唯一可觀測的是「通道關了」，不推測為逾時；
+        // 有 goodbye 時 kGoodbye 已先發，這裡是重複投遞、橋接冪等丟棄）。
+        // 守門（兩道，缺一不可）：current_session() 已失效（已離頁／待機）
+        // 時覆蓋頁已不在，通知無人接收；IsVoiceActive() 已清時表示裝置端
+        // 主動收尾（StopSessionOnTask／TeardownProtocol）正在關通道，收尾
+        // 的 kStoppedByDevice 才是正確原因，此處不發。
+        if (current_session() && SystemState::GetInstance().IsVoiceActive()) {
+            NotifySessionEnded(SessionEndedReason::kDisconnected);
+        }
         auto after = [this, current_session]() {
             if (!current_session()) {
                 return;
