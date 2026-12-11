@@ -34,6 +34,10 @@
 //  - §9：BridgeReset() 冪等，掛在 ReleaseReaderSessionForLeave() 與
 //    對話畫面 UNLOADED；DELETE guard 只清面板指標與計時器，不清字串。
 //  - 第 7 項未定案前，關頁走 §8 選項 (a)（關頁＝結束本輪），不加 Toast。
+// 第 4 項（本檔後補）：覆蓋頁〔存成備註〕存完留頁（R9／R10，見
+// OnSaveAnswerAsNote）：寫盤成功不 ClosePanel，只 Toast「已存成備註」；
+// 失敗留頁、提示沿用 ApplyNoteSave 現有機制；BridgeContext 與看門不動。
+// 文字問答案頁維持「寫完關頁」（U6，待 Abel 定案）。
 // 第 2 項（本檔後補）：C4 頂部「你的問題」行——問題文字與答案同一路徑、
 // 同一次快照自 flow 取用（Assistant_SnapshotLatestQuestion，D5）；
 // 拿不到時該行省略，不拿選取文字冒充。
@@ -233,9 +237,20 @@ static void OnAskAgain() {
     CloseOverlayPanelOnly();
 }
 
-// 〔存成備註〕：本項沿用現行「寫完關頁」行為（改留頁是第 4 項）。
-// SaveAiAnswer 進背景寫盤前已把範圍／摘錄／答案拷貝進自有 entry，
-// 隨後 BridgeCloseOverlay() 清橋接是安全的。
+// 〔存成備註〕（第 4 項，R9／R10）：存完留在覆蓋頁，不關頁。
+// 寫盤走現成 BookNoteEditorSaveAiAnswer() 背景任務；完成回呼只 Toast，
+// 不碰橋接狀態——成功 → Toast「已存成備註」；失敗 → 什麼都不做，
+// 失敗提示沿用 ApplyNoteSave 的現有機制（錯誤字串／BOOK_SEL_SAVE_FAILED），
+// 不另發明。BridgeContext（選取／答案／看門計時器）一律不動：答案文字
+// 還在、〔再問〕變灰／可用照看門邏輯繼續走、1 秒看門繼續跑、選取不清除，
+// 存完可繼續追問、可重複存（同範圍 Update），不用重選。
+// 註：ApplyNoteSave 成功時會先 Toast 一次 BOOK_SEL_NOTE_SAVED（「備註已
+// 儲存」），隨後才呼叫本回呼；ScreenShowToast 會立刻刪掉舊 Toast 再建新
+// 的，兩次呼叫在同一個 LVGL 任務處理內、尚未刷新電子紙，使用者實際只
+// 看到「已存成備註」。回呼不碰任何面板／計時器／BridgeContext——寫盤完成
+// 時使用者可能已關頁（Toast 掛在 lv_layer_top，全域有效）。
+// 文字問答案頁的〔存成備註〕一律不改（維持「寫完關頁」，見
+// book_reading_ai.cc OnSaveAnswerAsNote；是否一起改是 U6，待 Abel 定案）。
 static void OnSaveAnswerAsNote() {
     if (!s_ctx.has_sel_range || s_ctx.answer.empty()) {
         return;
@@ -243,8 +258,12 @@ static void OnSaveAnswerAsNote() {
     const BookSourceRange range = s_ctx.sel_range;
     const std::string excerpt = s_ctx.scope_text;
     const std::string answer = s_ctx.answer;
-    BookNoteEditorSaveAiAnswer(range, excerpt, answer);
-    BridgeCloseOverlay();
+    BookNoteEditorSaveAiAnswer(range, excerpt, answer, [](bool ok) {
+        if (!ok) {
+            return;
+        }
+        ScreenShowToast(LangString_BOOK_AI_NOTE_SAVED);
+    });
 }
 
 void BridgeOverlayOpen() {

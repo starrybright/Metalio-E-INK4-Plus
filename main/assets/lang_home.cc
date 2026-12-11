@@ -250,6 +250,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_SEL_NOTE_GOTO, "前往该页", "Go to page", "前往該頁") \
     X(BOOK_SEL_NOTE_PLACEHOLDER, "输入备注", "Write a note", "輸入備註") \
     X(BOOK_AI_SAVE_NOTE, "存成备注", "Save as note", "存成備註") \
+    X(BOOK_AI_NOTE_SAVED, "已存成备注", "Saved as note", "已存成備註") \
     X(BOOK_AI_VIEW_FULL, "看全文", "View full text", "看全文") \
     X(BOOK_AI_ASK_AGAIN, "再问", "Ask again", "再問") \
     X(BOOK_AI_YOUR_QUESTION, "你的问题：", "Your question: ", "你的問題：") \
