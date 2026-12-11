@@ -260,6 +260,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_SESSION_ALIVE_MIN_FMT, "对话进行中（约 %d 分钟后结束）", "Conversation in progress (ends in about %d min)", "對話進行中（約 %d 分鐘後結束）") \
     X(BOOK_AI_SESSION_ALIVE_SEC_FMT, "对话进行中（约 %d 秒后结束）", "Conversation in progress (ends in about %d sec)", "對話進行中（約 %d 秒後結束）") \
     X(BOOK_AI_NO_ANSWER_TEXT, "尚未收到答案文字", "No answer text yet", "尚未收到答案文字") \
+    X(BOOK_AI_HOLD_TO_TALK_HINT, "按住不放，说完再放开", "Hold down while you speak, release when done", "按住不放，說完再放開") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \

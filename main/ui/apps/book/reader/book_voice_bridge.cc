@@ -5,6 +5,8 @@
 #include <lvgl.h>
 #include "assets/lang_reader.h"
 #include "business/conversation/conversation_controller.h"
+#include "business/conversation/conversation_presentation.h"
+#include "sysmgmt/system_state.h"
 #include "ui/apps/assistant/assistant_flow.h"
 #include "ui/apps/assistant/assistant_screen.h"
 #include "ui/apps/book/reader/book_note_editor.h"
@@ -57,6 +59,7 @@ static lv_obj_t* s_overlay_status_label = nullptr;   // 覆蓋頁會話狀態行
 static lv_obj_t* s_overlay_ask_again_btn = nullptr;  // 覆蓋頁〔再問〕鈕
 static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
+static lv_obj_t* s_ptt_hint_label = nullptr;         // 第 6 項：C2 常駐提示行（隨畫面生死）
 
 static void StopWatchdog() {
     if (s_watchdog_timer != nullptr) {
@@ -156,6 +159,8 @@ static void CloseOverlayPanelOnly() {
     s_overlay_scroll = nullptr;
     s_overlay_status_label = nullptr;
     s_overlay_ask_again_btn = nullptr;
+    // 第 6 項：覆蓋頁關了（〔再問〕跳回同一會話），提示行依目前狀態重新出現。
+    BridgeRefreshPttHoldHint();
 }
 
 void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, const std::string& scope_text,
@@ -169,6 +174,9 @@ void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, co
         next.scope_text = scope_text;
         next.book_title = book_title;
         next.person_id = person_id;
+        // 第 6 項：立旗——本輪是閱讀語音問會話，C2 提示行在對話畫面聆聽／
+        // 待命時出現；一般語音對話不經此接手，旗標維持 false。
+        next.reading_voice_session = true;
         s_ctx = std::move(next);
     } catch (...) {
         ESP_LOGE(kBridgeLogTag, "capture failed: out of memory, selection dropped");
@@ -184,11 +192,17 @@ bool BridgeReadAloudPlaying() {
     return s_ctx.read_aloud_playing;
 }
 
+bool BridgeIsReadingVoiceSession() {
+    return s_ctx.reading_voice_session;
+}
+
 void BridgeReset() {
     StopWatchdog();
     s_ctx = BridgeContext{};
     // 〔看全文〕鈕物件隨對話畫面生死；此處只歸空快取指標，不刪物件。
     s_fulltext_btn = nullptr;
+    // 第 6 項：提示行同款——物件隨對話畫面生死，只歸空快取指標。
+    s_ptt_hint_label = nullptr;
 }
 
 bool BridgeOverlayIsOpen() {
@@ -488,5 +502,53 @@ void BridgeRefreshFullTextButton() {
         lv_obj_move_foreground(s_fulltext_btn);
     } else {
         lv_obj_add_flag(s_fulltext_btn, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+// 第 6 項：C2 常駐提示行——「按住不放，說完再放開」。
+// 版面（與〔看全文〕鈕同一組 body_bottom 座標，見 book_voice_bridge.h）：
+// 〔看全文〕鈕帶頂緣在 body_bottom - 60；提示行高 32px、底緣在鈕帶頂緣
+// 之上 8px（y = body_bottom - 100），全幅置中；不透明底色蓋住身後一行
+// 字幕文字，電子紙黑白可讀；不攔截觸控（CLICKABLE 已清），點按落到下方
+// 的 page_hit 翻頁層，不影響翻頁與 PTT 熱區。
+void BridgeAttachPttHoldHint(lv_obj_t* scr, lv_coord_t body_bottom) {
+    if (scr == nullptr || !lv_obj_is_valid(scr)) {
+        return;
+    }
+    if (s_ptt_hint_label != nullptr && lv_obj_is_valid(s_ptt_hint_label)) {
+        return;
+    }
+    auto* hint = lv_label_create(scr);
+    lv_obj_set_size(hint, LV_HOR_RES, UiSy(32));
+    lv_obj_set_pos(hint, 0, body_bottom - UiSy(68) - UiSy(32));
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(hint, UiFont(), 0);
+    lv_obj_set_style_text_color(hint, UiColorForeground(), 0);
+    lv_obj_set_style_bg_color(hint, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(hint, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(hint, 0, 0);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(hint, LangString_BOOK_AI_HOLD_TO_TALK_HINT);
+    lv_obj_clear_flag(hint, LV_OBJ_FLAG_CLICKABLE);  // 不攔截觸控，點按落到 page_hit
+    lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);  // 初始隱藏；由刷新函式決定
+    s_ptt_hint_label = hint;
+}
+
+void BridgeRefreshPttHoldHint() {
+    if (s_ptt_hint_label == nullptr || !lv_obj_is_valid(s_ptt_hint_label)) {
+        return;
+    }
+    if (!ConversationPresentation::IsActive()) {
+        lv_obj_add_flag(s_ptt_hint_label, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    const auto device = SystemState::GetInstance().Device();
+    const bool show = BridgeShowPttHoldHint(BridgeIsReadingVoiceSession(), BridgeOverlayIsOpen(),
+                                            device == kDeviceStateListening, device == kDeviceStateIdle);
+    if (show) {
+        lv_obj_remove_flag(s_ptt_hint_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_ptt_hint_label);
+    } else {
+        lv_obj_add_flag(s_ptt_hint_label, LV_OBJ_FLAG_HIDDEN);
     }
 }

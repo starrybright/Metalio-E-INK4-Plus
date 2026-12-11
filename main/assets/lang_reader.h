@@ -94,6 +94,7 @@ extern const char* LangString_BOOK_AI_SESSION_ENDED_SHORT;
 extern const char* LangString_BOOK_AI_SESSION_ALIVE_MIN_FMT;
 extern const char* LangString_BOOK_AI_SESSION_ALIVE_SEC_FMT;
 extern const char* LangString_BOOK_AI_NO_ANSWER_TEXT;
+extern const char* LangString_BOOK_AI_HOLD_TO_TALK_HINT;
 extern const char* LangString_BOOK_DURATION_HM_FMT;
 extern const char* LangString_BOOK_READING_PROGRESS;
 extern const char* LangString_BOOK_CHAPTER_PREV;

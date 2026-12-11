@@ -269,6 +269,20 @@ int main() {
     Check("readaloud gate playing shows stop", BridgeShowReadAloudStopButton(true));
     Check("readaloud gate stopped hides again", !BridgeShowReadAloudStopButton(false));
 
+    // 第 6 項：C2 常駐提示行顯示判斷（BridgeShowPttHoldHint）。
+    // 閱讀語音問會話的聆聽（S3）／待命等待說話（S7）時顯示；播音中不顯示
+    // （參數皆 false＝非聆聽非待命）；一般語音對話不立旗→不顯示；
+    // 覆蓋頁開著時不顯示（覆蓋頁是閱讀狀態、PTT 已停用）。
+    auto Hint = [](bool reading, bool overlay, bool listening, bool idle) {
+        return BridgeShowPttHoldHint(reading, overlay, listening, idle);
+    };
+    Check("hint reading listening shows", Hint(true, false, true, false));
+    Check("hint reading idle-waiting shows", Hint(true, false, false, true));
+    Check("hint reading speaking hides", !Hint(true, false, false, false));
+    Check("hint general conversation hidden", !Hint(false, false, true, false));
+    Check("hint general idle hidden", !Hint(false, false, false, true));
+    Check("hint overlay open hides", !Hint(true, true, true, false));
+
     std::printf("bridge snapshot: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

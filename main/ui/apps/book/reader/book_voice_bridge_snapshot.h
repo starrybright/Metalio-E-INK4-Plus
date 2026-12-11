@@ -99,6 +99,32 @@ inline std::string BridgeSessionStatusText(bool alive, int64_t last_activity_us,
  * 播放結束回呼呼叫 BridgeSetReadAloudPlaying(false) 後重建／隱藏該鈕；
  * 文字問答案頁（book_reading_ai.cc ApplyAskResult）同閘門。
  */
+/**
+ * @brief 第 6 項：C2 常駐提示行顯示判斷（UX 評估建議 6、設計 §2.1 S3／S7）。
+ *
+ * 純函式，主機可測；唯一顯示條件是「本輪是閱讀語音問會話，且覆蓋頁沒開，
+ * 且裝置正處於可按住說話的狀態」：
+ *  - 閱讀語音問會話（reading_voice_session）：BridgeCaptureFromReadingAi()
+ *    在 S2 成功接手時立旗（BridgeContext::reading_voice_session），
+ *    BridgeReset() 歸零。一般語音對話（首頁／其他入口進對話畫面）從不立旗，
+ *    提示行不出現——對話畫面的聆聽 UI 雖共用，提示行只掛在閱讀問 AI 的會話上。
+ *  - 聆聽中（is_listening，S3）或待命等待說話（is_idle，S7）時顯示：
+ *    常駐＝只要處於這兩個狀態就顯示，不是 Toast。播音中（S4）與連線中不顯示——
+ *    播音時使用者該聽答案、不是按住說話；連線中按住尚未生效（已有
+ *    ASSISTANT_CONNECTING_HOLD 的 Toast 管那一段）。
+ *  - 覆蓋頁開著時不顯示：覆蓋頁是閱讀狀態、PTT 已停用（設計 §2.4），
+ *    且全屏面板本來就蓋住提示行。
+ * 放開後提示行不消失（Idle 仍屬「等待說話」）：播音開始才隱藏，播完回
+ * 待命又出現；實機重測卡按此寫明。
+ */
+inline bool BridgeShowPttHoldHint(bool reading_voice_session, bool overlay_open, bool is_listening,
+                                  bool is_idle) {
+    if (!reading_voice_session || overlay_open) {
+        return false;
+    }
+    return is_listening || is_idle;
+}
+
 inline bool BridgeShowReadAloudStopButton(bool read_aloud_playing) {
     return read_aloud_playing;
 }

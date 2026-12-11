@@ -637,6 +637,10 @@ lv_obj_t* AssistantScreen::Create() {
     // 有答案 turn 時才顯示）。放最後建立並抬到最前景，避免被 page_hit／
     // PTT 熱區／綁定面板蓋住；正文底緣 = VER - FooterH - PageIndH。
     BridgeAttachFullTextButton(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
+    // 89.36 第 6 項：C2 常駐提示行「按住不放，說完再放開」（正文區底部、
+    // 〔看全文〕鈕帶之上 8px，全幅一行；初始隱藏，只在閱讀語音問會話的
+    // 聆聽／待命時由 PTT 同步點刷新顯示，一般語音對話不出現）。
+    BridgeAttachPttHoldHint(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
     FirmwareMemoryCheckpoint("assistant-screen-ready");
     return scr;
 }

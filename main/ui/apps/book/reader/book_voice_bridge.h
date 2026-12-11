@@ -46,6 +46,14 @@ struct BridgeContext {
     // 0 表示拿不到（控制器尚未記錄），狀態行顯示不帶估算的「對話進行中」。
     // BridgeReset() 歸零。
     int64_t last_activity_us = 0;
+    // 第 6 項：本輪是否為閱讀語音問會話（C2 提示行的出現條件，見
+    // BridgeIsReadingVoiceSession）。只由 BridgeCaptureFromReadingAi()
+    // 在 S2 成功接手時立旗；BridgeReset()（UNLOADED／關覆蓋頁／待機）
+    // 以全新 BridgeContext{} 覆寫歸零。一般語音對話從不立旗，提示行不出現。
+    // 注意：AI 鍵長按自閱讀頁直開對話（RequestOpenAssistantFromBook，不經
+    // S2、不送上下文）不立旗——該路徑不在 C 流程內，提示行不出現（已知邊界，
+    // 見實機重測卡 §12）。
+    bool reading_voice_session = false;
     bool overlay_open = false;
     // 第 5 項：朗讀播放狀態閘門（UX 評估建議 5）。預設 false＝朗讀後端未完成
     // ＝C4 覆蓋頁與文字問答案頁皆不出現〔朗讀〕／〔停止播音〕鈕（查證：
@@ -76,6 +84,33 @@ void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, co
  * 播完／停播傳 false（鈕隱藏）。BridgeReset() 歸零。
  */
 void BridgeSetReadAloudPlaying(bool playing);
+
+/** @brief 第 6 項：本輪是否為閱讀語音問會話（C2 提示行的出現條件） */
+bool BridgeIsReadingVoiceSession();
+
+/**
+ * @brief 第 6 項：在對話畫面建立 C2 常駐提示行（AssistantScreen::Create
+ * 末尾、〔看全文〕鈕之後呼叫）。
+ *
+ * 位置：正文區底部、〔看全文〕鈕帶（body_bottom 上 8～60px）之上 8px，
+ * 全幅一行置中；底緣高於 PTT 熱區頂緣（VER - 68）約 92px，不蓋 PTT 熱區、
+ * 不被它吃掉；不透明底色蓋住身後一行字幕文字，電子紙黑白可讀。
+ * 初始隱藏；由 BridgeRefreshPttHoldHint() 依 BridgeShowPttHoldHint()
+ * 顯示／隱藏。防重：已建立即返回。不攔截觸控（CLICKABLE 已清），點按落到
+ * 下方的 page_hit 翻頁層。
+ */
+void BridgeAttachPttHoldHint(lv_obj_t* scr, lv_coord_t body_bottom);
+
+/**
+ * @brief 第 6 項：依目前狀態顯示／隱藏 C2 常駐提示行。
+ *
+ * 唯一呼叫點是對話畫面 PTT 同步（AsyncSyncPttOverlay）：裝置狀態每次翻轉
+ * （聆聽／播音／待命／連線中）都會經 UiPresentConversationState →
+ * SyncPttOverlay 走到該同步點，故本函式不需另掛計時器或狀態回呼。
+ * 〔再問〕跳回（CloseOverlayPanelOnly）後亦呼叫一次（覆蓋頁關了，提示行
+ * 依狀態重新出現）。提示行物件無效（畫面已卸載）時為 no-op。
+ */
+void BridgeRefreshPttHoldHint();
 
 /** @brief 第 5 項：讀取朗讀播放狀態閘門（見 BridgeSetReadAloudPlaying） */
 bool BridgeReadAloudPlaying();
