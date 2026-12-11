@@ -257,6 +257,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_SESSION_ENDED, "对话已结束，请回书本重新提问", "Conversation ended. Go back to the book to ask again.", "對話已結束，請回書本重新提問") \
     X(BOOK_AI_SESSION_ALIVE, "对话进行中", "Conversation in progress", "對話進行中") \
     X(BOOK_AI_SESSION_ENDED_SHORT, "对话已结束", "Conversation ended", "對話已結束") \
+    X(BOOK_AI_BACK_TO_BOOK_ENDED, "已回书本，对话已结束", "Back to the book. Conversation ended.", "已回書本，對話已結束") \
     X(BOOK_AI_SESSION_ALIVE_MIN_FMT, "对话进行中（约 %d 分钟后结束）", "Conversation in progress (ends in about %d min)", "對話進行中（約 %d 分鐘後結束）") \
     X(BOOK_AI_SESSION_ALIVE_SEC_FMT, "对话进行中（约 %d 秒后结束）", "Conversation in progress (ends in about %d sec)", "對話進行中（約 %d 秒後結束）") \
     X(BOOK_AI_NO_ANSWER_TEXT, "尚未收到答案文字", "No answer text yet", "尚未收到答案文字") \

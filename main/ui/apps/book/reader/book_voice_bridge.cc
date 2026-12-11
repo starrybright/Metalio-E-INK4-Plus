@@ -35,7 +35,10 @@
 // 看門每 tick 本來就重讀權威狀態，1 秒一閃的過渡文字在電子紙上只會徒增刷新。
 //  - §9：BridgeReset() 冪等，掛在 ReleaseReaderSessionForLeave() 與
 //    對話畫面 UNLOADED；DELETE guard 只清面板指標與計時器，不清字串。
-//  - 第 7 項未定案前，關頁走 §8 選項 (a)（關頁＝結束本輪），不加 Toast。
+//  - 第 7 項（Abel 2026-12-11 10:04 定案 (a)，UX 評估建議 7）：關頁走
+//    §8 選項 (a)（關頁＝結束本輪），關頁時 Toast「已回書本，對話已結束」
+//    （新字串 BOOK_AI_BACK_TO_BOOK_ENDED）；唯一觸發點是 BridgeCloseOverlay()
+//    （〔關閉〕鈕＋第一次返回皆匯入此處），待機與文字問關頁不誤發。
 // 第 4 項（本檔後補）：覆蓋頁〔存成備註〕存完留頁（R9／R10，見
 // OnSaveAnswerAsNote）：寫盤成功不 ClosePanel，只 Toast「已存成備註」；
 // 失敗留頁、提示沿用 ApplyNoteSave 現有機制；BridgeContext 與看門不動。
@@ -431,6 +434,12 @@ void BridgeCloseOverlay() {
     }
     CloseOverlayPanelOnly();
     BridgeReset();
+    // 第 7 項（Abel 2026-12-11 10:04 定案 (a)，UX 評估建議 7）：關頁＝結束
+    // 本輪，Toast 事後告知「已回書本，對話已結束」。Toast 掛在 lv_layer_top，
+    // 全域有效，導覽後仍顯示 3 秒；放在 ScreenNavigateBack() 之前發，導覽
+    // 不論同步／非同步都看得到。待機（BridgeCloseOverlayForStandby）與文字
+    // 問答案頁關頁不走這裡，不會誤發。
+    ScreenShowToast(LangString_BOOK_AI_BACK_TO_BOOK_ENDED);
     ScreenNavigateBack();  // UNLOADED → StopSession()，結束會話回閱讀頁
 }
 

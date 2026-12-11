@@ -15,7 +15,12 @@
 // ＋ LV_STATE_DISABLED，點了無效且看得出無效）；剩餘時間估算自
 // ConversationController::LastActivityUs()（設計 §3.3），拿不到時只顯示
 // 兩態。點〔回對話追問〕的權威檢查＋Toast 仍為第二道防線。
-// 不做：第 7 項關頁 Toast。
+// 第 7 項（本檔後補，Abel 2026-12-11 10:04 定案 (a)）：關覆蓋頁時 Toast
+// 「已回書本，對話已結束」（新字串 BOOK_AI_BACK_TO_BOOK_ENDED，三語）。
+// 唯一觸發點是 BridgeCloseOverlay()（〔關閉〕鈕＋第一次返回皆匯入此處）；
+// 對話隨既有收尾結束（BridgeReset()＋ScreenNavigateBack()→UNLOADED→
+// StopSession()），不新增常駐狀態、不做 (b) 的會話保留／「回到對話」入口。
+// 待機（BridgeCloseOverlayForStandby）與文字問答案頁關頁不走這裡，不誤發。
 // 第 8 項（本檔後補）：覆蓋頁追問鈕改名〔回對話追問〕（舊名〔再問〕，UX 評估
 // 建議 8）。只改顯示文字與相關註解：語言字串 BOOK_AI_ASK_AGAIN 三語皆改
 // （繁「回對話追問」／簡「回对话追问」／英 "Back to chat"）；變灰邏輯、
@@ -146,9 +151,11 @@ bool BridgeOverlayIsOpen();
 void BridgeOverlayOpen();
 
 /**
- * @brief 覆蓋頁〔關閉〕／第一次返回（選項 (a) 預設語意，§8.1）：
- * 停看門計時器 → 刪面板 → BridgeReset() → ScreenNavigateBack()
- * 回閱讀頁（UNLOADED → StopSession() 結束會話）。不加 Toast（第 7 項）。
+ * @brief 覆蓋頁〔關閉〕／第一次返回（選項 (a) 語意，§8.1；第 7 項）：
+ * 停看門計時器 → 刪面板 → BridgeReset() → Toast「已回書本，對話已結束」
+ * → ScreenNavigateBack() 回閱讀頁（UNLOADED → StopSession() 結束會話）。
+ * 唯一關頁 Toast 觸發點：〔關閉〕鈕與第一次返回（vk_home／頂端 vk_prev，
+ * 兩條 key handler）皆匯入此函式；待機與文字問答案頁關頁不走這裡。
  */
 void BridgeCloseOverlay();
 
