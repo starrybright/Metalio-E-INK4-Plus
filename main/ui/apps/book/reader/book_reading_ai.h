@@ -50,7 +50,8 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
 void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines);
 
 /**
- * @brief 翻譯語言選單開著時，返回鍵先關選單回問題頁（B 語意分層）。
- * @return true＝已消費（選單已關）；false＝選單未開，照常關面板。
+ * @brief 返回鍵關閉分層（與〔關閉〕鈕一致）：翻譯選單開著先關選單；
+ * 答案頁先回問題頁；問題頁回 false 由呼叫端關面板離開。
+ * @return true＝已消費；false＝問題頁，照常關面板。
  */
 bool BookReadingAiHandleBackKey();

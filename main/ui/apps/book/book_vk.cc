@@ -87,12 +87,14 @@ static bool CancelBookBatchForKey(const char* key) {
     return false;
 }
 
-// B 語意（89.35）：問 AI／備註覆蓋頁開著時，返回鍵（vk_prev／vk_home）第一次
-// 先關面板、吃掉這次按鍵，不翻頁、不離開閱讀器；面板關了，下一次返回才走
-// 原本的離開流程。語音問答進行中、答案頁、問題頁一視同仁，關面板時進行中
-// 的提問一併停掉（BookReadingAiClose 停輪詢、清 s_busy、刪面板）。
-// 備註編輯器〔問 AI〕後兩面板可堆疊（問 AI 在上、編輯器在下）：
-// 第一下關問 AI 回編輯器，第二下關編輯器回閱讀頁。
+// B 語意（89.35）＋關閉分層（Abel 2026-12-11 定案 A）：問 AI／備註
+// 覆蓋頁開著時，返回鍵（vk_prev／vk_home）逐層退：翻譯選單→問題頁、
+// 答案頁→問題頁、問題頁→關面板（吃掉按鍵，不翻頁、不離開閱讀器），
+// 面板關了下一次返回才走原本離開流程。與〔關閉〕鈕分層一致。
+// 語音問答進行中關面板時，進行中的提問一併停掉（BookReadingAiClose
+// 停輪詢、清 s_busy、刪面板）。備註編輯器〔問 AI〕後兩面板可堆疊
+// （問 AI 在上、編輯器在下）：問題頁返回關問 AI 回編輯器，再一下
+// 關編輯器回閱讀頁。
 static bool CloseTopReaderPanelForBackKey() {
     if (BookReadingAiHandleBackKey()) {
         return true;  // 翻譯語言選單開著：先關選單回問題頁

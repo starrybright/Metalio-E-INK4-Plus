@@ -46,8 +46,11 @@ static lv_obj_t* s_quick_row = nullptr;   // 問題頁快捷列（翻譯選單�
 static lv_obj_t* s_lang_card = nullptr;   // 翻譯目標語言選單卡（read_scr 子物件，浮在面板與鍵盤之上）
 static lv_obj_t* s_lang_catcher = nullptr;  // 選單外點按收起的透明全屏攔截層（卡片之下）
 static int s_last_translate_lang = -1;    // 上次選的目標語言索引（僅記憶體，-1＝未選過）
+static bool s_on_answer_page = false;    // 目前顯示答案頁（關閉分層：答案頁關閉先回問題頁）
+static std::string s_custom_question;    // 自訂問題輸入內容（答案頁回問題頁時保留可再問）
 
 static void OpenPanel();
+static void BackToQuestionPage();  // 答案頁關閉／返回：回問題頁（定義在 OpenPanel 後）
 static void DeleteKeyboardLayer();  // 第 7 項：刪鍵盤全屏層（定義在 AttachPanelDeleteGuard 後）
 static void CloseTranslateLangCard();  // 翻譯選單收起（定義在翻譯選單段）
 
@@ -79,6 +82,8 @@ static void ClosePanel() {
     s_sel_range = BookSourceRange{};
     s_has_sel_range = false;
     s_last_answer.clear();
+    s_on_answer_page = false;
+    s_custom_question.clear();
     RequestRenderReaderPage();  // 回到原頁，頁面位置不變
 }
 
@@ -184,6 +189,8 @@ static void ClearStalePanel() {
         s_sel_range = BookSourceRange{};
         s_has_sel_range = false;
         s_last_answer.clear();
+        s_on_answer_page = false;
+        s_custom_question.clear();
     } else if (s_panel == nullptr && s_keyboard_layer != nullptr) {
         // 第 7 項：面板已不在、鍵盤層孤兒（例如上輪異常路徑），一併清掉。
         DeleteKeyboardLayer();
@@ -203,7 +210,7 @@ static void ClearStalePanel() {
  * 寫盤走 BookNoteEditorSaveAiAnswer() 背景任務；成功 → Toast「已存成備註」；
  * 失敗 → 什麼都不做，失敗提示沿用 ApplyNoteSave 的現有機制（錯誤字串／
  * BOOK_SEL_SAVE_FAILED）。不碰面板／選取：答案文字還在、可重複存（同範圍
- * Update）、第一次返回仍關面板（B 語意不變）。
+ * Update）、關閉分層下按關閉回問題頁可再問。
  * 註：ApplyNoteSave 成功時會先 Toast 一次 BOOK_SEL_NOTE_SAVED（「備註已
  * 儲存」），隨後才呼叫本回呼；ScreenShowToast 會立刻刪掉舊 Toast 再建新
  * 的，兩次呼叫在同一個 LVGL 任務處理內、尚未刷新電子紙，使用者實際只
@@ -398,12 +405,20 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     const std::string answer = request->answer;
     s_last_answer = answer;
     SetBusy(false, "");
+    // 關閉分層（Abel 2026-12-11 定案 A）：答案頁關閉先回問題頁再問，
+    // 自訂問題輸入內容先保存，回問題頁還原（可改字再送或換快捷問）。
+    if (s_textarea != nullptr && lv_obj_is_valid(s_textarea)) {
+        const char* typed = lv_textarea_get_text(s_textarea);
+        s_custom_question = typed != nullptr ? typed : "";
+    }
     // 第 7 項：答案頁沒有鍵盤，問題頁的鍵盤層須先刪，否則殘留蓋住答案頁。
     DeleteKeyboardLayer();
     if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
         lv_obj_delete(s_panel);
     }
-    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = nullptr;
+    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
+        s_lang_card = nullptr;
+    s_on_answer_page = true;
     auto& st = Book_State();
     if (st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
         return;
@@ -471,7 +486,10 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
         save_note = AiButton(row, LangString_BOOK_AI_SAVE_NOTE, [](lv_event_t*) { OnSaveAnswerAsNote(); });
         lv_obj_set_flex_grow(save_note, 1);
     }
-    auto* close = AiButton(row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { ClosePanel(); });
+    // 關閉分層：答案頁〔關閉〕回問題頁（選取原文／快捷列／自訂問題
+    // 都還在，可馬上再問）；問題頁〔關閉〕才離開面板。返回鍵同分層
+    // （BookReadingAiHandleBackKey），兩者行為一致。
+    auto* close = AiButton(row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { BackToQuestionPage(); });
     lv_obj_set_flex_grow(prev, 1);
     lv_obj_set_flex_grow(next, 1);
     lv_obj_set_flex_grow(close, 1);
@@ -547,12 +565,19 @@ static void CloseTranslateLangCard() {
 }
 
 bool BookReadingAiHandleBackKey() {
-    if (s_lang_card == nullptr || !lv_obj_is_valid(s_lang_card)) {
-        s_lang_card = nullptr;
-        return false;
+    // 關閉分層（與〔關閉〕鈕一致）：翻譯選單開著先關選單；答案頁
+    // 先回問題頁；問題頁才由呼叫端關面板離開（一般入口回閱讀畫面，
+    // 備註編輯器入口回編輯器）。
+    if (s_lang_card != nullptr && lv_obj_is_valid(s_lang_card)) {
+        CloseTranslateLangCard();
+        return true;
     }
-    CloseTranslateLangCard();
-    return true;
+    s_lang_card = nullptr;
+    if (s_on_answer_page && s_panel != nullptr && lv_obj_is_valid(s_panel)) {
+        BackToQuestionPage();
+        return true;
+    }
+    return false;
 }
 
 static void ShowTranslateLangCard() {
@@ -752,6 +777,7 @@ void BookReadingAiOpen() {
     }
     HideReadChrome();
     s_busy = false;
+    s_custom_question.clear();  // 新一輪問答，自訂問題不帶上一輪殘留
     // 第 4 項：整頁問答沒有選取——明確清掉上一輪殘留，否則面板若經外部
     // 刪樹、下一輪整頁問可能誤帶殘留選取而誤顯示原文行。
     s_has_sel_range = false;
@@ -782,6 +808,7 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
     }
     HideReadChrome();
     s_busy = false;
+    s_custom_question.clear();  // 新一輪問答，自訂問題不帶上一輪殘留
     s_scope_text = text;
     s_book_title = st.reader.session->Info().title;
     s_person_id = PersonStore::GetInstance().CurrentPersonId();
@@ -792,6 +819,7 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
 }
 
 static void OpenPanel() {
+    s_on_answer_page = false;  // 問題頁（入口新開或答案頁關閉分層回來皆同）
     auto& st = Book_State();
     auto* panel = lv_obj_create(st.reader.read_scr);
     s_panel = panel;
@@ -845,6 +873,10 @@ static void OpenPanel() {
     lv_obj_set_height(textarea, UiSy(110));
     lv_textarea_set_max_length(textarea, 200);
     lv_textarea_set_placeholder_text(textarea, LangString_BOOK_AI_CUSTOM_QUESTION);
+    if (!s_custom_question.empty()) {
+        // 答案頁關閉分層回問題頁：還原剛才打的自訂問題，可改字再送。
+        lv_textarea_set_text(textarea, s_custom_question.c_str());
+    }
     lv_obj_set_style_text_font(textarea, UiFont(), 0);
     lv_obj_set_style_text_color(textarea, UiColorForeground(), 0);
     lv_obj_set_style_bg_color(textarea, UiColorBackground(), 0);
@@ -887,4 +919,25 @@ static void OpenPanel() {
         return;
     }
     lv_obj_add_state(textarea, LV_STATE_FOCUSED);
+}
+
+/**
+ * @brief 關閉分層（Abel 2026-12-11 定案 A）：答案頁〔關閉〕／返回鍵
+ * 先回問題頁，選取原文、快捷列、自訂問題入口都還在，可馬上再問
+ * （解釋完再翻譯不用重新選取）；問題頁〔關閉〕／返回鍵才離開面板
+ * （ClosePanel，一般入口回閱讀畫面、備註編輯器入口回編輯器）。
+ * 範圍文字／選取範圍／自訂問題內容保留，只丟棄目前答案；面板
+ * 刪樹與指標清理比照答案頁建立時的做法，DELETE 自清冪等。
+ */
+static void BackToQuestionPage() {
+    if (s_panel == nullptr || !lv_obj_is_valid(s_panel)) {
+        s_panel = nullptr;
+        s_on_answer_page = false;
+        return;
+    }
+    lv_obj_delete(s_panel);
+    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
+        s_lang_card = nullptr;
+    s_last_answer.clear();
+    OpenPanel();  // 內部標記 s_on_answer_page=false 並還原自訂問題
 }
