@@ -12,7 +12,9 @@
  * 不走 3×3 翻页；自动翻页计时停掉，退出后恢复。
  * P3：动作列加〔加备注〕（注音键盘 v3 输入，手写备注存 kNote）；
  * 未进入选区时点中已存画线／备注的文字开备注编辑器（看／改／删），
- * 没点中照常翻页。点按命中判定复用 P2 的 SelectionHitTest。
+ * 没点中照常翻页；例外：第 3 项方案 B，菜单格（动作 kMenu）优先于
+ * 画线拦截，点中画线也开菜单（分派在 OnReadContentClicked 先行判定）。
+ * 点按命中判定复用 P2 的 SelectionHitTest。
  * 不做拖曳、不跨页；label 回退路径（光栅失败）下跳过选区。
  * LVGL 长按后抬起仍会送 CLICKED：长按进选区时立旗标，下一
  * 次 CLICKED 吃掉（沿用字型多选 font_suppress_next_click 的做法）。

@@ -272,6 +272,20 @@ void OnReadContentClicked(lv_event_t* e) {
         // 目录整页：页内触摸不退出、不翻页；仅盖板 vk 返回
         return;
     }
+    // 第 3 项方案 B：未进选区时，菜单格（动作 kMenu，比对动作而非格号，
+    // 尊重自订分区）优先于画线／备注拦截——点中画线也开菜单，不开备注
+    // 编辑器；该则备注改走长按命中或书签清单。选区内点按（移端点）与
+    // 长按后吃掉 CLICKED 的旗标不受影响，照常交给 BookSelectionHandleTap。
+    if (!st.reader.selection_active && !st.reader.selection_suppress_click) {
+        lv_point_t menu_pt = {};
+        if (ReadEventPoint(e, &menu_pt)) {
+            const int menu_cell = BookTapZonesHit(menu_pt.x, menu_pt.y, LV_HOR_RES, LV_VER_RES);
+            if (menu_cell >= 0 && BookTapZonesActionAt(menu_cell) == BookTapZoneAction::kMenu) {
+                DispatchTapZoneAction(BookTapZoneAction::kMenu);
+                return;
+            }
+        }
+    }
     // P2：选区内点按改端点、不翻页；长按后抬起那次 CLICKED 在此吃掉。
     if (BookSelectionHandleTap(e)) {
         return;
