@@ -563,6 +563,42 @@ std::string SelectionTextForRange(const Page& page, const BookSourcePosition& st
     return FlatSlice(page, flat, begin, finish).text;
 }
 
+bool SelectionTapMovesStart(const Page& page, const SelectionRange& range, const SelectionHit& hit) {
+    if (!hit.found) {
+        return true;
+    }
+    if (SourceBefore(hit.source, range.start)) {
+        return true;
+    }
+    if (!SourceBefore(hit.source, range.end)) {
+        return false;
+    }
+    // 由來源位置重算端點所在 item：起點取第一個結束位置在起點之後的
+    // 文字 item；終點取最後一個開始位置在終點之前的文字 item。
+    long start_item = -1, end_item = -1;
+    for (size_t idx = 0; idx < page.items.size(); ++idx) {
+        const auto& item = page.items[idx];
+        if (item.kind != ContentKind::kText || item.text.empty() || item.source_block == UINT32_MAX) {
+            continue;
+        }
+        const BookSourcePosition begin{item.source_chapter, item.source_block, item.source_begin};
+        const BookSourcePosition end{item.source_chapter, item.source_block, item.source_end};
+        if (start_item < 0 && SourceBefore(range.start, end)) {
+            start_item = static_cast<long>(idx);
+        }
+        if (SourceBefore(begin, range.end)) {
+            end_item = static_cast<long>(idx);
+        }
+    }
+    if (start_item < 0 || end_item < 0) {
+        return true;
+    }
+    const long hit_item = static_cast<long>(hit.item_index);
+    const long dist_start = hit_item >= start_item ? hit_item - start_item : start_item - hit_item;
+    const long dist_end = hit_item >= end_item ? hit_item - end_item : end_item - hit_item;
+    return dist_start <= dist_end;
+}
+
 bool SelectionItemByteSpan(const PageItem& item, const BookSourceRange& range, size_t& out_begin, size_t& out_end) {
     if (item.kind != ContentKind::kText || item.text.empty() || item.source_block == UINT32_MAX) {
         return false;

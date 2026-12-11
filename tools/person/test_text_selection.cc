@@ -475,6 +475,29 @@ int main() {
         Check("horizontal second row hits item 1", hhit.found && hhit.item_index == 1);
     }
 
+    // R1：擴段後區內點按移較近端（舊快取序號會誤移起點）。
+    {
+        Page page;
+        page.items.push_back(MakeItem("第一行文字。", 0, 0, true));
+        page.items.push_back(MakeItem("第二行文字。", 0, 18));
+        page.items.push_back(MakeItem("第三行文字。", 0, 36));
+        page.items.push_back(MakeItem("第四行文字。", 0, 54));
+        const auto para = SelectionExpandParagraph(page, SelectionExpandWord(page, HitAt(page, 1, 0)));
+        Check("R1 tap near end after expand moves end",
+              !SelectionTapMovesStart(page, para, HitAt(page, 3, 0)));
+        Check("R1 tap near start after expand moves start",
+              SelectionTapMovesStart(page, para, HitAt(page, 0, 3)));
+        SelectionHit outside = HitAt(page, 0, 0);
+        outside.source = {0, 0, 0};
+        SelectionRange mid;
+        mid.start = {0, 0, 18};
+        mid.end = {0, 0, 54};
+        Check("R1 tap before range moves start", SelectionTapMovesStart(page, mid, outside));
+        SelectionHit after = HitAt(page, 3, 0);
+        after.source = {0, 0, 60};
+        Check("R1 tap after range moves end", !SelectionTapMovesStart(page, mid, after));
+    }
+
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

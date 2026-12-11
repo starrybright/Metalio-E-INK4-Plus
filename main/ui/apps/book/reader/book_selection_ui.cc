@@ -34,7 +34,6 @@ static bool s_footer_was_hidden = false;          // 隱藏前書名列的 HIDDE
 static bool s_auto_turn_was_enabled = false;      // 进入选区前自动翻页是否开着
 static bool s_saving = false;                     // 画线写盘进行中，不接第二次
 static SelectionRange s_range;                    // 进行中的选区（含文字）
-static size_t s_start_item = 0, s_end_item = 0;   // 选区起迄所在的 PageItem 序号
 
 struct SelectionSaveResult : ScreenUiCompletion {
     BookInfo info;
@@ -395,12 +394,14 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
         return;  // 插图／空白行不进入选区，抬起后仍走正常点按
     }
     // 主修复：长按已画线／备注的范围直接开既有项目的编辑器，不建新选区、
-    // 不 ShowBar、不设 selection_suppress_click（抬起那次点按会再命中同一则，
-    // 由 TryOpenNoteAtTap 消费，不会翻页）。
+    // 不 ShowBar。R2：抬起那次 CLICKED 必須吃掉——不吃的話選單格會在
+    // 編輯器上再疊閱讀選單（靠覆蓋順序而非旗標，脆弱）；設 suppress 後
+    // 分派端跳過選單格、由 BookSelectionHandleTap 消費。
     if (const auto* existing = FindBookmarkAtHit(hit)) {
         // 長按觸發的第二下震動與進選取路徑一致（Abel 2026-12-11 實機回報：
         // 此路徑原先繞過 HapticPulseIfEnabled，只有按壓那一下）。
         HapticPulseIfEnabled();
+        st.reader.selection_suppress_click = true;  // R2：吃掉抬起點按，防重入分派
         BookNoteEditorOpenForEntry(existing->id);
         return;
     }
@@ -410,8 +411,6 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
         return;
     }
     s_range = word;
-    s_start_item = hit.item_index;
-    s_end_item = hit.item_index;
     s_auto_turn_was_enabled = ReaderAutoTurnEnabled();
     SetReaderAutoTurnEnabled(false);  // 选区内停掉自动翻页计时
     st.reader.selection_page = st.reader.session->CurrentPage();
@@ -513,28 +512,20 @@ bool BookSelectionHandleTap(lv_event_t* e) {
     if (!hit.found) {
         return true;  // 选区内点空白不翻页、不动端点
     }
-    // 点按移动最近端：命中在选区外改外侧端点，命中在选区内改较近一端。
+    // R1：點按移動最近端，端點序號由來源位置即時重算（擴選後快取序號
+    // 過期會誤移且 size_t 下溢）。命中選區外移外側端、區內移較近端。
     const BookSourcePosition pos = hit.source;
-    bool move_start = false;
-    if (SourceBefore(pos, s_range.start)) {
-        move_start = true;
-    } else if (!SourceBefore(pos, s_range.end)) {
-        move_start = false;
-    } else if (hit.item_index - s_start_item <= s_end_item - hit.item_index) {
-        move_start = true;
-    }
+    const bool move_start = SelectionTapMovesStart(*page, s_range, hit);
     if (move_start) {
         if (!SourceBefore(pos, s_range.end)) {
             return true;
         }
         s_range.start = pos;
-        s_start_item = hit.item_index;
     } else {
         if (!SourceBefore(s_range.start, pos)) {
             return true;
         }
         s_range.end = pos;
-        s_end_item = hit.item_index;
     }
     if (!SourceBefore(s_range.start, s_range.end)) {
         return true;
@@ -556,7 +547,6 @@ void BookSelectionExit() {
     st.reader.selection_page = -1;
     st.reader.selection_suppress_click = false;
     s_range = SelectionRange{};
-    s_start_item = s_end_item = 0;
     if (s_auto_turn_was_enabled) {
         s_auto_turn_was_enabled = false;
         SetReaderAutoTurnEnabled(true);

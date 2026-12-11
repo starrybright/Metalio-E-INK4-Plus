@@ -48,5 +48,14 @@ SelectionRange SelectionExpandParagraph(const Page& page, const SelectionRange& 
 /** @brief 取源区间对应的文字（跨行／跨块拼接，供端点移动后重取摘录） */
 std::string SelectionTextForRange(const Page& page, const BookSourcePosition& start, const BookSourcePosition& end);
 
+/**
+ * @brief R1：選區內點按應移起點（true）或終點（false）。
+ *
+ * 端點所在 PageItem 序號每次由選區來源位置即時重算，不用快取序號：
+ * 擴句／擴段改變選區後快取序號過期，區內判定會誤移端點（且 size_t
+ * 相減下溢）。命中在選區外時移外側端點，區內移序號較近一端。
+ */
+bool SelectionTapMovesStart(const Page& page, const SelectionRange& range, const SelectionHit& hit);
+
 /** @brief 取某 PageItem 与某源区间的相交字节段（供光栅画底线） */
 bool SelectionItemByteSpan(const PageItem& item, const BookSourceRange& range, size_t& out_begin, size_t& out_end);
