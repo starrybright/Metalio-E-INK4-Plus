@@ -21,6 +21,7 @@
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/widgets/ime/zh_CN/screen_pinyin_input.h"
 #include "ui/common/widgets/screen_common.h"
+#include "ui/common/widgets/screen_text.h"
 
 static constexpr size_t kParaPreviewBytes = 42;  // 段落按鈕顯示的前綴長度
 static constexpr size_t kMaxParagraphs = 12;     // 問這段清單上限
@@ -194,6 +195,43 @@ static void SetSelected(lv_obj_t* button, bool selected) {
     }
 }
 
+/**
+ * @brief 第 4 項：選取原文行（問題頁與答案頁共用）。
+ *
+ * 只在選區問答（s_has_sel_range）且選取文字非空時建立；整頁／整段問答
+ * （BookReadingAiOpen）絕對不顯示。文字取進問答頁當下傳入的 s_scope_text，
+ * 不回頭用 s_sel_range 向頁面重取（選區已由 BookSelectionExit() 退出，
+ * 頁面狀態不可靠）。過長時只截原文本身、保留前綴標籤與收尾引號（橋接
+ * 「你的問題」行同款像素寬度做法，ScreenEllipsizeText 末尾加單字「…」）。
+ */
+static void AddSelectedTextLine(lv_obj_t* panel) {
+    if (!s_has_sel_range || s_scope_text.empty()) {
+        return;
+    }
+    const lv_font_t* font = UiFont();
+    const lv_coord_t content_w = LV_HOR_RES - UiSx(32);  // 面板左右各 16px 內距
+    std::string shown = s_scope_text;
+    const std::string line = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + shown + "」";
+    if (ScreenMeasureTextWidth(font, line.c_str()) > content_w) {
+        const std::string fixed = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「」";
+        const lv_coord_t budget = content_w - ScreenMeasureTextWidth(font, fixed.c_str());
+        shown = ScreenEllipsizeText(s_scope_text, font, budget);
+    }
+    const std::string display = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + shown + "」";
+    auto* label = lv_label_create(panel);
+    lv_label_set_text(label, display.c_str());
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(label, lv_pct(100));
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_style_text_color(label, UiColorForeground(), 0);
+    auto* divider = lv_obj_create(panel);
+    lv_obj_remove_style_all(divider);
+    lv_obj_set_width(divider, lv_pct(100));
+    lv_obj_set_height(divider, 1);
+    lv_obj_set_style_bg_color(divider, UiColorForeground(), 0);
+    lv_obj_set_style_bg_opa(divider, LV_OPA_COVER, 0);
+}
+
 static const char* ErrorText(ReadingAiError error) {
     switch (error) {
         case ReadingAiError::kNotConfigured:
@@ -268,6 +306,8 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     lv_label_set_text(title, LangString_BOOK_AI_ASK);
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    // 第 4 項：選區問答的答案頁亦顯示選取原文（整頁／整段問答不顯示）。
+    AddSelectedTextLine(panel);
     auto* scroll = lv_obj_create(panel);
     s_scroll = scroll;
     lv_obj_remove_style_all(scroll);
@@ -521,6 +561,10 @@ void BookReadingAiOpen() {
     HideReadChrome();
     s_busy = false;
     s_scope_is_page = true;
+    // 第 4 項：整頁問答沒有選取——明確清掉上一輪殘留，否則面板若經外部
+    // 刪樹、下一輪整頁問可能誤帶殘留選取而誤顯示原文行。
+    s_has_sel_range = false;
+    s_sel_range = BookSourceRange{};
     s_scope_text = page_text;
     s_book_title = st.reader.session->Info().title;
     s_person_id = PersonStore::GetInstance().CurrentPersonId();
@@ -575,6 +619,9 @@ static void OpenPanel(const std::vector<ReadingAiParaPreview>& paras, bool show_
     lv_label_set_text(title, LangString_BOOK_AI_ASK);
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    // 第 4 項：選區問答的問題頁顯示選取原文（標題下方、快捷問句列上方；
+    // 整頁／整段問答 s_has_sel_range 為 false，不顯示）。
+    AddSelectedTextLine(panel);
 
     // 选区问答范围固定，不显示问这页／问这段。
     if (show_scope) {

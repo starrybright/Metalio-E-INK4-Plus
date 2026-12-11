@@ -53,6 +53,10 @@
 // 字串），故不憑空生隱藏鈕，只留 s_ctx.read_aloud_playing 旗標＋
 // BridgeSetReadAloudPlaying()／BridgeReadAloudPlaying()（預設 false＝不顯示），
 // 顯示判斷見 BridgeShowReadAloudStopButton()（snapshot 標頭，主機可測）。
+// 第 4 項（本檔後補）：覆蓋頁選取原文行——文字取 BridgeContext::scope_text
+// （ApplyAskResult(voice) 成功分支、ClosePanel() 之前深拷貝的選取原文），
+// 與 stt「你的問題」行來源不同、標籤不同；stt 拿不到時原文行仍顯示；
+// 整頁／整段問答 has_sel_range 為 false，不顯示。過長截斷同「你的問題」行。
 // 後端完成時的接線點見 BridgeOverlayOpen() action_row 註解。
 
 static constexpr const char* kBridgeLogTag = "VoiceBridge";
@@ -420,6 +424,37 @@ void BridgeOverlayOpen() {
         lv_obj_set_width(question_label, lv_pct(100));
         lv_obj_set_style_text_font(question_label, font, 0);
         lv_obj_set_style_text_color(question_label, UiColorForeground(), 0);
+        auto* divider = lv_obj_create(panel);
+        lv_obj_remove_style_all(divider);
+        lv_obj_set_width(divider, lv_pct(100));
+        lv_obj_set_height(divider, 1);
+        lv_obj_set_style_bg_color(divider, UiColorForeground(), 0);
+        lv_obj_set_style_bg_opa(divider, LV_OPA_COVER, 0);
+    }
+    // 第 4 項：選取原文行（「你的問題」行下方、答案捲動區上方）。文字取
+    // BridgeCaptureFromReadingAi 深拷貝進 s_ctx.scope_text 的選取原文，與
+    // stt「你的問題」來源不同、標籤不同，不可互相代用；stt 拿不到（「你的
+    // 問題」行省略）時原文行仍顯示。整頁／整段問答 has_sel_range 為 false，
+    // 不顯示。過長只截原文本身、保留前綴與收尾引號（同上像素寬度做法）。
+    if (s_ctx.has_sel_range && !s_ctx.scope_text.empty()) {
+        const lv_font_t* font = UiFont();
+        const lv_coord_t content_w = LV_HOR_RES - UiSx(32);  // 面板左右各 16px 內距
+        std::string shown = s_ctx.scope_text;
+        const std::string line =
+            std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + shown + "」";
+        if (ScreenMeasureTextWidth(font, line.c_str()) > content_w) {
+            const std::string fixed = std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「」";
+            const lv_coord_t budget = content_w - ScreenMeasureTextWidth(font, fixed.c_str());
+            shown = ScreenEllipsizeText(s_ctx.scope_text, font, budget);
+        }
+        const std::string display =
+            std::string(LangString_BOOK_AI_SELECTED_TEXT) + "「" + shown + "」";
+        auto* selected_label = lv_label_create(panel);
+        lv_label_set_text(selected_label, display.c_str());
+        lv_label_set_long_mode(selected_label, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(selected_label, lv_pct(100));
+        lv_obj_set_style_text_font(selected_label, font, 0);
+        lv_obj_set_style_text_color(selected_label, UiColorForeground(), 0);
         auto* divider = lv_obj_create(panel);
         lv_obj_remove_style_all(divider);
         lv_obj_set_width(divider, lv_pct(100));
