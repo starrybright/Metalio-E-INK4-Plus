@@ -14,6 +14,7 @@
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
+#include "ui/apps/book/reader/book_reading_ai.h"  // 備註編輯器〔問 AI〕（Abel 定案 B）
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/runtime/haptic_feedback.h"
@@ -34,6 +35,12 @@ struct NoteSaveResult : ScreenUiCompletion {
     BookInfo info;
     BookBookmarkRequest request;
     bool deleted = false;
+    // 完成回呼隨寫盤結果走（不再共用全域 s_on_saved）：編輯器開著時
+    // AI 答案存成備註的回呼不可覆蓋編輯器自己的回呼，反之亦然。
+    BookNoteSavedCallback on_saved;
+    // true＝寫盤完成後不關編輯器（自動存檔後問 AI、AI 答案存成備註）；
+    // 成功時改刷新編輯器內容。false＝沿用舊行為，關編輯器。
+    bool keep_editor_open = false;
 };
 static NoteSaveResult* s_save = nullptr;
 
@@ -163,6 +170,28 @@ static void ClearStalePanel() {
     }
 }
 
+/** @brief 寫盤成功後把編輯器內容刷新為儲存層的最新一筆（同範圍比對） */
+static void RefreshEditorFromStore() {
+    auto& state = Book_State();
+    auto* session = state.reader.session.get();
+    if (!BookNoteEditorIsOpen() || session == nullptr || !session->IsOpen()) {
+        return;
+    }
+    for (const auto& entry : session->BookmarkStore().Entries()) {
+        if (entry.start.chapter == s_entry.start.chapter && entry.start.block == s_entry.start.block &&
+            entry.start.offset == s_entry.start.offset && entry.end.chapter == s_entry.end.chapter &&
+            entry.end.block == s_entry.end.block && entry.end.offset == s_entry.end.offset) {
+            s_entry = entry;
+            s_existing = true;
+            s_entry_id = entry.id;
+            if (s_textarea != nullptr && lv_obj_is_valid(s_textarea)) {
+                lv_textarea_set_text(s_textarea, s_entry.note.c_str());
+            }
+            return;
+        }
+    }
+}
+
 static void ApplyNoteSave(ScreenUiCompletion* completion) {
     auto* result = static_cast<NoteSaveResult*>(completion);
     auto& state = Book_State();
@@ -172,9 +201,10 @@ static void ApplyNoteSave(ScreenUiCompletion* completion) {
     s_saving = false;
     const bool ok = result->request && result->request->ok;
     const bool was_deleted = result->deleted;
-    BookNoteSavedCallback on_saved = std::move(s_on_saved);
+    const bool keep_editor_open = result->keep_editor_open;
+    BookNoteSavedCallback on_saved = std::move(result->on_saved);
     const bool had_panel = s_panel != nullptr;
-    if (had_panel) {
+    if (had_panel && !keep_editor_open) {
         ClosePanel();
     }
     if (session != nullptr && session->IsOpen() && session->Info().path == result->info.path &&
@@ -182,6 +212,11 @@ static void ApplyNoteSave(ScreenUiCompletion* completion) {
         if (ok) {
             session->AdoptBookmarks(std::move(result->request->store));
         }
+    }
+    if (ok && keep_editor_open) {
+        // 編輯器還開著（自動存檔後問 AI／AI 答案存成備註）：顯示最新備註
+        // 文字，摘錄不變；問 AI 關閉回到編輯器時看到的就是存好的內容。
+        RefreshEditorFromStore();
     }
     if (ok) {
         ScreenShowToast(was_deleted ? LangString_BOOK_SEL_NOTE_DELETED : LangString_BOOK_SEL_NOTE_SAVED);
@@ -198,11 +233,14 @@ static void ApplyNoteSave(ScreenUiCompletion* completion) {
 }
 
 /** @brief 提交一則新增（Add）或更新（Update）；失敗時直接回報，不開寫盤旗標 */
-static bool SubmitSave(BookBookmark entry, bool update, bool deleted, const BookInfo& info) {
+static bool SubmitSave(BookBookmark entry, bool update, bool deleted, const BookInfo& info,
+                       BookNoteSavedCallback on_saved, bool keep_editor_open) {
     auto result = std::make_unique<NoteSaveResult>();
     result->info = info;
     result->apply = ApplyNoteSave;
     result->deleted = deleted;
+    result->on_saved = std::move(on_saved);
+    result->keep_editor_open = keep_editor_open;
     auto* context = result.get();
     if (update) {
         result->request =
@@ -215,6 +253,9 @@ static bool SubmitSave(BookBookmark entry, bool update, bool deleted, const Book
     }
     if (!result->request) {
         ScreenShowToast(LangString_BOOK_AI_BUSY);
+        if (result->on_saved) {
+            result->on_saved(false);  // 提交失敗也回呼，呼叫端不懸等
+        }
         return false;
     }
     s_saving = true;
@@ -231,7 +272,16 @@ static bool SessionReady(BookInfo& info) {
     return true;
 }
 
-static void SaveCurrentNote() {
+/** @brief 以本筆摘錄原文開問 AI 面板（編輯器留在下方，關閉後回到編輯器） */
+static void OpenAskAiFromEditor() {
+    if (s_entry.excerpt.empty() || !SourceBefore(s_entry.start, s_entry.end)) {
+        ScreenShowToast(LangString_BOOK_AI_NO_TEXT);
+        return;
+    }
+    BookReadingAiOpenWithSelection(s_entry.excerpt, BookSourceRange{s_entry.start, s_entry.end});
+}
+
+static void SaveCurrentNote(bool then_ask = false) {
     if (s_saving || s_textarea == nullptr || !lv_obj_is_valid(s_textarea)) {
         return;
     }
@@ -241,6 +291,12 @@ static void SaveCurrentNote() {
     }
     const char* raw = lv_textarea_get_text(s_textarea);
     const std::string note = TruncateUtf8(raw != nullptr ? raw : "", BookBookmarkStore::kMaxNoteBytes);
+    if (then_ask && ((s_existing && note == s_entry.note) || (!s_existing && note.empty()))) {
+        // 備註未改（或新備註還沒打字）：沒有未存內容，直接去問；
+        // 答案存成備註時同範圍 Update／Add，與選取後問 AI 一致。
+        OpenAskAiFromEditor();
+        return;
+    }
     BookBookmark entry = s_entry;
     if (!s_existing && note.empty()) {
         ScreenShowToast(LangString_BOOK_SEL_NOTE_EMPTY);
@@ -257,9 +313,27 @@ static void SaveCurrentNote() {
         // AI 答案經 SaveAiAnswer 寫入時 source 已是 kAi，編輯器改寫視為手寫。
         entry.note_source = BookNoteSource::kManual;
     }
-    if (SubmitSave(std::move(entry), s_existing, false, info)) {
-        // 寫盤完成前不關面板：ApplyNoteSave 關閉並回呼。
+    // 問 AI 前自動存檔：不關編輯器，存成功才開問 AI；存失敗留在編輯器
+    // 並由 ApplyNoteSave 提示，不進問 AI、不弄丟打的字。
+    BookNoteSavedCallback on_saved = std::move(s_on_saved);
+    s_on_saved = {};
+    if (then_ask) {
+        BookNoteSavedCallback editor_saved = std::move(on_saved);
+        on_saved = [editor_saved](bool ok) {
+            if (editor_saved) {
+                editor_saved(ok);
+            }
+            if (ok && BookNoteEditorIsOpen()) {
+                OpenAskAiFromEditor();
+            }
+        };
     }
+    SubmitSave(std::move(entry), s_existing, false, info, std::move(on_saved), then_ask);
+}
+
+/** @brief 〔問 AI〕：未存的備註先自動存檔，成功後以摘錄原文開問 AI 面板 */
+static void OnAskAiFromEditor(lv_event_t*) {
+    SaveCurrentNote(true);
 }
 
 static void DeleteCurrentNote() {
@@ -275,7 +349,9 @@ static void DeleteCurrentNote() {
         if (s_saving) {
             return;
         }
-        SubmitSave(BookBookmark{}, false, true, info);
+        BookNoteSavedCallback on_saved = std::move(s_on_saved);
+        s_on_saved = {};
+        SubmitSave(BookBookmark{}, false, true, info, std::move(on_saved), false);
     });
 }
 
@@ -374,6 +450,10 @@ static void OpenEditorPanel() {
     lv_obj_set_height(row2, UiSy(52));
     lv_obj_set_flex_flow(row2, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(row2, UiSx(8), 0);
+    // Abel 2026-12-11 定案 B：〔問 AI〕用本筆摘錄原文問，問完回編輯器。
+    // 放在第二列第一顆，不新增列高，鍵盤覆蓋範圍與既有按鈕相同。
+    auto* ask_ai = NoteButton(row2, LangString_BOOK_AI_ASK, OnAskAiFromEditor);
+    lv_obj_set_flex_grow(ask_ai, 1);
     if (s_existing) {
         auto* go = NoteButton(row2, LangString_BOOK_SEL_NOTE_GOTO, [](lv_event_t*) { GoToEntryPage(); });
         lv_obj_set_flex_grow(go, 1);
@@ -521,12 +601,7 @@ void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string&
     entry.type = BookBookmarkType::kNote;
     entry.note = note;
     entry.note_source = BookNoteSource::kAi;
-    s_on_saved = std::move(on_saved);
-    if (!SubmitSave(std::move(entry), update, false, info)) {
-        BookNoteSavedCallback failed = std::move(s_on_saved);
-        s_on_saved = {};
-        if (failed) {
-            failed(false);
-        }
-    }
+    // keep_editor_open：備註編輯器若開在問 AI 面板下方，存完不關編輯器，
+    // 改刷新其備註文字（問完回到編輯器看到 AI 答案）。
+    SubmitSave(std::move(entry), update, false, info, std::move(on_saved), true);
 }

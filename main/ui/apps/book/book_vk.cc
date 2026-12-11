@@ -91,7 +91,8 @@ static bool CancelBookBatchForKey(const char* key) {
 // 先關面板、吃掉這次按鍵，不翻頁、不離開閱讀器；面板關了，下一次返回才走
 // 原本的離開流程。語音問答進行中、答案頁、問題頁一視同仁，關面板時進行中
 // 的提問一併停掉（BookReadingAiClose 停輪詢、清 s_busy、刪面板）。
-// 兩面板實務上互斥（問 AI 面板蓋住全屏時點不到備註入口），問 AI 優先關。
+// 備註編輯器〔問 AI〕後兩面板可堆疊（問 AI 在上、編輯器在下）：
+// 第一下關問 AI 回編輯器，第二下關編輯器回閱讀頁。
 static bool CloseTopReaderPanelForBackKey() {
     if (BookReadingAiIsOpen()) {
         BookReadingAiClose();
