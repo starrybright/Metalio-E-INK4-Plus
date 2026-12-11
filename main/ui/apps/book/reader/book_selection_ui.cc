@@ -370,6 +370,9 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
     // 不 ShowBar、不设 selection_suppress_click（抬起那次点按会再命中同一则，
     // 由 TryOpenNoteAtTap 消费，不会翻页）。
     if (const auto* existing = FindBookmarkAtHit(hit)) {
+        // 長按觸發的第二下震動與進選取路徑一致（Abel 2026-12-11 實機回報：
+        // 此路徑原先繞過 HapticPulseIfEnabled，只有按壓那一下）。
+        HapticPulseIfEnabled();
         BookNoteEditorOpenForEntry(existing->id);
         return;
     }
