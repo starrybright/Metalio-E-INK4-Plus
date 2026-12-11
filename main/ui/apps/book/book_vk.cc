@@ -104,7 +104,7 @@ static bool CloseTopReaderPanelForBackKey() {
         return true;
     }
     if (BookNoteEditorIsOpen()) {
-        BookNoteEditorClose();
+        BookNoteEditorHandleBackKey();  // R3：未存修改先確認，不靜默丟棄
         return true;
     }
     return false;

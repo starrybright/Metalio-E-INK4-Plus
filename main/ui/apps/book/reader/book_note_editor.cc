@@ -43,6 +43,8 @@ struct NoteSaveResult : ScreenUiCompletion {
     bool keep_editor_open = false;
 };
 static NoteSaveResult* s_save = nullptr;
+static lv_obj_t* s_leave_dialog = nullptr;   // R3：未存修改確認框（遮罩點擊收起時指標失效）
+static lv_obj_t* s_ai_confirm_dialog = nullptr;  // R3：AI 答案覆寫確認框
 
 static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
     if (text.size() <= max_bytes) {
@@ -204,7 +206,9 @@ static void ApplyNoteSave(ScreenUiCompletion* completion) {
     const bool keep_editor_open = result->keep_editor_open;
     BookNoteSavedCallback on_saved = std::move(result->on_saved);
     const bool had_panel = s_panel != nullptr;
-    if (had_panel && !keep_editor_open) {
+    // R3a：儲存／刪除失敗不關編輯器，保留打好的文字可重試（舊行為不論
+    // 成敗都關頁，文字直接遺失）。成功才關；keep_editor_open 路徑不變。
+    if (had_panel && !keep_editor_open && ok) {
         ClosePanel();
     }
     if (session != nullptr && session->IsOpen() && session->Info().path == result->info.path &&
@@ -281,7 +285,10 @@ static void OpenAskAiFromEditor() {
     BookReadingAiOpenWithSelection(s_entry.excerpt, BookSourceRange{s_entry.start, s_entry.end});
 }
 
-static void SaveCurrentNote(bool then_ask = false) {
+enum class AfterSave { kClose, kAsk, kLeaveClose, kLeaveGoTo };
+static void DoLeave(bool go_to);
+static void SaveCurrentNote(AfterSave after = AfterSave::kClose) {
+    const bool then_ask = after == AfterSave::kAsk;
     if (s_saving || s_textarea == nullptr || !lv_obj_is_valid(s_textarea)) {
         return;
     }
@@ -313,27 +320,32 @@ static void SaveCurrentNote(bool then_ask = false) {
         // AI 答案經 SaveAiAnswer 寫入時 source 已是 kAi，編輯器改寫視為手寫。
         entry.note_source = BookNoteSource::kManual;
     }
-    // 問 AI 前自動存檔：不關編輯器，存成功才開問 AI；存失敗留在編輯器
-    // 並由 ApplyNoteSave 提示，不進問 AI、不弄丟打的字。
+    // 問 AI 前自動存檔／儲存並離開：不先關編輯器，存成功才續行下一步；
+    // 存失敗留在編輯器並由 ApplyNoteSave 提示，不弄丟打的字（R3）。
     BookNoteSavedCallback on_saved = std::move(s_on_saved);
     s_on_saved = {};
-    if (then_ask) {
+    if (after != AfterSave::kClose) {
         BookNoteSavedCallback editor_saved = std::move(on_saved);
-        on_saved = [editor_saved](bool ok) {
+        on_saved = [editor_saved, after](bool ok) {
             if (editor_saved) {
                 editor_saved(ok);
             }
-            if (ok && BookNoteEditorIsOpen()) {
+            if (!ok || !BookNoteEditorIsOpen()) {
+                return;
+            }
+            if (after == AfterSave::kAsk) {
                 OpenAskAiFromEditor();
+            } else {
+                DoLeave(after == AfterSave::kLeaveGoTo);
             }
         };
     }
-    SubmitSave(std::move(entry), s_existing, false, info, std::move(on_saved), then_ask);
+    SubmitSave(std::move(entry), s_existing, false, info, std::move(on_saved), after != AfterSave::kClose);
 }
 
 /** @brief 〔問 AI〕：未存的備註先自動存檔，成功後以摘錄原文開問 AI 面板 */
 static void OnAskAiFromEditor(lv_event_t*) {
-    SaveCurrentNote(true);
+    SaveCurrentNote(AfterSave::kAsk);
 }
 
 static void DeleteCurrentNote() {
@@ -355,8 +367,13 @@ static void DeleteCurrentNote() {
     });
 }
 
-static void GoToEntryPage() {
+static void DoLeave(bool go_to) {
+    if (!go_to) {
+        ClosePanel();
+        return;
+    }
     if (!s_existing || s_entry_id == 0) {
+        ClosePanel();
         return;
     }
     const uint32_t id = s_entry_id;
@@ -367,6 +384,65 @@ static void GoToEntryPage() {
     }
     HideReadChrome();
     RequestRenderReaderPage();
+}
+
+/** @brief R3：輸入框內容與已存備註是否不同（新增未打字不算未存修改） */
+static bool HasUnsavedChanges() {
+    if (s_textarea == nullptr || !lv_obj_is_valid(s_textarea)) {
+        return false;
+    }
+    const char* raw = lv_textarea_get_text(s_textarea);
+    const std::string note = TruncateUtf8(raw != nullptr ? raw : "", BookBookmarkStore::kMaxNoteBytes);
+    return s_existing ? note != s_entry.note : !note.empty();
+}
+
+/**
+ * @brief R3：離開編輯器（取消／返回／前往該頁）統一入口。
+ * 有未存修改先確認：儲存並離開／不儲存離開／繼續編輯；確認框點遮罩
+ * 收起＝繼續編輯，永遠有離開路徑、不困住使用者。與問 AI 自動存檔
+ * 統一「哪條路會存」的預期，不再靜默丟棄。
+ */
+static void RequestLeave(bool go_to) {
+    if (s_saving) {
+        return;
+    }
+    if (!HasUnsavedChanges()) {
+        DoLeave(go_to);
+        return;
+    }
+    if (s_leave_dialog != nullptr && lv_obj_is_valid(s_leave_dialog)) {
+        return;  // 確認框已開著
+    }
+    ScreenDialogAction actions[] = {
+        {LangString_BOOK_SEL_UNSAVED_SAVE_LEAVE,
+         [go_to]() {
+             s_leave_dialog = nullptr;
+             SaveCurrentNote(go_to ? AfterSave::kLeaveGoTo : AfterSave::kLeaveClose);
+         }},
+        {LangString_BOOK_SEL_UNSAVED_DISCARD,
+         [go_to]() {
+             s_leave_dialog = nullptr;
+             DoLeave(go_to);
+         }},
+        {LangString_BOOK_SEL_UNSAVED_KEEP, []() { s_leave_dialog = nullptr; }},
+    };
+    s_leave_dialog = ScreenShowChoiceDialog(lv_screen_active(), LangString_BOOK_SEL_UNSAVED_TITLE, actions, 3);
+    if (s_leave_dialog == nullptr) {
+        DoLeave(go_to);  // 確認框開不起來時不困住使用者（極罕見：已有其他彈窗）
+    }
+}
+
+bool BookNoteEditorHandleBackKey() {
+    if (!BookNoteEditorIsOpen()) {
+        return false;
+    }
+    if (s_leave_dialog != nullptr && lv_obj_is_valid(s_leave_dialog)) {
+        ScreenDismissChoiceDialog();  // 確認框開著：返回＝繼續編輯
+        s_leave_dialog = nullptr;
+        return true;
+    }
+    RequestLeave(false);
+    return true;
 }
 
 static lv_obj_t* NoteButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb) {
@@ -455,10 +531,10 @@ static void OpenEditorPanel() {
     auto* ask_ai = NoteButton(row2, LangString_BOOK_AI_ASK, OnAskAiFromEditor);
     lv_obj_set_flex_grow(ask_ai, 1);
     if (s_existing) {
-        auto* go = NoteButton(row2, LangString_BOOK_SEL_NOTE_GOTO, [](lv_event_t*) { GoToEntryPage(); });
+        auto* go = NoteButton(row2, LangString_BOOK_SEL_NOTE_GOTO, [](lv_event_t*) { RequestLeave(true); });
         lv_obj_set_flex_grow(go, 1);
     }
-    auto* cancel = NoteButton(row2, LangString_BOOK_SEL_CANCEL, [](lv_event_t*) { ClosePanel(); });
+    auto* cancel = NoteButton(row2, LangString_BOOK_SEL_CANCEL, [](lv_event_t*) { RequestLeave(false); });
     lv_obj_set_flex_grow(cancel, 1);
     // 第 7 項：鍵盤改掛無 padding 全屏層（比照書架遮罩），不再掛在
     // pad_all = UiSx(16) 的面板下，否則左右各縮 23px、底部留空 23px。
@@ -557,8 +633,8 @@ void BookNoteEditorOpenForEntry(uint32_t id) {
     OpenEditorPanel();
 }
 
-void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string& excerpt,
-                                const std::string& answer, BookNoteSavedCallback on_saved) {
+static void DoSaveAiAnswer(const BookSourceRange& range, const std::string& excerpt,
+                           const std::string& answer, BookNoteSavedCallback on_saved) {
     if (s_saving || !SourceBefore(range.start, range.end) || answer.empty()) {
         if (on_saved) {
             on_saved(false);
@@ -604,4 +680,58 @@ void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string&
     // keep_editor_open：備註編輯器若開在問 AI 面板下方，存完不關編輯器，
     // 改刷新其備註文字（問完回到編輯器看到 AI 答案）。
     SubmitSave(std::move(entry), update, false, info, std::move(on_saved), true);
+}
+
+void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string& excerpt,
+                                const std::string& answer, BookNoteSavedCallback on_saved) {
+    // R3d：同範圍已有手寫備註時，AI 答案不再整段靜默覆寫——先確認
+    // 附加（原備註＋空行＋答案）或取代；取消／點遮罩收起不存、回呼 false。
+    // 已有 AI 備註或純畫線維持原 Update 語意，不跳確認。
+    if (!s_saving && SourceBefore(range.start, range.end) && !answer.empty()) {
+        BookInfo info;
+        if (SessionReady(info)) {
+            for (const auto& entry : Book_State().reader.session->BookmarkStore().Entries()) {
+                if (entry.type == BookBookmarkType::kNote && entry.note_source == BookNoteSource::kManual &&
+                    !entry.note.empty() && entry.start.chapter == range.start.chapter &&
+                    entry.start.block == range.start.block && entry.start.offset == range.start.offset &&
+                    entry.end.chapter == range.end.chapter && entry.end.block == range.end.block &&
+                    entry.end.offset == range.end.offset) {
+                    if (s_ai_confirm_dialog != nullptr && lv_obj_is_valid(s_ai_confirm_dialog)) {
+                        if (on_saved) {
+                            on_saved(false);
+                        }
+                        return;
+                    }
+                    const std::string existing_note = entry.note;
+                    ScreenDialogAction actions[] = {
+                        {LangString_BOOK_AI_APPEND_NOTE,
+                         [range, excerpt, answer, existing_note, on_saved]() mutable {
+                             s_ai_confirm_dialog = nullptr;
+                             DoSaveAiAnswer(range, excerpt, existing_note + "\n\n" + answer,
+                                            std::move(on_saved));
+                         }},
+                        {LangString_BOOK_AI_REPLACE_NOTE,
+                         [range, excerpt, answer, on_saved]() mutable {
+                             s_ai_confirm_dialog = nullptr;
+                             DoSaveAiAnswer(range, excerpt, answer, std::move(on_saved));
+                         }},
+                        {LangString_BOOK_SEL_CANCEL,
+                         [on_saved]() mutable {
+                             s_ai_confirm_dialog = nullptr;
+                             if (on_saved) {
+                                 on_saved(false);
+                             }
+                         }},
+                    };
+                    s_ai_confirm_dialog = ScreenShowChoiceDialog(
+                        lv_screen_active(), LangString_BOOK_AI_OVERWRITE_NOTE_CONFIRM, actions, 3);
+                    if (s_ai_confirm_dialog != nullptr) {
+                        return;
+                    }
+                    break;  // 確認框開不起來（已有其他彈窗）：落回原存檔路徑，不困住
+                }
+            }
+        }
+    }
+    DoSaveAiAnswer(range, excerpt, answer, std::move(on_saved));
 }

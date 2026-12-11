@@ -31,6 +31,12 @@ bool BookNoteEditorIsOpen();
  */
 void BookNoteEditorClose();
 
+/**
+ * @brief R3：返回鍵離開編輯器——有未存修改時先跳確認（儲存並離開／
+ * 不儲存離開／繼續編輯），不靜默丟棄。回傳 true 表示已消費此鍵。
+ */
+bool BookNoteEditorHandleBackKey();
+
 /** @brief 從選取範圍新增一則手寫備註（編輯器覆蓋頁，儲存後呼叫 on_saved） */
 void BookNoteEditorOpenForRange(const BookSourceRange& range, const std::string& excerpt,
                                 BookNoteSavedCallback on_saved = {});

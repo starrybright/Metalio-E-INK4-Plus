@@ -83,7 +83,7 @@ static void ApplySelectionSave(ScreenUiCompletion* completion) {
     BookSelectionExit();
 }
 
-static void SaveHighlight() {
+static void SaveHighlight(bool confirmed_clear_note = false) {
     auto& st = Book_State();
     if (s_saving || s_save != nullptr || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
         !SourceBefore(s_range.start, s_range.end)) {
@@ -104,6 +104,18 @@ static void SaveHighlight() {
             ScreenShowToast(LangString_BOOK_SEL_ALREADY_MARKED);
             return;
         }
+    }
+    // R3c：同範圍已有備註時按畫線會清掉備註文字——先確認，不靜默清除。
+    if (existing != nullptr && !existing->note.empty() && !confirmed_clear_note) {
+        ScreenDialogAction actions[] = {
+            {LangString_BOOK_SEL_CONTINUE, []() { SaveHighlight(true); }},
+            {LangString_BOOK_SEL_CANCEL, []() {}},
+        };
+        if (ScreenShowChoiceDialog(lv_screen_active(), LangString_BOOK_SEL_CLEAR_NOTE_CONFIRM, actions, 2) !=
+            nullptr) {
+            return;
+        }
+        // 確認框開不起來（已有其他彈窗）：落回原路徑，不困住使用者。
     }
     BookBookmark entry;
     bool update = false;

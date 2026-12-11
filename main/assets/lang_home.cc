@@ -268,6 +268,15 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_SESSION_ALIVE_SEC_FMT, "对话进行中（约 %d 秒后结束）", "Conversation in progress (ends in about %d sec)", "對話進行中（約 %d 秒後結束）") \
     X(BOOK_AI_NO_ANSWER_TEXT, "尚未收到答案文字", "No answer text yet", "尚未收到答案文字") \
     X(BOOK_AI_HOLD_TO_TALK_HINT, "按住不放，说完再放开", "Hold down while you speak, release when done", "按住不放，說完再放開") \
+    X(BOOK_SEL_UNSAVED_TITLE, "有未保存的修改", "Unsaved changes", "有未儲存的修改") \
+    X(BOOK_SEL_UNSAVED_SAVE_LEAVE, "保存并离开", "Save and leave", "儲存並離開") \
+    X(BOOK_SEL_UNSAVED_DISCARD, "不保存离开", "Discard and leave", "不儲存離開") \
+    X(BOOK_SEL_UNSAVED_KEEP, "继续编辑", "Keep editing", "繼續編輯") \
+    X(BOOK_SEL_CLEAR_NOTE_CONFIRM, "此范围已有备注，画线将清除备注，要继续吗？", "This range has a note. Highlighting will clear it. Continue?", "此範圍已有備註，畫線將清除備註，要繼續嗎？") \
+    X(BOOK_SEL_CONTINUE, "继续", "Continue", "繼續") \
+    X(BOOK_AI_OVERWRITE_NOTE_CONFIRM, "已有手写备注，AI 答案要如何存入？", "A handwritten note exists. How should the AI answer be saved?", "已有手寫備註，AI 答案要如何存入？") \
+    X(BOOK_AI_APPEND_NOTE, "附加到备注", "Append to note", "附加到備註") \
+    X(BOOK_AI_REPLACE_NOTE, "取代备注", "Replace note", "取代備註") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \
