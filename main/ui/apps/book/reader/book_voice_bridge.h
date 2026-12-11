@@ -10,9 +10,15 @@
 //  - 語音問照舊走語音會話；對話畫面〔看全文〕鈕把最新 assistant turn
 //    快照進覆蓋頁；覆蓋頁〔再問〕跳回同一會話（權威檢查，死了變灰＋提示，
 //    不原地重建）；覆蓋頁〔存成備註〕沿用現行「寫完關頁」行為。
-// 不做：第 3 項會話狀態行、第 4 項存完留頁、
-// 第 5 項朗讀鈕、第 6 項 C2 提示、第 7 項關頁 Toast、第 8 項改名。
+// 第 3 項（本檔後補）：C4 會話狀態行——看門每 1 秒更新「對話進行中
+// （約 X 分鐘／秒後結束）」／「對話已結束」，死了〔再問〕變灰（LV_OPA_50
+// ＋ LV_STATE_DISABLED，點了無效且看得出無效）；剩餘時間估算自
+// ConversationController::LastActivityUs()（設計 §3.3），拿不到時只顯示
+// 兩態。點〔再問〕的權威檢查＋Toast 仍為第二道防線。
+// 不做：第 4 項存完留頁、第 5 項朗讀鈕、
+// 第 6 項 C2 提示、第 7 項關頁 Toast、第 8 項改名。
 
+#include <cstdint>
 #include <string>
 #include <lvgl.h>
 #include "business/reader/book_bookmarks.h"
@@ -26,8 +32,13 @@ struct BridgeContext {
     std::string person_id;
     std::string answer;          // 拷貝：答案快照（D5，點〔看全文〕時從 flow 取）
     std::string question;        // 拷貝：最近一則使用者 turn（stt），無則空（第 2 項）
-    // 分階段欄位（設計 §5.2，尚無消費者，後續項次再接）：
-    //   session_generation、last_activity_us（第 3 項剩餘時間估算）。
+    uint32_t session_generation = 0;  // 接手時的會話代次（防舊快照混入新會話）
+    // 第 3 項：橋接快取的最後活動時間（esp_timer_get_time()，微秒）。
+    // 看門每 tick 自 ConversationController::LastActivityUs() 更新；
+    // 0 表示拿不到（控制器尚未記錄），狀態行顯示不帶估算的「對話進行中」。
+    // BridgeReset() 歸零。
+    int64_t last_activity_us = 0;
+    bool overlay_open = false;
 };
 
 /**

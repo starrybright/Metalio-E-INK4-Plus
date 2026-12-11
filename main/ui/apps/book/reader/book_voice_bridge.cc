@@ -8,6 +8,7 @@
 #include "ui/apps/assistant/assistant_flow.h"
 #include "ui/apps/assistant/assistant_screen.h"
 #include "ui/apps/book/reader/book_note_editor.h"
+#include "ui/apps/book/reader/book_voice_bridge_snapshot.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/runtime/haptic_feedback.h"
@@ -21,9 +22,15 @@
 //    分支、ClosePanel() 之前（book_reading_ai.cc）。
 //  - D5：答案快照拷貝自 flow（點〔看全文〕時一次快照，不引用）。
 //  - D2/D3：覆蓋頁專屬 1 秒看門計時器（隨面板生死，不常駐）＋
-//    SessionStateForBridge() 權威檢查；不用 IsActive() 冒充會話活著。
-//    主動通知看守（SetSessionEndedCallback，§3.2 看守二）本項未做：
-//    1 秒輪詢是底線（§3.5 第 3 層），狀態翻轉最多落後 1 秒。
+// 第 3 項（本檔後補）：C4 會話狀態行（UX 評估建議 3、設計 §3.3）。
+// 看門每 1 秒更新狀態行＋〔再問〕可用狀態；剩餘時間估算自
+// ConversationController::LastActivityUs()（第 1 項留空的
+// BridgeContext::last_activity_us 在此接上），拿不到時只顯示兩態。
+// 主動通知看守（SetSessionEndedCallback，§3.2 看守二）仍未做：
+// 1 秒輪詢是底線（§3.5 第 3 層），狀態翻轉最多落後 1 秒。
+// 估算歸零時不自行宣判死亡（權威檢查本 tick 已說活著，只退回不帶估算
+// 的「對話進行中」）；「確認對話狀態中…」的中間態不另顯示——
+// 看門每 tick 本來就重讀權威狀態，1 秒一閃的過渡文字在電子紙上只會徒增刷新。
 //  - §9：BridgeReset() 冪等，掛在 ReleaseReaderSessionForLeave() 與
 //    對話畫面 UNLOADED；DELETE guard 只清面板指標與計時器，不清字串。
 //  - 第 7 項未定案前，關頁走 §8 選項 (a)（關頁＝結束本輪），不加 Toast。
@@ -36,6 +43,7 @@ static constexpr const char* kBridgeLogTag = "VoiceBridge";
 static BridgeContext s_ctx;
 static lv_obj_t* s_overlay_panel = nullptr;          // 答案覆蓋頁（對話畫面子物件）
 static lv_obj_t* s_overlay_scroll = nullptr;         // 覆蓋頁可捲動正文容器
+static lv_obj_t* s_overlay_status_label = nullptr;   // 覆蓋頁會話狀態行（第 3 項）
 static lv_obj_t* s_overlay_ask_again_btn = nullptr;  // 覆蓋頁〔再問〕鈕
 static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
@@ -58,8 +66,34 @@ static void SetAskAgainEnabled(bool enabled) {
     }
 }
 
+// 第 3 項：更新會話狀態行＋〔再問〕可用狀態，回傳本 tick 的權威狀態。
+// 活著時先把控制器的最後活動時間接進 BridgeContext::last_activity_us
+// （控制器回 0＝尚未記錄時保留舊值；舊值亦為 0 時狀態行不帶估算）。
+// 只讀本地狀態、不發網路請求；不重連、不重建會話。
+static BridgeSessionState UpdateSessionStatusLine() {
+    const auto state = ConversationController::GetInstance().SessionStateForBridge();
+    const bool alive = state != BridgeSessionState::kEnded;
+    if (alive) {
+        const int64_t last = ConversationController::GetInstance().LastActivityUs();
+        if (last > 0) {
+            s_ctx.last_activity_us = last;
+        }
+    }
+    if (s_overlay_status_label != nullptr && lv_obj_is_valid(s_overlay_status_label)) {
+        lv_label_set_text(s_overlay_status_label,
+                          BridgeSessionStatusText(alive, s_ctx.last_activity_us, esp_timer_get_time(),
+                                                  LangString_BOOK_AI_SESSION_ALIVE,
+                                                  LangString_BOOK_AI_SESSION_ENDED_SHORT,
+                                                  LangString_BOOK_AI_SESSION_ALIVE_MIN_FMT,
+                                                  LangString_BOOK_AI_SESSION_ALIVE_SEC_FMT)
+                              .c_str());
+    }
+    SetAskAgainEnabled(alive);
+    return state;
+}
+
 // 覆蓋頁看門：每 1 秒讀一次會話權威狀態（顯示用，可過期 1 秒）；
-// 死了 → 〔再問〕變灰、停計時器（S5→S6，§3.2／§4.2）。
+// 死了 → 狀態行改「對話已結束」、〔再問〕變灰、停計時器（S5→S6，§3.2／§4.2）。
 static void OnWatchdogTick(lv_timer_t* timer) {
     // 第一行檢查面板有效，無效即自刪並返回（§3.5 第 3 層）。
     if (s_overlay_panel == nullptr || !lv_obj_is_valid(s_overlay_panel)) {
@@ -71,13 +105,9 @@ static void OnWatchdogTick(lv_timer_t* timer) {
         }
         return;
     }
-    const auto state = ConversationController::GetInstance().SessionStateForBridge();
-    if (state == BridgeSessionState::kEnded) {
-        SetAskAgainEnabled(false);
+    if (UpdateSessionStatusLine() == BridgeSessionState::kEnded) {
         StopWatchdog();
-        return;
     }
-    SetAskAgainEnabled(true);
 }
 
 static void StartWatchdog() {
@@ -97,6 +127,7 @@ static void AttachOverlayDeleteGuard() {
             if (lv_event_get_target(event) == s_overlay_panel) {
                 s_overlay_panel = nullptr;
                 s_overlay_scroll = nullptr;
+                s_overlay_status_label = nullptr;
                 s_overlay_ask_again_btn = nullptr;
                 StopWatchdog();
             }
@@ -113,6 +144,7 @@ static void CloseOverlayPanelOnly() {
     }
     s_overlay_panel = nullptr;
     s_overlay_scroll = nullptr;
+    s_overlay_status_label = nullptr;
     s_overlay_ask_again_btn = nullptr;
 }
 
@@ -176,6 +208,10 @@ static lv_obj_t* BridgeButton(lv_obj_t* parent, const char* text, lv_event_cb_t 
     lv_obj_set_style_pad_all(button, 0, 0);
     lv_obj_set_style_text_color(button, UiColorForeground(), 0);
     lv_obj_set_style_text_font(button, UiFont(), 0);
+    // 第 3 項：變灰看得出無效——〔再問〕死了時整顆鈕（含文字與邊框）以半透明
+    // 呈現（app_store 同款 LV_OPA_50＋LV_STATE_DISABLED 寫法）；LVGL 的
+    // DISABLED 狀態本身就不派發點按，變灰＋點了無效兩層都在這裡。
+    lv_obj_set_style_opa(button, LV_OPA_50, LV_STATE_DISABLED);
     auto* label = lv_label_create(button);
     lv_label_set_text(label, text);
     lv_obj_center(label);
@@ -244,6 +280,16 @@ void BridgeOverlayOpen() {
     lv_label_set_text(title, LangString_BOOK_AI_ASK);
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    // 第 3 項：C4 會話狀態行（標題下方）。活著：「對話進行中（約 X 分鐘／秒
+    // 後結束）」或不帶估算的「對話進行中」；死了：「對話已結束」。文字由
+    // UpdateSessionStatusLine() 每 1 秒（看門）更新；面板關閉即停更。
+    auto* status_label = lv_label_create(panel);
+    s_overlay_status_label = status_label;
+    lv_label_set_text(status_label, LangString_BOOK_AI_SESSION_ALIVE);
+    lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(status_label, lv_pct(100));
+    lv_obj_set_style_text_font(status_label, UiFont(), 0);
+    lv_obj_set_style_text_color(status_label, UiColorForeground(), 0);
     // 第 2 項：C4 頂部「你的問題」行（標題下方、分隔線之上）。問題文字
     // 來自 flow 的 stt（§6.1）；拿不到時整行省略，不影響答案與按鈕。
     if (!s_ctx.question.empty()) {
@@ -319,11 +365,10 @@ void BridgeOverlayOpen() {
     lv_obj_set_flex_grow(ask_again, 1);
     lv_obj_set_flex_grow(close, 1);
 
-    // 看門計時器：開頁時會話已結束（S6）即不啟動（已無需再查），〔再問〕
-    // 直接變灰；否則 1 秒輪詢，死了再轉 S6（§3.2／§4.3）。
-    if (ConversationController::GetInstance().SessionStateForBridge() == BridgeSessionState::kEnded) {
-        SetAskAgainEnabled(false);
-    } else {
+    // 第 3 項：開頁先上漆一次狀態行＋〔再問〕可用狀態（S6 開頁即變灰），
+    // 再決定是否啟動看門——會話已結束（S6）即不啟動（已無需再查）。
+    const bool overlay_alive = UpdateSessionStatusLine() != BridgeSessionState::kEnded;
+    if (overlay_alive) {
         StartWatchdog();
     }
 }

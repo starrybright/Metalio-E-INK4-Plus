@@ -233,6 +233,36 @@ int main() {
     };
     Check("question truncation utf8 safe", SnapQ(q_long, 9) == "第一句");
 
+    // 第 3 項：會話狀態行文字（BridgeSessionStatusText）。
+    // 格式字串以 stub 傳入（與韌體 LangString_BOOK_AI_SESSION_* 同形）。
+    const char* kAlive = "對話進行中";
+    const char* kEnded = "對話已結束";
+    const char* kMinFmt = "對話進行中（約 %d 分鐘後結束）";
+    const char* kSecFmt = "對話進行中（約 %d 秒後結束）";
+    auto Status = [&](bool alive, int64_t last_us, int64_t now_us) {
+        return BridgeSessionStatusText(alive, last_us, now_us, kAlive, kEnded, kMinFmt, kSecFmt);
+    };
+    const int64_t kNow = 1000000000LL;  // 微秒
+    Check("status ended", Status(false, kNow - 10000000LL, kNow) == "對話已結束");
+    Check("status ended ignores last activity", Status(false, 0, kNow) == "對話已結束");
+    Check("status alive no activity -> plain", Status(true, 0, kNow) == "對話進行中");
+    Check("status alive 10s ago -> about 2 min",
+          Status(true, kNow - 10000000LL, kNow) == "對話進行中（約 2 分鐘後結束）");
+    Check("status alive 89s ago -> about 1 min",
+          Status(true, kNow - 89000000LL, kNow) == "對話進行中（約 1 分鐘後結束）");
+    Check("status alive 90s ago -> 60 sec boundary",
+          Status(true, kNow - 90000000LL, kNow) == "對話進行中（約 60 秒後結束）");
+    Check("status alive 100s ago -> 50 sec",
+          Status(true, kNow - 100000000LL, kNow) == "對話進行中（約 50 秒後結束）");
+    Check("status alive 149s ago -> 1 sec",
+          Status(true, kNow - 149000000LL, kNow) == "對話進行中（約 1 秒後結束）");
+    Check("status estimate exhausted -> plain, not ended",
+          Status(true, kNow - 150000000LL, kNow) == "對話進行中");
+    Check("status long exhausted -> plain, not ended",
+          Status(true, kNow - 200000000LL, kNow) == "對話進行中");
+    Check("status future last activity clamped",
+          Status(true, kNow + 5000000LL, kNow) == "對話進行中（約 2 分鐘後結束）");
+
     std::printf("bridge snapshot: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

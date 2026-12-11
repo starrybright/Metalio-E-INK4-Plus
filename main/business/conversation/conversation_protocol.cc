@@ -117,6 +117,7 @@ void ConversationController::EnsureProtocolReady() {
         // 橋接鏡像（§3.4）：通道開了才算會話活著；供 LVGL 執行緒的
         // SessionStateForBridge() 讀，不直接碰 protocol_。
         audio_channel_open_.store(true, std::memory_order_release);
+        NoteBridgeActivity();  // 通道建立即為活動起點（設計 §3.3）
         FirmwareMemoryCheckpoint("chat-channel-open");
         auto& board = Board::GetInstance();
         auto codec = board.GetAudioCodec();
@@ -151,6 +152,9 @@ void ConversationController::EnsureProtocolReady() {
         if (!current_session() || !ValidConversationEnvelope(root)) {
             return;
         }
+        // 任何伺服器來訊皆為語音活動（stt／tts sentence_start／stop、llm、
+        // mcp……，設計 §3.3）：記一筆，橋接的 150 秒剩餘估算以此為起點。
+        NoteBridgeActivity();
         try {
 
             auto type = cJSON_GetObjectItem(root, "type");

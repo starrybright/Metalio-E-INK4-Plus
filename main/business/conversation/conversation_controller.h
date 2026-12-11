@@ -77,6 +77,18 @@ public:
     /** @brief 橋接查詢：目前會話對橋接而言是建立中／活著／已結束（§3.4） */
     BridgeSessionState SessionStateForBridge() const;
 
+    /**
+     * @brief 橋接查詢：會話最後活動時間（esp_timer_get_time()，微秒）。
+     *
+     * 設計 §3.3：由控制器集中維護，不由橋接在 UI 層猜測。更新點：
+     * StartSession()（會話建立）、StartListening()／StopListening()
+     * （使用者按住／放開）、OnAudioChannelOpened（通道建立）、
+     * OnIncomingJson（任何伺服器來訊：stt／tts sentence_start／stop 等）。
+     * 從未記錄時回傳 0——呼叫端顯示不帶剩餘時間的「對話進行中」，
+     * 絕不編造數字。原子變數，LVGL 執行緒可直接讀。
+     */
+    int64_t LastActivityUs() const;
+
     /** @brief 保存播报开关；会话线程返回提交结果，其他线程返回请求是否成功接纳 */
     bool SetLocalTtsEnabled(bool enabled);
 
@@ -108,6 +120,7 @@ private:
     };
     ConversationController() = default;
     void PostEvents(uint32_t bits);
+    void NoteBridgeActivity();  // 記一筆橋接用最後活動時間（設計 §3.3）
     void DispatchVoiceEvents();
     void StartSessionOnTask(bool enter_listening, uint32_t generation);
     void StopSessionOnTask();
@@ -150,6 +163,10 @@ private:
                                                       // TeardownProtocol 維護；protocol_ 只
                                                       // 活在語音任務執行緒，LVGL 執行緒不可
                                                       // 直接讀它，橋接改讀此鏡像（§3.4）。
+    std::atomic<int64_t> last_activity_us_{0};  // 橋接用最後活動時間（設計 §3.3）：
+                                                      // 會話建立／按住／放開／通道建立／
+                                                      // 任何伺服器來訊時更新；LVGL 執行緒
+                                                      // 經 LastActivityUs() 讀，不碰 protocol_。
     std::atomic<bool> audio_mode_wait_pending_{false};  // 合并硬件就绪等待
     uint32_t voice_session_generation_ = 0;             // 当前协议所属会话，控制线程访问
     std::atomic<uint32_t> voice_events_{0};             // 合并待处理命令

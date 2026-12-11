@@ -124,6 +124,7 @@ void ConversationController::StartSession(bool enter_listening) {
     if (phase == SystemPhase::Updating || phase == SystemPhase::Restarting || phase == SystemPhase::Failed) {
         return;
     }
+    NoteBridgeActivity();  // 會話（重）建立即為活動起點（設計 §3.3）
     requests_.Start(enter_listening);
     PostEvents(MAIN_EVENT_PREPARE_VOICE);
 }
@@ -151,6 +152,14 @@ BridgeSessionState ConversationController::SessionStateForBridge() const {
     return BridgeSessionState::kEnded;
 }
 
+int64_t ConversationController::LastActivityUs() const {
+    return last_activity_us_.load(std::memory_order_acquire);
+}
+
+void ConversationController::NoteBridgeActivity() {
+    last_activity_us_.store(esp_timer_get_time(), std::memory_order_release);
+}
+
 void ConversationController::SwitchPerson(const std::string& person_id) {
     PersonStore::GetInstance().SelectCurrent(person_id);
     // 先收尾舊工作階段再啟新代次：DispatchVoiceEvents 依序處理 STOP→PREPARE，
@@ -160,9 +169,11 @@ void ConversationController::SwitchPerson(const std::string& person_id) {
 }
 
 void ConversationController::StartListening() {
+    NoteBridgeActivity();  // 使用者按住說話（設計 §3.3 更新點）
     PostEvents(MAIN_EVENT_START_LISTENING);
 }
 void ConversationController::StopListening() {
+    NoteBridgeActivity();  // 使用者放開（設計 §3.3 更新點）
     PostEvents(MAIN_EVENT_STOP_LISTENING);
 }
 void ConversationController::AbortSpeakingToIdle() {

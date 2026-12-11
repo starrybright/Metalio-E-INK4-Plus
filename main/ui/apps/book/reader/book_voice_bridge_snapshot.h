@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -31,6 +32,58 @@
 constexpr size_t kBridgeMaxAnswerBytes = 16384;  // 與 reading_ai.cc kMaxAnswerBytes 相同
 constexpr size_t kBridgeMaxQuestionBytes = 1024;  // 口述問題短；存進 BridgeContext 的上限
 constexpr size_t kBridgeMaxScanItems = 1024;     // 後向掃描上限（項目數）
+constexpr int64_t kBridgeSessionIdleTimeoutSec = 150;  // 伺服器端閒置關閉秒數
+                                                       // （設計 §3.3）：韌體內沒有這個計時器，
+                                                       // 僅供狀態行「約」估算，絕非精確倒數
+
+/**
+ * @brief C4 會話狀態行文字（設計 §3.3、UX 評估建議 3，第 3 項）。
+ *
+ * 純函式，主機可測；格式字串由呼叫端傳入語言字串（韌體端為
+ * LangString_BOOK_AI_SESSION_*，測試端為 stub）。
+ *  - 已結束 → ended_text（「對話已結束」）。
+ *  - 活著且最後活動時間拿不到（<= 0）→ 不帶估算的 alive_text，絕不編造數字。
+ *  - 活著且有最後活動時間 → 150 秒 − 經過秒數，帶「約」的估算：
+ *    剩餘 > 60 秒顯示「約 X 分鐘後結束」（X 向下取整，150 秒即「約 2 分鐘」），
+ *    其餘顯示「約 X 秒後結束」。
+ *  - 估算歸零時不自行宣判死亡：權威檢查本 tick 已說活著，只退回不帶估算的
+ *    alive_text；有新活動時估算自然恢復（下一個 tick 讀到更新的
+ *    last_activity_us）。
+ */
+inline std::string BridgeSessionStatusText(bool alive, int64_t last_activity_us, int64_t now_us,
+                                           const char* alive_text, const char* ended_text,
+                                           const char* alive_min_fmt, const char* alive_sec_fmt) {
+    if (!alive) {
+        return ended_text != nullptr ? std::string(ended_text) : std::string{};
+    }
+    if (alive_text == nullptr) {
+        return std::string{};
+    }
+    if (last_activity_us <= 0) {
+        return std::string(alive_text);
+    }
+    int64_t elapsed_sec = (now_us - last_activity_us) / 1000000LL;
+    if (elapsed_sec < 0) {
+        elapsed_sec = 0;
+    }
+    const int64_t remaining = kBridgeSessionIdleTimeoutSec - elapsed_sec;
+    if (remaining <= 0) {
+        return std::string(alive_text);
+    }
+    char buf[128];
+    if (remaining > 60) {
+        if (alive_min_fmt == nullptr) {
+            return std::string(alive_text);
+        }
+        std::snprintf(buf, sizeof(buf), alive_min_fmt, static_cast<int>(remaining / 60));
+    } else {
+        if (alive_sec_fmt == nullptr) {
+            return std::string(alive_text);
+        }
+        std::snprintf(buf, sizeof(buf), alive_sec_fmt, static_cast<int>(remaining));
+    }
+    return std::string(buf);
+}
 
 // span 唯讀視圖：文字借用（不擁有）、粗體旗標。
 struct BridgeSpanView {
