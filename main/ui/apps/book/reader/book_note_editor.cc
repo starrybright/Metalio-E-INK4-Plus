@@ -22,6 +22,7 @@
 #include "ui/common/widgets/screen_common.h"
 
 static lv_obj_t* s_panel = nullptr;      // 備註覆蓋頁
+static lv_obj_t* s_keyboard_layer = nullptr;  // 第 7 項：鍵盤全屏層（無 padding，鍵盤貼底）
 static lv_obj_t* s_textarea = nullptr;   // 備註輸入框（注音鍵盤 v3）
 static bool s_saving = false;            // 寫盤進行中，不接第二次
 static bool s_existing = false;          // 編輯已存項目（可刪、可前往該頁）
@@ -47,11 +48,16 @@ static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
     return text.substr(0, end);
 }
 
+static void DeleteKeyboardLayer();  // 第 7 項：刪鍵盤全屏層（定義在 AttachPanelDeleteGuard 後）
+
 static void ClosePanel() {
+    // 第 7 項：先刪鍵盤層（鍵盤 DELETE 回呼會拆 textarea 事件，此時
+    // textarea 還活著），再刪面板；順序反了會對已刪的 textarea 操作。
+    DeleteKeyboardLayer();
     if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
         lv_obj_delete(s_panel);
     }
-    s_panel = s_textarea = nullptr;
+    s_panel = s_keyboard_layer = s_textarea = nullptr;
     s_existing = false;
     s_entry_id = 0;
     s_entry = BookBookmark{};
@@ -87,6 +93,53 @@ static void AttachPanelDeleteGuard() {
 }
 
 /**
+ * @brief 第 7 項：鍵盤全屏層——無 padding 的透明容器，鍵盤改掛此層。
+ *
+ * 根因同問 AI 頁：鍵盤卡片 FLOATING + LV_ALIGN_BOTTOM_MID，對齊以父容器
+ * content 區（扣 padding 後）計算；備註面板 pad_all = UiSx(16) 使鍵盤
+ * 左右各縮 23px、底部留空 23px。比照書架遮罩：remove_style_all、
+ * 100%×100%、不設 padding、不接點擊；掛在 screen 下、面板之後建。
+ * 刪層路徑與面板同款：DELETE 自清 + ClosePanel 先刪層再刪面板 +
+ * ClearStalePanel 清孤層，三邊冪等。
+ */
+static void AttachKeyboardLayerDeleteGuard() {
+    lv_obj_add_event_cb(
+        s_keyboard_layer,
+        [](lv_event_t* event) {
+            if (lv_event_get_target(event) == s_keyboard_layer) {
+                s_keyboard_layer = nullptr;
+            }
+        },
+        LV_EVENT_DELETE, nullptr);
+}
+
+static void DeleteKeyboardLayer() {
+    if (s_keyboard_layer != nullptr && lv_obj_is_valid(s_keyboard_layer)) {
+        lv_obj_delete(s_keyboard_layer);
+    }
+    s_keyboard_layer = nullptr;
+}
+
+static lv_obj_t* CreateKeyboardLayer(lv_obj_t* screen) {
+    if (screen == nullptr || !lv_obj_is_valid(screen)) {
+        return nullptr;
+    }
+    auto* layer = lv_obj_create(screen);
+    if (layer == nullptr) {
+        return nullptr;
+    }
+    s_keyboard_layer = layer;
+    AttachKeyboardLayerDeleteGuard();
+    lv_obj_remove_style_all(layer);
+    lv_obj_set_size(layer, lv_pct(100), lv_pct(100));
+    lv_obj_set_pos(layer, 0, 0);
+    lv_obj_set_style_bg_opa(layer, LV_OPA_TRANSP, 0);
+    lv_obj_remove_flag(layer, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
+    return layer;
+}
+
+/**
  * @brief 縱深防禦：面板指標殘留但 LVGL 物件已失效時，先清掉殘留指標。
  *
  * 正常路徑 DELETE 回呼已歸空，此處只防萬一；s_textarea 為面板子樹，隨同失效。
@@ -94,11 +147,19 @@ static void AttachPanelDeleteGuard() {
 static void ClearStalePanel() {
     if (s_panel != nullptr && !lv_obj_is_valid(s_panel)) {
         ESP_LOGW(TAG, "note-editor open: stale panel, clearing");
+        // 第 7 項：面板被外部刪樹時，鍵盤層是 screen 下的兄弟節點、不會
+        // 跟著刪，須一併清掉，否則鍵盤孤兒殘留。
+        DeleteKeyboardLayer();
         s_panel = s_textarea = nullptr;
         s_existing = false;
         s_entry_id = 0;
         s_entry = BookBookmark{};
         s_on_saved = {};
+    } else if (s_panel == nullptr && s_keyboard_layer != nullptr) {
+        // 第 7 項：面板已不在、鍵盤層孤兒，一併清掉。
+        DeleteKeyboardLayer();
+    } else if (s_keyboard_layer != nullptr && !lv_obj_is_valid(s_keyboard_layer)) {
+        s_keyboard_layer = nullptr;
     }
 }
 
@@ -319,7 +380,15 @@ static void OpenEditorPanel() {
     }
     auto* cancel = NoteButton(row2, LangString_BOOK_SEL_CANCEL, [](lv_event_t*) { ClosePanel(); });
     lv_obj_set_flex_grow(cancel, 1);
-    auto* keyboard = ScreenPinyinInputCreate(panel, textarea, []() { SaveCurrentNote(); });
+    // 第 7 項：鍵盤改掛無 padding 全屏層（比照書架遮罩），不再掛在
+    // pad_all = UiSx(16) 的面板下，否則左右各縮 23px、底部留空 23px。
+    auto* keyboard_layer = CreateKeyboardLayer(screen);
+    if (keyboard_layer == nullptr) {
+        ScreenShowToast(LangString_BOOK_AI_OFFLINE);
+        ClosePanel();
+        return;
+    }
+    auto* keyboard = ScreenPinyinInputCreate(keyboard_layer, textarea, []() { SaveCurrentNote(); });
     if (keyboard == nullptr) {
         ScreenShowToast(LangString_BOOK_AI_OFFLINE);
         ClosePanel();

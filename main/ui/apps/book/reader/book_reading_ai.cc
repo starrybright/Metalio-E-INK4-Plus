@@ -27,6 +27,7 @@ static constexpr size_t kParaPreviewBytes = 42;  // 段落按鈕顯示的前綴�
 static constexpr size_t kMaxParagraphs = 12;     // 問這段清單上限
 
 static lv_obj_t* s_panel = nullptr;      // 問答覆蓋頁（問題頁與答案頁共用）
+static lv_obj_t* s_keyboard_layer = nullptr;  // 第 7 項：鍵盤全屏層（無 padding，鍵盤貼底）
 static lv_obj_t* s_scroll = nullptr;     // 答案頁可捲動正文容器
 static lv_obj_t* s_answer_label = nullptr;
 static lv_obj_t* s_textarea = nullptr;
@@ -53,6 +54,7 @@ struct ReadingAiParaPreview {
 };
 
 static void OpenPanel(const std::vector<ReadingAiParaPreview>& paras, bool show_scope);
+static void DeleteKeyboardLayer();  // 第 7 項：刪鍵盤全屏層（定義在 AttachPanelDeleteGuard 後）
 
 static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
     if (text.size() <= max_bytes) {
@@ -76,11 +78,14 @@ static void StopPoll() {
 static void ClosePanel() {
     s_busy = false;
     StopPoll();
+    // 第 7 項：先刪鍵盤層（鍵盤 DELETE 回呼會拆 textarea 事件，此時
+    // textarea 還活著），再刪面板；順序反了會對已刪的 textarea 操作。
+    DeleteKeyboardLayer();
     if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
         lv_obj_delete(s_panel);
     }
-    s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn =
-        s_prev_btn = s_next_btn = nullptr;
+    s_panel = s_keyboard_layer = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn =
+        s_para_btn = s_prev_btn = s_next_btn = nullptr;
     s_scope_text.clear();
     s_book_title.clear();
     s_person_id.clear();
@@ -120,6 +125,56 @@ static void AttachPanelDeleteGuard() {
 }
 
 /**
+ * @brief 第 7 項：鍵盤全屏層——無 padding 的透明容器，鍵盤改掛此層。
+ *
+ * 根因：鍵盤卡片 FLOATING + LV_ALIGN_BOTTOM_MID，對齊以父容器 content
+ * 區（扣 padding 後）計算；問答面板 pad_all = UiSx(16) 使鍵盤左右各縮
+ * 23px、底部留空 23px。書架搜尋鍵盤掛在無 padding 全屏遮罩下貼齊四邊。
+ * 本層比照書架遮罩：remove_style_all、100%×100%、不設 padding、不接
+ * 點擊（只讓鍵盤子樹接點擊）；掛在 read_scr 下、面板之後建，鍵盤畫在
+ * 面板之上。不可直接掛 read_scr，否則刪面板時鍵盤不會跟著刪。
+ * 刪層路徑與面板同款：DELETE 自清 + ClosePanel 先刪層再刪面板 +
+ * ClearStalePanel 清孤層，三邊冪等。
+ */
+static void AttachKeyboardLayerDeleteGuard() {
+    lv_obj_add_event_cb(
+        s_keyboard_layer,
+        [](lv_event_t* event) {
+            if (lv_event_get_target(event) == s_keyboard_layer) {
+                s_keyboard_layer = nullptr;
+            }
+        },
+        LV_EVENT_DELETE, nullptr);
+}
+
+static void DeleteKeyboardLayer() {
+    if (s_keyboard_layer != nullptr && lv_obj_is_valid(s_keyboard_layer)) {
+        lv_obj_delete(s_keyboard_layer);
+    }
+    s_keyboard_layer = nullptr;
+}
+
+static lv_obj_t* CreateKeyboardLayer() {
+    auto& st = Book_State();
+    if (st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
+        return nullptr;
+    }
+    auto* layer = lv_obj_create(st.reader.read_scr);
+    if (layer == nullptr) {
+        return nullptr;
+    }
+    s_keyboard_layer = layer;
+    AttachKeyboardLayerDeleteGuard();
+    lv_obj_remove_style_all(layer);
+    lv_obj_set_size(layer, lv_pct(100), lv_pct(100));
+    lv_obj_set_pos(layer, 0, 0);
+    lv_obj_set_style_bg_opa(layer, LV_OPA_TRANSP, 0);
+    lv_obj_remove_flag(layer, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
+    return layer;
+}
+
+/**
  * @brief 縱深防禦：面板指標殘留但 LVGL 物件已失效時，先清掉全部殘留指標。
  *
  * 正常路徑 DELETE 回呼已歸空，此處只防萬一；殘留子物件指標皆為面板子樹，
@@ -130,12 +185,20 @@ static void ClearStalePanel() {
         ESP_LOGW(TAG, "reading-ai open: stale panel, clearing");
         StopPoll();
         s_busy = false;
+        // 第 7 項：面板被外部刪樹時，鍵盤層是 read_scr 下的兄弟節點、不會
+        // 跟著刪，須一併清掉，否則鍵盤孤兒殘留。
+        DeleteKeyboardLayer();
         s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_para_list = s_page_btn = s_para_btn =
             s_prev_btn = s_next_btn = nullptr;
         // 前一輪選區／答案殘留不可漏進下一輪答案頁（否則整頁問答也出現〔存成備註〕）。
         s_sel_range = BookSourceRange{};
         s_has_sel_range = false;
         s_last_answer.clear();
+    } else if (s_panel == nullptr && s_keyboard_layer != nullptr) {
+        // 第 7 項：面板已不在、鍵盤層孤兒（例如上輪異常路徑），一併清掉。
+        DeleteKeyboardLayer();
+    } else if (s_keyboard_layer != nullptr && !lv_obj_is_valid(s_keyboard_layer)) {
+        s_keyboard_layer = nullptr;
     }
 }
 
@@ -317,6 +380,8 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     const std::string answer = request->answer;
     s_last_answer = answer;
     SetBusy(false, "");
+    // 第 7 項：答案頁沒有鍵盤，問題頁的鍵盤層須先刪，否則殘留蓋住答案頁。
+    DeleteKeyboardLayer();
     if (s_panel != nullptr && lv_obj_is_valid(s_panel)) {
         lv_obj_delete(s_panel);
     }
@@ -758,7 +823,15 @@ static void OpenPanel(const std::vector<ReadingAiParaPreview>& paras, bool show_
     lv_obj_set_style_text_font(status, UiFont(), 0);
     lv_obj_set_style_text_color(status, UiColorForeground(), 0);
 
-    auto* keyboard = ScreenPinyinInputCreate(panel, textarea, OnCustomQuestion);
+    // 第 7 項：鍵盤改掛無 padding 全屏層（比照書架遮罩），不再掛在
+    // pad_all = UiSx(16) 的面板下，否則左右各縮 23px、底部留空 23px。
+    auto* keyboard_layer = CreateKeyboardLayer();
+    if (keyboard_layer == nullptr) {
+        ScreenShowToast(LangString_BOOK_AI_OFFLINE);
+        ClosePanel();
+        return;
+    }
+    auto* keyboard = ScreenPinyinInputCreate(keyboard_layer, textarea, OnCustomQuestion);
     if (keyboard == nullptr) {
         ScreenShowToast(LangString_BOOK_AI_OFFLINE);
         ClosePanel();
