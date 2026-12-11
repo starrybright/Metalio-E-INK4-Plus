@@ -1,4 +1,5 @@
 #include <atomic>
+#include "sdkconfig.h"
 #include "ui/apps/settings/settings_test/settings_test_common.h"
 #include "boards/common/board/board.h"
 #include "ui/common/drawing/font/ui_fonts.h"
@@ -109,11 +110,15 @@ DualNetworkBoard* SettingsTest_GetDualBoard() {
 }
 
 Nt26Board* SettingsTest_GetNt26Board() {
+#if CONFIG_PRODUCT_GLOBAL
+    return nullptr;
+#else
     auto& board = Board::GetInstance();
     if (auto* dual = dynamic_cast<DualNetworkBoard*>(&board)) {
         return dynamic_cast<Nt26Board*>(&dual->GetCurrentBoard());
     }
     return dynamic_cast<Nt26Board*>(&board);
+#endif
 }
 
 bool SettingsTest_IsCellNetwork() {

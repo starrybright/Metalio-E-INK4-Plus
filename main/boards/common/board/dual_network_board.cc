@@ -7,8 +7,10 @@
 #include "assets/lang_config.h"
 #include "infra/storage/settings.h"
 #include "config.h"
+#if !CONFIG_PRODUCT_GLOBAL
 #include "uart_eth_modem.h"
 #include "nt26_board.h"
+#endif
 #include "ui/common/drawing/display.h"
 #include "wifi_board.h"
 
@@ -113,15 +115,17 @@ bool DualNetworkBoard::SaveNetworkTypeToSettings(NetworkType type) try {
 }
 
 void DualNetworkBoard::InitializeCurrentBoard() {
+#if !CONFIG_PRODUCT_GLOBAL
     if (network_type_ == NetworkType::CELLULAR) {
         ESP_LOGI(TAG, "Initialize cellular board");
 
         current_board_ =
             std::make_unique<Nt26Board>(cellular_tx_pin_, cellular_rx_pin_, cellular_dtr_pin_, cellular_ri_pin_);
-    } else {
-        ESP_LOGI(TAG, "Initialize WiFi board");
-        current_board_ = std::make_unique<WifiBoard>();
+        return;
     }
+#endif
+    ESP_LOGI(TAG, "Initialize WiFi board");
+    current_board_ = std::make_unique<WifiBoard>();
 }
 
 bool DualNetworkBoard::SwitchToNetworkType(NetworkType type) {
@@ -141,8 +145,12 @@ bool DualNetworkBoard::SwitchToNetworkType(NetworkType type) {
     }
     auto display = GetDisplay();
     if (display) {
+#if CONFIG_PRODUCT_GLOBAL
+        display->ShowNotification(LangString_SWITCH_TO_WIFI_NETWORK);
+#else
         display->ShowNotification(type == NetworkType::CELLULAR ? LangString_SWITCH_TO_4G_NETWORK
                                                                 : LangString_SWITCH_TO_WIFI_NETWORK);
+#endif
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
     SystemRequestReboot();

@@ -324,6 +324,7 @@ void SettingsNetworkTab_BuildCellular(lv_obj_t* page) {
     if (!NetworkSettingsSupportsCellular()) {
         return;
     }
+#if !CONFIG_PRODUCT_GLOBAL
     auto* controls = SettingsCreateListGroup(page);
     s_ui.power_btn = SettingsCreateToggle(controls, LangString_COMMON_CELLULAR_4G, OnNetworkPowerClicked);
     BuildSimSection(page);
@@ -331,4 +332,5 @@ void SettingsNetworkTab_BuildCellular(lv_obj_t* page) {
     RefreshNetworkOptions();
     auto* info = SettingsCreateSection(page, LangString_SETTINGS_NETWORK_INFORMATION);
     SettingsNetworkSignal_Build(info, true, true);
+#endif
 }

@@ -1,4 +1,5 @@
 #include <atomic>
+#include "sdkconfig.h"
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -20,7 +21,9 @@
 #include "boards/common/bluetooth/ble_page_turner.h"
 #include "boards/common/board/board.h"
 #include "boards/common/board/dual_network_board.h"
+#if !CONFIG_PRODUCT_GLOBAL
 #include "boards/common/board/nt26_board.h"
+#endif
 #include "boards/common/power/bq27220/bq27220_gauge.h"
 #include "boards/common/power/cx25601n/cx25601n.h"
 #include "boards/common/power/power_hw.h"
@@ -43,25 +46,33 @@ static std::atomic<bool> s_resuming{false};
 static std::atomic<uint32_t> s_resume_sequence{0};
 static std::atomic<uint32_t> s_resume_errors{0};
 
+#if !CONFIG_PRODUCT_GLOBAL
 static Nt26Board* CellularBoard() {
     auto* dual = dynamic_cast<DualNetworkBoard*>(&Board::GetInstance());
     return dual && dual->GetNetworkType() == NetworkType::CELLULAR ? dynamic_cast<Nt26Board*>(&dual->GetCurrentBoard())
                                                                    : nullptr;
 }
+#endif
 
 static void PrepareNetworkPowerOff() {
+#if !CONFIG_PRODUCT_GLOBAL
     if (auto* cell = CellularBoard()) {
         cell->PreparePowerOff();
     }
+#endif
 }
 
 static void NetworkPowerRestored(bool recover) {
+#if !CONFIG_PRODUCT_GLOBAL
     if (auto* cell = CellularBoard()) {
         cell->OnPowerRestored();
         if (recover) {
             cell->RecoverAfterPowerOnAsync();
         }
     }
+#else
+    (void)recover;
+#endif
 }
 
 static bool SleepCancelled() {
@@ -158,9 +169,11 @@ void PowerLifecycleInit() {
 }
 
 void PowerLifecycleResumeCellular() {
+#if !CONFIG_PRODUCT_GLOBAL
     if (auto* cell = CellularBoard()) {
         cell->RecoverAfterPowerOnAsync();
     }
+#endif
 }
 
 esp_err_t PowerLifecyclePauseNetwork() {
@@ -168,11 +181,13 @@ esp_err_t PowerLifecyclePauseNetwork() {
         WifiSetupCloseCurrent(false);
         return ESP_ERR_INVALID_STATE;
     }
+#if !CONFIG_PRODUCT_GLOBAL
     if (auto* cell = CellularBoard()) {
         const auto result = cell->PauseNetwork();
         NotifyNetworkChanged();
         return result;
     }
+#endif
     const auto result = WifiRadio::GetInstance().PauseForSleep(PowerLifecycleIsStandby());
     NotifyNetworkChanged();
     return result;
@@ -182,10 +197,12 @@ esp_err_t PowerLifecycleResumeNetwork() {
     if (!WifiSetupIsClosed()) {
         return ESP_ERR_INVALID_STATE;
     }
+#if !CONFIG_PRODUCT_GLOBAL
     if (CellularBoard()) {
         PowerLifecycleResumeCellular();
         return ESP_OK;
     }
+#endif
     const auto result = WifiRadio::GetInstance().ResumeFromSleep();
     NotifyNetworkChanged();
     return result;

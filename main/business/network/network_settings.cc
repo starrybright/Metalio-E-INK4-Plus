@@ -8,6 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <wifi_station.h>
+#include "sdkconfig.h"
 #include "network_settings.h"
 #include "wifi_setup.h"
 #include "assets/lang_cellular.h"
@@ -15,7 +16,11 @@
 #include "assets/lang_network.h"
 #include "assets/lang_screen.h"
 #include "boards/common/board/dual_network_board.h"
+#if !CONFIG_PRODUCT_GLOBAL
 #include "boards/common/board/nt26_board.h"
+#else
+class Nt26Board;  // 國際版不編入蜂窩板，僅保留指標型別供介面使用
+#endif
 #include "boards/common/board/wifi_board.h"
 #include "business/transfer/ap_transfer.h"
 #include "infra/storage/settings.h"
@@ -40,9 +45,13 @@ NetworkModemSession::~NetworkModemSession() {
 }
 
 static Nt26Board* SimBoard() {
+#if CONFIG_PRODUCT_GLOBAL
+    return nullptr;
+#else
     auto& board = Board::GetInstance();
     auto* dual = dynamic_cast<DualNetworkBoard*>(&board);
     return dynamic_cast<Nt26Board*>(dual ? &dual->GetCurrentBoard() : &board);
+#endif
 }
 
 bool NetworkSettingsSupportsCellular() {
@@ -51,14 +60,21 @@ bool NetworkSettingsSupportsCellular() {
 }
 
 bool NetworkCellularIsEnabled() {
+#if CONFIG_PRODUCT_GLOBAL
+    return false;
+#else
     auto* board = SimBoard();
     return board && board->IsUserEnabled();
+#endif
 }
 
 NetworkWifiSwitchState NetworkCellularGetSwitchState() {
     return s_cell_state.load();
 }
 
+#if CONFIG_PRODUCT_GLOBAL
+void NetworkCellularToggle() {}
+#else
 void NetworkCellularToggle() try {
     auto* board = SimBoard();
     if (!board || s_cell_state.exchange(NetworkWifiSwitchState::kSwitching) == NetworkWifiSwitchState::kSwitching) {
@@ -95,6 +111,9 @@ void NetworkCellularToggle() try {
     ESP_LOGE(TAG, "operation=cell_switch result=no_memory");
 }
 
+#endif
+
+#if !CONFIG_PRODUCT_GLOBAL
 static bool SaveSimSlot(int slot) {
     Settings settings("network", true);
     return settings.SetInt("sim_slot", slot) && settings.Commit();
@@ -115,6 +134,18 @@ static int ParseSimSlot(const std::string& response) {
     return response[pos] - '0';
 }
 
+#endif
+
+#if CONFIG_PRODUCT_GLOBAL
+// 國際版無蜂窩硬體：SIM 查詢視為無事可做，切卡回報無 4G。
+static void QuerySim(NetworkSettingsResult& result) {
+    result.ok = true;
+}
+
+static void SwitchSim(NetworkSettingsResult& result) {
+    std::snprintf(result.error, sizeof(result.error), "%s", LangString_SETTINGS_NET_NO_4G);
+}
+#else
 static bool SendSimCommand(Nt26Board& board, const char* command, uint32_t timeout_ms, const char* stage) {
     std::string response;
     const esp_err_t error = board.SendAtCommand(command, response, timeout_ms, true);
@@ -254,6 +285,8 @@ static void SwitchSim(NetworkSettingsResult& result) {
     }
 }
 
+#endif
+
 static NetworkSettingsRequest SubmitNetworkSettings(NetworkSettingsOperation operation, int slot, NetworkType type) try {
     std::lock_guard<std::mutex> lock(s_mutex);
     const auto current = s_request.lock();
@@ -344,6 +377,25 @@ std::shared_ptr<const NetworkSignalResult> NetworkSettingsSampleSignal(bool cell
     if (!TaskExecutor::Schedule([result, cellular_only] {
         {
             PowerNeedHold hold(PowerNeed::StandbyInhibit);
+#if CONFIG_PRODUCT_GLOBAL
+            try {
+                if (cellular_only) {
+                    result->kind = NetworkSignalKind::CellUnavailable;
+                } else if (dynamic_cast<WifiBoard*>(&Board::GetInstance()) ||
+                           dynamic_cast<DualNetworkBoard*>(&Board::GetInstance())) {
+                    auto& wifi = WifiStation::GetInstance();
+                    if (!wifi.IsConnected()) {
+                        result->kind = NetworkSignalKind::WifiDisconnected;
+                    } else {
+                        wifi_ap_record_t ap{};
+                        if (wifi.TryGetApInfo(ap)) {
+                            result->kind = NetworkSignalKind::WifiSignal;
+                            result->strength = ap.rssi;
+                        } else {
+                            result->kind = NetworkSignalKind::WifiReadFailed;
+                        }
+                    }
+#else
             try {
                 auto* board = SimBoard();
                 if (board && board->IsUserEnabled()) {
@@ -373,6 +425,7 @@ std::shared_ptr<const NetworkSignalResult> NetworkSettingsSampleSignal(bool cell
                             result->kind = NetworkSignalKind::WifiReadFailed;
                         }
                     }
+#endif
                 }
             } catch (const std::bad_alloc&) {
                 ESP_LOGW(TAG, "operation=sample_signal result=no_memory");

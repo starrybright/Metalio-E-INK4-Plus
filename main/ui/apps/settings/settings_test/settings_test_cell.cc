@@ -1,3 +1,12 @@
+#include "sdkconfig.h"
+#if CONFIG_PRODUCT_GLOBAL
+// 國際版無 4G 硬體：蜂窩產測不編入，僅保留空實作供產測頁收尾呼叫。
+#include "ui/apps/settings/settings_test/settings_test_cell.h"
+
+void SettingsTestCell_StartAutoSequence() {}
+void SettingsTestCell_StopStartTimer() {}
+void SettingsTestCell_StopRetryTimer() {}
+#else
 #include <lvgl.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -185,3 +194,4 @@ void SettingsTestCell_StopStartTimer() {
 void SettingsTestCell_StopRetryTimer() {
     StopCellRetryTimerInternal();
 }
+#endif

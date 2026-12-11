@@ -23,8 +23,6 @@ set(BOARD_COMMON_SRCS
     "boards/common/bluetooth/ble_page_turner.cc"
     "boards/common/board/board.cc"
     "boards/common/board/dual_network_board.cc"
-    "boards/common/board/nt26_board.cc"
-    "boards/common/board/uart_eth_modem.cc"
     "boards/common/board/wifi_board.cc"
     "boards/common/bus/flash_access.cc"
     "boards/common/bus/i2c/i2c_device.cc"
@@ -51,6 +49,18 @@ set(BOARD_COMMON_SRCS
     "boards/common/storage/usb_virtual_disk.cc"
     "boards/common/storage/wifi_config_storage.cc"
 )
+# 國際版（GLOBAL）無 4G 硬體：NT26 蜂窩板與 UART 乙太網路 modem 不編入，
+# 省下 bin 容量；國內版維持原樣。早期依賴掃描時 CONFIG 尚未載入，
+# 先納入作為超集，正式建置才依產品版本排除。
+if(CMAKE_BUILD_EARLY_EXPANSION OR NOT CONFIG_PRODUCT_GLOBAL)
+    list(APPEND BOARD_COMMON_SRCS
+        "boards/common/board/nt26_board.cc"
+        "boards/common/board/uart_eth_modem.cc"
+    )
+    set(CELLULAR_SRCS "business/diagnostics/cell_diagnostic.cc")
+else()
+    set(CELLULAR_SRCS "")
+endif()
 
 set(BOARD_INCLUDE_DIRS
     "boards/common/audio/bluetooth"
@@ -406,7 +416,7 @@ idf_component_register(
         "sysmgmt/time/network_time.cc"
         "business/diagnostics/log_upload.cc"
         "business/diagnostics/aging_test.cc"
-        "business/diagnostics/cell_diagnostic.cc"
+        ${CELLULAR_SRCS}
         "business/diagnostics/camera_diagnostic.cc"
         "business/diagnostics/wifi_diagnostic.cc"
         "business/mcp_tool/mcp_tools.cc"
