@@ -59,9 +59,23 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
  * 的保險：max_lines 由呼叫端依該頁版面允許的最大值給定，超過才在區塊內
  * 捲動。呼叫端負責守門（has_sel_range 且文字非空才呼叫；整頁問答不
  * 顯示），本函式只在 text 非空時建立區塊＋分隔線。
+ * S13 flex_fill=true（問題頁／備註編輯器）：區塊 flex 吃面板剩餘
+ * 高度、下方按鈕列釘底，max_lines 不決定高度，超長區塊內捲動；
+ * 呼叫端面板高度須先定死（螢幕高－鍵盤首選高）。回傳區塊物件，
+ * 未建立回 nullptr。
  */
-void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines,
-                                       bool with_prefix = true);
+lv_obj_t* BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines,
+                                            bool with_prefix = true, bool flex_fill = false);
+
+/**
+ * @brief S13：翻頁進度標籤（答案頁／語音覆蓋頁共用）。
+ *
+ * 寬度以兩位數頁碼量測固定、文字置中；單頁不顯示文字但保留固定
+ * 寬空位，同列按鈕寬度不跳動。捲到底 current=total（計算見
+ * business/reader/book_page_progress.h）。
+ */
+lv_obj_t* BookReadingAiAddProgressLabel(lv_obj_t* row);
+void BookReadingAiUpdateProgressLabel(lv_obj_t* progress, lv_obj_t* scroll);
 
 /** @brief S6：翻譯語言選單卡是否開著（返回鍵層級判定用） */
 bool BookReadingAiTranslateMenuOpen();

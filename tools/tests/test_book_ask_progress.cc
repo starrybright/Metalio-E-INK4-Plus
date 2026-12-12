@@ -1,0 +1,76 @@
+// Host tests for S12/S13 pure logic: page progress computation
+// (book_page_progress.h) and resend-last-question state (book_ask_retry.h).
+// Build: g++ -std=c++17 -I main tools/tests/test_book_ask_progress.cc -o /tmp/test_book_ask_progress
+#include <cstdio>
+#include "business/reader/book_ask_retry.h"
+#include "business/reader/book_page_progress.h"
+
+static int g_pass = 0;
+static int g_fail = 0;
+static void CheckProgress(const char* name, BookPageProgress got, int current, int total, bool show) {
+    if (got.current == current && got.total == total && got.show == show) {
+        ++g_pass;
+        std::printf("PASS: %s\n", name);
+    } else {
+        ++g_fail;
+        std::printf("FAIL: %s got=%d/%d show=%d want=%d/%d show=%d\n", name, got.current, got.total,
+                    got.show ? 1 : 0, current, total, show ? 1 : 0);
+    }
+}
+static void CheckBool(const char* name, bool got, bool want) {
+    if (got == want) {
+        ++g_pass;
+        std::printf("PASS: %s\n", name);
+    } else {
+        ++g_fail;
+        std::printf("FAIL: %s got=%d want=%d\n", name, got ? 1 : 0, want ? 1 : 0);
+    }
+}
+
+int main() {
+    // Single page: no scroll range, progress hidden.
+    CheckProgress("single page", BookComputePageProgress(0, 0, 100), 1, 1, false);
+    // Degenerate step never divides by zero.
+    CheckProgress("zero step", BookComputePageProgress(50, 50, 0), 1, 1, false);
+    // Top of a multi-page answer.
+    CheckProgress("top", BookComputePageProgress(0, 250, 100), 1, 4, true);
+    // Mid-scroll: current from whole steps scrolled.
+    CheckProgress("middle", BookComputePageProgress(200, 50, 100), 3, 4, true);
+    // S13 core fix: scrolled to bottom with non-multiple distance is
+    // the last page (old formula showed 3/4 here while next was grey).
+    CheckProgress("bottom non-multiple", BookComputePageProgress(250, 0, 100), 4, 4, true);
+    // Bottom exactly on a step boundary is also the last page.
+    CheckProgress("bottom exact", BookComputePageProgress(200, 0, 100), 3, 3, true);
+    // Exactly one step of scroll range = two pages.
+    CheckProgress("one step range", BookComputePageProgress(0, 100, 100), 1, 2, true);
+    // Negative inputs clamp to zero.
+    CheckProgress("negative clamp", BookComputePageProgress(-10, -5, 100), 1, 1, false);
+
+    // Retry state: nothing to resend before any submit/failure.
+    BookAskRetry retry;
+    CheckBool("no resend initially", retry.CanResend(false), false);
+    retry.MarkFailed();
+    CheckBool("fail without submit no resend", retry.CanResend(false), false);
+    // Failed text question (e.g. translate with target language) resends as-is.
+    retry.RecordSubmit(false, "翻譯成英文");
+    CheckBool("in flight no resend", retry.CanResend(false), false);
+    retry.MarkFailed();
+    CheckBool("failed can resend", retry.CanResend(false), true);
+    CheckBool("busy blocks resend", retry.CanResend(true), false);
+    CheckBool("question kept verbatim", retry.question == "翻譯成英文" && !retry.voice, true);
+    // Resend records again and clears the failure until it resolves.
+    retry.RecordSubmit(retry.voice, retry.question);
+    CheckBool("resend in flight", retry.CanResend(false), false);
+    retry.MarkSucceeded();
+    CheckBool("success clears resend", retry.CanResend(false), false);
+    // Voice ask failure resends via the voice path.
+    retry.RecordSubmit(true, "");
+    retry.MarkFailed();
+    CheckBool("voice failed can resend", retry.CanResend(false) && retry.voice, true);
+    // New session clears everything.
+    retry.Clear();
+    CheckBool("clear drops resend", !retry.CanResend(false) && !retry.has_last, true);
+
+    std::printf("%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail == 0 ? 0 : 1;
+}

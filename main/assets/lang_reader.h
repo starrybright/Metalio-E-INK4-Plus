@@ -114,6 +114,7 @@ extern const char* LangString_BOOK_AI_APPEND_NOTE;
 extern const char* LangString_BOOK_AI_REPLACE_NOTE;
 extern const char* LangString_BOOK_AI_BACK_QUESTION;
 extern const char* LangString_BOOK_AI_ASKING_WAIT;
+extern const char* LangString_BOOK_AI_RESEND;
 extern const char* LangString_BOOK_SEL_DELETE_CONFIRM;
 extern const char* LangString_BOOK_BOOKMARK_PAGE_FMT;
 extern const char* LangString_BOOK_BOOKMARK_EDIT;

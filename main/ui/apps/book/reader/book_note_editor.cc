@@ -588,11 +588,15 @@ static void OpenEditorPanel() {
     s_panel = panel;
     AttachPanelDeleteGuard();
     lv_obj_remove_style_all(panel);
-    lv_obj_set_size(panel, LV_HOR_RES, LV_VER_RES);
+    // S13 版面釘底：面板高度只到鍵盤頂（實際首選高，注音 tall 約
+    // 516px），摘錄區 flex 吃剩餘高度，輸入框與兩列按鈕釘在鍵盤
+    // 正上方，不再隨摘錄行數漂移、與鍵盤間不留空隙。
+    lv_obj_set_size(panel, LV_HOR_RES, LV_VER_RES - ScreenPinyinInputPreferredHeight());
     lv_obj_set_pos(panel, 0, 0);
     lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(panel, UiSx(16), 0);
+    lv_obj_set_style_pad_bottom(panel, UiSy(8), 0);  // 按鈕列貼齊鍵盤頂
     lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(panel, UiSy(10), 0);
     auto* title = lv_label_create(panel);
@@ -606,13 +610,20 @@ static void OpenEditorPanel() {
     lv_label_set_text(title, title_text);
     lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
-    // R10：摘錄限高捲動比照問 AI 頁（共用區塊，4 行上限），長摘錄不再
-    // 把輸入框與按鈕往下推、被常駐鍵盤蓋住。
-    BookReadingAiAddSelectedTextBlock(panel, s_entry.excerpt, 4, false);
+    // R10＋S13：摘錄共用區塊 flex 吃剩餘高度（超長區塊內捲），長摘錄
+    // 不再把輸入框與按鈕往下推、被常駐鍵盤蓋住。
+    if (BookReadingAiAddSelectedTextBlock(panel, s_entry.excerpt, 4, false, true) == nullptr) {
+        auto* spacer = lv_obj_create(panel);  // 摘錄為空時 spacer 佔位釘底
+        lv_obj_remove_style_all(spacer);
+        lv_obj_set_width(spacer, lv_pct(100));
+        lv_obj_set_height(spacer, 0);
+        lv_obj_set_flex_grow(spacer, 1);
+        lv_obj_clear_flag(spacer, LV_OBJ_FLAG_SCROLLABLE);
+    }
     auto* textarea = lv_textarea_create(panel);
     s_textarea = textarea;
     lv_obj_set_width(textarea, lv_pct(100));
-    lv_obj_set_height(textarea, UiSy(110));
+    lv_obj_set_height(textarea, UiSy(96));  // S13：與問 AI 問題頁同高
     lv_textarea_set_max_length(textarea, 768);  // 字元外層界；bytes 上限見 EnforceNoteByteLimit
     lv_obj_add_event_cb(textarea, EnforceNoteByteLimit, LV_EVENT_VALUE_CHANGED, nullptr);
     lv_textarea_set_placeholder_text(textarea, LangString_BOOK_SEL_NOTE_PLACEHOLDER);

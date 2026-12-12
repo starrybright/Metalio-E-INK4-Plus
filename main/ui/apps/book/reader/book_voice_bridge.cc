@@ -154,18 +154,9 @@ static void UpdateOverlayNavButtons() {
             lv_obj_add_state(s_overlay_next_btn, LV_STATE_DISABLED);
         }
     }
-    if (s_overlay_progress_label != nullptr && lv_obj_is_valid(s_overlay_progress_label)) {
-        const lv_coord_t step = std::max<lv_coord_t>(
-            1, lv_obj_get_height(s_overlay_scroll) - (UiFont()->line_height + UiSy(6)));
-        const int total = 1 + static_cast<int>((lv_obj_get_scroll_top(s_overlay_scroll) +
-                                                lv_obj_get_scroll_bottom(s_overlay_scroll) + step - 1) / step);
-        const int current = 1 + static_cast<int>(lv_obj_get_scroll_top(s_overlay_scroll) / step);
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), LangString_BOOK_AI_PAGE_PROGRESS_FMT, current, total);
-        if (std::strcmp(lv_label_get_text(s_overlay_progress_label), buf) != 0) {
-            lv_label_set_text(s_overlay_progress_label, buf);
-        }
-    }
+    // S13：與文字答案頁共用進度計算／標籤（捲到底 current=total、
+    // 單頁不顯示、固定寬），兩處行為不分岔。
+    BookReadingAiUpdateProgressLabel(s_overlay_progress_label, s_overlay_scroll);
 }
 
 // 第 3 項：更新會話狀態行＋〔回對話追問〕可用狀態，回傳本 tick 的權威狀態。
@@ -633,11 +624,7 @@ void BridgeOverlayOpen() {
     auto* next = BridgeButton(nav_row, LangString_BOOK_AI_NEXT, [](lv_event_t*) { BridgeOverlayScrollBy(1); });
     s_overlay_prev_btn = prev;
     s_overlay_next_btn = next;
-    auto* progress = lv_label_create(nav_row);  // R16：進度標籤
-    s_overlay_progress_label = progress;
-    lv_label_set_text(progress, "");
-    lv_obj_set_style_text_font(progress, UiFont(), 0);
-    lv_obj_set_style_text_color(progress, UiColorForeground(), 0);
+    s_overlay_progress_label = BookReadingAiAddProgressLabel(nav_row);  // R16＋S13：固定寬進度標籤
     lv_obj_set_flex_grow(prev, 1);
     lv_obj_set_flex_grow(next, 1);
 
