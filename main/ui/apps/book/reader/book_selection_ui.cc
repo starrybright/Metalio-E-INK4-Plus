@@ -31,12 +31,14 @@ static constexpr const char* kTag = "BookSelection";
 static lv_obj_t* s_bar = nullptr;                 // 动作列面板
 static lv_obj_t* s_sentence_btn = nullptr;        // R9：擴到句鈕（已達句界變灰）
 static lv_obj_t* s_para_btn = nullptr;            // R9：擴到段鈕（已達段界變灰）
+static lv_obj_t* s_undo_btn = nullptr;            // S14：復原鈕（無快照變灰）
 static bool s_bar_at_top = false;                 // R8：動作列目前在頂部（選區在底部時）
 static bool s_footer_hidden_by_bar = false;       // 選取中由動作列隱藏書名列（Abel 定案 A）
 static bool s_footer_was_hidden = false;          // 隱藏前書名列的 HIDDEN 狀態（恢復用）
 static bool s_auto_turn_was_enabled = false;      // 进入选区前自动翻页是否开着
 static bool s_saving = false;                     // 画线写盘进行中，不接第二次
 static SelectionRange s_range;                    // 进行中的选区（含文字）
+static SelectionUndoSnapshot s_undo;              // S14：一格上一步快照（擴選／移端點前保留）
 static lv_obj_t* s_clear_note_dialog = nullptr;   // S6：清除備註確認框（登記，返回＝取消）
 
 // S4：從選取模式進問 AI 時暫存的選取快照，問答結束回閱讀頁恢復。
@@ -239,6 +241,7 @@ static lv_obj_t* SelectionButton(lv_obj_t* parent, const char* text, lv_event_cb
  * （ShowBar／長按入口），首次依當下位置決定。其餘維持 Abel 定案 A
  * 的到底＋安全邊距。
  * R9：已達句／段界時對應擴選鈕變灰禁用，標籤與行為一致、不再無聲無變化。
+ * S14：無上一步快照時〔復原〕鈕同樣變灰禁用，有快照才可用。
  */
 static void UpdateBarPlacementAndExpandState() {
     auto& st = Book_State();
@@ -280,6 +283,13 @@ static void UpdateBarPlacementAndExpandState() {
             lv_obj_remove_state(s_para_btn, LV_STATE_DISABLED);
         }
     }
+    if (s_undo_btn != nullptr && lv_obj_is_valid(s_undo_btn)) {
+        if (SelectionUndoAvailable(s_undo)) {
+            lv_obj_remove_state(s_undo_btn, LV_STATE_DISABLED);
+        } else {
+            lv_obj_add_state(s_undo_btn, LV_STATE_DISABLED);
+        }
+    }
 }
 
 static void RequestSelectionReraster() {
@@ -304,6 +314,7 @@ static void OnExpandSentence(lv_event_t*) {
     if (!SourceBefore(expanded.start, expanded.end)) {
         return;
     }
+    SelectionUndoCapture(s_undo, s_range, expanded);  // S14：變更前保留上一步（無變化不覆寫）
     s_range = expanded;
     RequestSelectionReraster();
 }
@@ -321,7 +332,16 @@ static void OnExpandPara(lv_event_t*) {
     if (!SourceBefore(expanded.start, expanded.end)) {
         return;
     }
+    SelectionUndoCapture(s_undo, s_range, expanded);  // S14：變更前保留上一步（無變化不覆寫）
     s_range = expanded;
+    RequestSelectionReraster();
+}
+
+/** @brief S14：退回上一步選取範圍；快照只一格，復原後清除、鈕變灰 */
+static void OnUndo(lv_event_t*) {
+    if (!SelectionUndoApply(s_undo, s_range)) {
+        return;  // 無快照（鈕本應變灰，防禦性不動作）
+    }
     RequestSelectionReraster();
 }
 
@@ -448,7 +468,7 @@ static void ShowBar(bool initial_at_top = false) {
         [](lv_event_t* event) {
             if (lv_event_get_target(event) == s_bar) {
                 s_bar = nullptr;
-                s_sentence_btn = s_para_btn = nullptr;
+                s_sentence_btn = s_para_btn = s_undo_btn = nullptr;
                 s_bar_at_top = false;
                 // 面板被外部刪樹（離開閱讀器等）也要恢復書名列，不留消失狀態。
                 RestoreFooterAfterBar();
@@ -479,11 +499,18 @@ static void ShowBar(bool initial_at_top = false) {
     lv_obj_set_height(row2, UiSy(52));
     lv_obj_set_flex_flow(row2, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(row2, UiSx(8), 0);
+    // S14：下排加〔復原〕成四顆（上排擴選英文標籤較長，維持三顆）；
+    // 取消維持最右、語意不變（一次離開）。面板寬 684、pad／間距各
+    // UiSx(8)=11，四顆各約 157px，30px 字級下中英標籤皆不截斷。
     auto* highlight = SelectionButton(row2, LangString_BOOK_SEL_HIGHLIGHT, OnHighlight);
     auto* add_note = SelectionButton(row2, LangString_BOOK_SEL_ADD_NOTE, OnAddNote);
+    auto* undo = SelectionButton(row2, LangString_BOOK_SEL_UNDO, OnUndo);
     auto* cancel = SelectionButton(row2, LangString_BOOK_SEL_CANCEL, OnCancel);
+    s_undo_btn = undo;
+    lv_obj_add_state(undo, LV_STATE_DISABLED);  // 建置當下無快照，隨即由下方更新校正
     lv_obj_set_flex_grow(highlight, 1);
     lv_obj_set_flex_grow(add_note, 1);
+    lv_obj_set_flex_grow(undo, 1);
     lv_obj_set_flex_grow(cancel, 1);
     s_bar_at_top = initial_at_top;  // 建置時先在底部，隨即依選區位置＋遲滯校正（R8／S3）
     UpdateBarPlacementAndExpandState();
@@ -494,7 +521,7 @@ static void HideBar() {
         lv_obj_delete(s_bar);  // DELETE 自清會恢復書名列
     }
     s_bar = nullptr;
-    s_sentence_btn = s_para_btn = nullptr;
+    s_sentence_btn = s_para_btn = s_undo_btn = nullptr;
     s_bar_at_top = false;
     RestoreFooterAfterBar();  // 面板已不在時的保險（冪等）
 }
@@ -582,6 +609,7 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
         return;
     }
     s_range = word;
+    SelectionUndoReset(s_undo);  // S14：進選取模式重置快照，復原鈕變灰
     s_bar_at_top = false;  // S3：遲滯重置，首次依當下選區位置決定（ShowBar 內校正）
     s_auto_turn_was_enabled = ReaderAutoTurnEnabled();
     SetReaderAutoTurnEnabled(false);  // 选区内停掉自动翻页计时
@@ -688,24 +716,27 @@ bool BookSelectionHandleTap(lv_event_t* e) {
     // 過期會誤移且 size_t 下溢）。命中選區外移外側端、區內移較近端。
     const BookSourcePosition pos = hit.source;
     const bool move_start = SelectionTapMovesStart(*page, s_range, hit);
+    SelectionRange next = s_range;
     if (move_start) {
         if (!SourceBefore(pos, s_range.end)) {
             return true;
         }
-        s_range.start = pos;
+        next.start = pos;
     } else {
         if (!SourceBefore(s_range.start, pos)) {
             return true;
         }
-        s_range.end = pos;
+        next.end = pos;
     }
-    if (!SourceBefore(s_range.start, s_range.end)) {
+    if (!SourceBefore(next.start, next.end)) {
         return true;
     }
-    s_range.text = SelectionTextForRange(*page, s_range.start, s_range.end);
-    if (s_range.text.empty()) {
-        return true;
+    next.text = SelectionTextForRange(*page, next.start, next.end);
+    if (next.text.empty()) {
+        return true;  // 不動原選區（舊寫法已改端點才發現文字空，狀態不一致）
     }
+    SelectionUndoCapture(s_undo, s_range, next);  // S14：移端點前保留上一步（點原端點不覆寫）
+    s_range = std::move(next);
     RequestSelectionReraster();
     return true;
 }
@@ -724,6 +755,7 @@ void BookSelectionExit() {
     st.reader.selection_page = -1;
     st.reader.selection_suppress_click = false;
     s_range = SelectionRange{};
+    SelectionUndoReset(s_undo);  // S14：取消／完成畫線／離開閱讀清除快照
     if (s_auto_turn_was_enabled) {
         s_auto_turn_was_enabled = false;
         SetReaderAutoTurnEnabled(true);
@@ -788,6 +820,7 @@ static void TryRestorePendingSelection(SelectionRestoreTrigger trigger) {
     PendingSelectionRestore pending = std::move(s_pending_restore);
     s_pending_restore = PendingSelectionRestore{};
     s_range = std::move(pending.range);
+    SelectionUndoReset(s_undo);  // S14：問 AI 恢復選取比照進選取模式，快照重置
     // 自動翻頁維持停用（選取進行中），退出選取時依原狀態恢復。
     s_auto_turn_was_enabled = pending.auto_turn_was_enabled;
     st.reader.selection_page = pending.page;

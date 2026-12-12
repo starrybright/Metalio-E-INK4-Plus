@@ -239,6 +239,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_SEL_EXPAND_PARA, "扩到段", "Expand to paragraph", "擴到段") \
     X(BOOK_SEL_HIGHLIGHT, "画线", "Highlight", "畫線") \
     X(BOOK_SEL_CANCEL, "取消", "Cancel", "取消") \
+    X(BOOK_SEL_UNDO, "复原", "Undo", "復原") \
     X(BOOK_SEL_SAVED, "已画线", "Highlighted", "已畫線") \
     X(BOOK_SEL_SAVE_FAILED, "画线失败，请重试", "Highlight failed. Try again.", "畫線失敗，請重試") \
     X(BOOK_SEL_NO_TEXT, "此处没有文字", "No text here", "此處沒有文字") \

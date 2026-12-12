@@ -766,6 +766,52 @@ int main() {
               !Eligible(Phase::kInAsk, Trigger::kAskPanelClosed, true, true, true, true, true));
     }
 
+    // ---- S14：一格上一步快照（擴選／移端點前保留、復原退回、復原後清除）----
+    {
+        Page page;
+        page.items.push_back(MakeItem("你好世界。再見了。", 0, 0));
+        const auto word = SelectionExpandWord(page, HitAt(page, 0, 6));        // 世
+        const auto sentence = SelectionExpandSentence(page, word);            // 你好世界。
+        const auto para = SelectionExpandParagraph(page, sentence);           // 你好世界。再見了。
+        SelectionUndoSnapshot snap;
+        SelectionRange current = word;
+        Check("S14 initially unavailable", !SelectionUndoAvailable(snap));
+        Check("S14 apply without snapshot fails and keeps range",
+              !SelectionUndoApply(snap, current) && SelectionRangesEqual(current, word));
+        Check("S14 ranges equal same", SelectionRangesEqual(word, word));
+        Check("S14 ranges equal different", !SelectionRangesEqual(word, sentence));
+        // 擴句前存快照：快照＝擴句前的單字。
+        Check("S14 capture on expand", SelectionUndoCapture(snap, current, sentence));
+        current = sentence;
+        Check("S14 available after capture", SelectionUndoAvailable(snap));
+        // 擴選達界無變化不覆寫：再以 sentence→sentence 存，快照仍是單字。
+        Check("S14 no-change capture rejected", !SelectionUndoCapture(snap, current, sentence));
+        Check("S14 snapshot kept after no-change", SelectionRangesEqual(snap.range, word));
+        // 再擴段：快照覆寫成擴段前的句子（只一格，退不回單字）。
+        Check("S14 second capture overwrites", SelectionUndoCapture(snap, current, para));
+        current = para;
+        Check("S14 snapshot is previous step only", SelectionRangesEqual(snap.range, sentence));
+        // 復原退回句子（含摘錄文字），快照清除、不可連續復原。
+        Check("S14 undo returns previous range",
+              SelectionUndoApply(snap, current) && SelectionRangesEqual(current, sentence) &&
+                  current.text == sentence.text);
+        Check("S14 snapshot cleared after undo", !SelectionUndoAvailable(snap));
+        Check("S14 second undo fails", !SelectionUndoApply(snap, current) && SelectionRangesEqual(current, sentence));
+        // 移端點同理：存目前範圍、復原退回。
+        SelectionRange moved = sentence;
+        moved.end = {0, 0, 6};
+        moved.text = "你好";
+        Check("S14 capture on endpoint move", SelectionUndoCapture(snap, current, moved));
+        current = moved;
+        Check("S14 undo endpoint move", SelectionUndoApply(snap, current) && SelectionRangesEqual(current, sentence));
+        // 重置（進選取／恢復選取／離開選取）清除快照。
+        SelectionUndoCapture(snap, current, para);
+        SelectionUndoReset(snap);
+        Check("S14 reset clears", !SelectionUndoAvailable(snap) && !SelectionUndoApply(snap, current));
+        // 無效的目前範圍不存快照。
+        Check("S14 invalid current not captured", !SelectionUndoCapture(snap, SelectionRange{}, para));
+    }
+
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

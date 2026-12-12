@@ -73,6 +73,7 @@ extern const char* LangString_BOOK_SEL_EXPAND_SENTENCE;
 extern const char* LangString_BOOK_SEL_EXPAND_PARA;
 extern const char* LangString_BOOK_SEL_HIGHLIGHT;
 extern const char* LangString_BOOK_SEL_CANCEL;
+extern const char* LangString_BOOK_SEL_UNDO;
 extern const char* LangString_BOOK_SEL_SAVED;
 extern const char* LangString_BOOK_SEL_SAVE_FAILED;
 extern const char* LangString_BOOK_SEL_NO_TEXT;

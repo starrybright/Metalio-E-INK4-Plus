@@ -47,6 +47,44 @@ struct SelectionRange {
     std::string text;
 };
 
+/**
+ * @brief S14：一格「上一步」快照（Abel 定案 B：取消維持一次離開，
+ * 動作列另加〔復原〕鈕）。
+ *
+ * 選取範圍每次變更（擴句／擴段、點按移端點）前保留前一狀態；
+ * 按〔復原〕退回上一步。只存一格：復原後清除，不可連續復原到
+ * 更早；變更結果與原範圍相同（擴選達界無變化、點按落在原端點）
+ * 不覆寫快照，否則復原會退回同一個範圍、把真正的上一步吃掉。
+ * 生命週期由呼叫端管理：進選取模式與 S4 問 AI 恢復選取時重置，
+ * 取消／完成畫線／離開閱讀（BookSelectionExit）清除。
+ */
+struct SelectionUndoSnapshot {
+    bool valid = false;
+    SelectionRange range;
+};
+
+/** @brief 兩選區源範圍是否相同（摘錄文字不比，範圍同即文字同） */
+bool SelectionRangesEqual(const SelectionRange& a, const SelectionRange& b);
+
+/**
+ * @brief S14：範圍變更前存快照。next 與 current 相同或 current
+ * 無效時不覆寫、回 false；否則快照＝current、回 true。
+ */
+bool SelectionUndoCapture(SelectionUndoSnapshot& snapshot, const SelectionRange& current,
+                          const SelectionRange& next);
+
+/** @brief S14：是否有可復原的上一步（〔復原〕鈕可用狀態） */
+bool SelectionUndoAvailable(const SelectionUndoSnapshot& snapshot);
+
+/**
+ * @brief S14：復原上一步——range 換成快照並清除快照，回 true；
+ * 無快照不動 range、回 false（不可連續復原）。
+ */
+bool SelectionUndoApply(SelectionUndoSnapshot& snapshot, SelectionRange& range);
+
+/** @brief S14：清除快照（進選取／恢復選取／離開選取時重置） */
+void SelectionUndoReset(SelectionUndoSnapshot& snapshot);
+
 /** @brief 长按选中单位：中文单字，英文连续字母串为一词 */
 SelectionRange SelectionExpandWord(const Page& page, const SelectionHit& hit);
 

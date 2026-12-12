@@ -603,6 +603,40 @@ bool SelectionBarAtTop(int end_bottom, int page_h, bool currently_at_top) {
     return end_bottom * 4 > page_h * 3;
 }
 
+bool SelectionRangesEqual(const SelectionRange& a, const SelectionRange& b) {
+    return SourceEqual(a.start, b.start) && SourceEqual(a.end, b.end);
+}
+
+bool SelectionUndoCapture(SelectionUndoSnapshot& snapshot, const SelectionRange& current,
+                          const SelectionRange& next) {
+    // 無變化不覆寫：擴選達界、點按原端點都不是「上一步」，
+    // 覆寫會讓復原退回同一範圍、真正的上一步遺失。
+    if (!SourceBefore(current.start, current.end) || SelectionRangesEqual(current, next)) {
+        return false;
+    }
+    snapshot.valid = true;
+    snapshot.range = current;
+    return true;
+}
+
+bool SelectionUndoAvailable(const SelectionUndoSnapshot& snapshot) {
+    return snapshot.valid && SourceBefore(snapshot.range.start, snapshot.range.end);
+}
+
+bool SelectionUndoApply(SelectionUndoSnapshot& snapshot, SelectionRange& range) {
+    if (!SelectionUndoAvailable(snapshot)) {
+        SelectionUndoReset(snapshot);
+        return false;
+    }
+    range = snapshot.range;
+    SelectionUndoReset(snapshot);  // 只一格：復原後清除，不可連續復原
+    return true;
+}
+
+void SelectionUndoReset(SelectionUndoSnapshot& snapshot) {
+    snapshot = SelectionUndoSnapshot{};
+}
+
 bool SelectionRestoreEligible(SelectionRestorePhase phase, SelectionRestoreTrigger trigger, bool same_book,
                               bool same_page, bool range_valid, bool reader_ready, bool selection_active) {
     const bool phase_matches =
