@@ -37,9 +37,11 @@ static bool s_dot_backdrop_ready = false;
 struct ScreenDialogState {
     lv_obj_t* mask = nullptr;
     ScreenDialogAction actions[3];
+    std::function<void()> on_cancel;  // S6：返回鍵／遮罩／程式取消時執行一次
 };
 
 static lv_obj_t* s_choice_dialog = nullptr;
+static ScreenDialogState* s_choice_state = nullptr;
 static UiModal s_choice_modal;
 
 static void ScreenDialogDeleted(lv_event_t* event) {
@@ -47,13 +49,38 @@ static void ScreenDialogDeleted(lv_event_t* event) {
     if (s_choice_dialog == state->mask) {
         s_choice_dialog = nullptr;
     }
+    if (s_choice_state == state) {
+        s_choice_state = nullptr;
+    }
     delete state;
+}
+
+// S6：as_cancel=true 走取消語意（執行登記的 on_cancel）；選項按鈕
+// 路徑 as_cancel=false，只關框不取消。先刪遮罩再跑回呼，回呼可安全
+// 開新確認框或操作下層面板，不會與本框的銷毀交錯。
+static void DismissChoiceDialog(bool as_cancel) {
+    if (!s_choice_dialog) {
+        return;
+    }
+    std::function<void()> on_cancel;
+    if (as_cancel && s_choice_state != nullptr) {
+        on_cancel = std::move(s_choice_state->on_cancel);
+    }
+    lv_obj_delete(s_choice_dialog);
+    if (on_cancel) {
+        try {
+            on_cancel();
+        } catch (const std::bad_alloc&) {
+            ESP_LOGE("ScreenDialog", "operation=cancel result=no_memory");
+            ScreenShowToast(LangString_COMMON_MEMORY_RETRY);
+        }
+    }
 }
 
 static void ScreenDialogActionClicked(lv_event_t* event) {
     auto* action = static_cast<ScreenDialogAction*>(lv_event_get_user_data(event));
     auto run = std::move(action->run);
-    ScreenDismissChoiceDialog();
+    DismissChoiceDialog(false);
     if (run) {
         try {
             run();
@@ -331,13 +358,15 @@ void ScreenStyleDialogCard(lv_obj_t* card, lv_coord_t padding) {
 }
 
 void ScreenDismissChoiceDialog() {
-    if (s_choice_dialog) {
-        lv_obj_delete(s_choice_dialog);
-    }
+    DismissChoiceDialog(true);  // S6：程式取消與返回鍵／遮罩同語意
+}
+
+bool ScreenChoiceDialogIsOpen() {
+    return s_choice_dialog != nullptr && lv_obj_is_valid(s_choice_dialog);
 }
 
 lv_obj_t* ScreenShowChoiceDialog(lv_obj_t* parent, const char* title, ScreenDialogAction* actions, size_t count,
-                                  lv_obj_t** title_label) try {
+                                  lv_obj_t** title_label, std::function<void()> on_cancel) try {
     if (title_label) {
         *title_label = nullptr;
     }
@@ -348,10 +377,12 @@ lv_obj_t* ScreenShowChoiceDialog(lv_obj_t* parent, const char* title, ScreenDial
     for (size_t i = 0; i < count; ++i) {
         state->actions[i] = std::move(actions[i]);
     }
+    state->on_cancel = std::move(on_cancel);
     auto* mask = lv_obj_create(parent);
     state->mask = mask;
     s_choice_dialog = mask;
     auto* context = state.release();
+    s_choice_state = context;
     s_choice_modal.Bind(mask, [](void*) { ScreenDismissChoiceDialog(); });
     lv_obj_add_event_cb(mask, ScreenDialogDeleted, LV_EVENT_DELETE, context);
     lv_obj_remove_style_all(mask);

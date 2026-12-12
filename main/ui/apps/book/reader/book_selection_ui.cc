@@ -37,6 +37,7 @@ static bool s_footer_was_hidden = false;          // 隱藏前書名列的 HIDDE
 static bool s_auto_turn_was_enabled = false;      // 进入选区前自动翻页是否开着
 static bool s_saving = false;                     // 画线写盘进行中，不接第二次
 static SelectionRange s_range;                    // 进行中的选区（含文字）
+static lv_obj_t* s_clear_note_dialog = nullptr;   // S6：清除備註確認框（登記，返回＝取消）
 
 // S4：從選取模式進問 AI 時暫存的選取快照，問答結束回閱讀頁恢復。
 // 只有 OnAskAi 會建立（編輯器入口、整頁問不暫存）；階段語意見
@@ -119,16 +120,42 @@ static void SaveHighlight(bool confirmed_clear_note = false) {
         }
     }
     // R3c：同範圍已有備註時按畫線會清掉備註文字——先確認，不靜默清除。
+    // S6：登記清除備註框，返回鍵／點遮罩＝取消（選取保留、不清除）；
+    // 繼續回呼驗證選取仍是開框當下範圍，選取已重置時不作用。
     if (existing != nullptr && !existing->note.empty() && !confirmed_clear_note) {
+        if (s_clear_note_dialog != nullptr && lv_obj_is_valid(s_clear_note_dialog)) {
+            return;  // 確認框已開著
+        }
+        const BookSourceRange captured = range;
         ScreenDialogAction actions[] = {
-            {LangString_BOOK_SEL_CONTINUE, []() { SaveHighlight(true); }},
-            {LangString_BOOK_SEL_CANCEL, []() {}},
+            {LangString_BOOK_SEL_CONTINUE,
+             [captured]() {
+                 s_clear_note_dialog = nullptr;
+                 const bool same = BookSelectionIsActive() &&
+                                   s_range.start.chapter == captured.start.chapter &&
+                                   s_range.start.block == captured.start.block &&
+                                   s_range.start.offset == captured.start.offset &&
+                                   s_range.end.chapter == captured.end.chapter &&
+                                   s_range.end.block == captured.end.block &&
+                                   s_range.end.offset == captured.end.offset;
+                 if (same) {
+                     SaveHighlight(true);
+                 }
+             }},
+            {LangString_BOOK_SEL_CANCEL, []() { s_clear_note_dialog = nullptr; }},
         };
-        if (ScreenShowChoiceDialog(lv_screen_active(), LangString_BOOK_SEL_CLEAR_NOTE_CONFIRM, actions, 2) !=
-            nullptr) {
+        s_clear_note_dialog = ScreenShowChoiceDialog(
+            lv_screen_active(), LangString_BOOK_SEL_CLEAR_NOTE_CONFIRM, actions, 2, nullptr,
+            []() { s_clear_note_dialog = nullptr; });
+        if (s_clear_note_dialog != nullptr) {
             return;
         }
-        // 確認框開不起來（已有其他彈窗）：落回原路徑，不困住使用者。
+        // S6：確認框開不起來（已有其他彈窗）時不清除、不落回靜默
+        // 清除路徑；選取保留，關掉上層框後可再按畫線。
+        if (ScreenChoiceDialogIsOpen()) {
+            ScreenShowToast(LangString_BOOK_AI_BUSY);
+        }
+        return;
     }
     BookBookmark entry;
     bool update = false;
@@ -686,6 +713,11 @@ bool BookSelectionHandleTap(lv_event_t* e) {
 void BookSelectionExit() {
     auto& st = Book_State();
     const bool was_active = st.reader.selection_active;
+    // S6：選取結束時取消還開著的清除備註框，不留孤兒框。
+    if (s_clear_note_dialog != nullptr && lv_obj_is_valid(s_clear_note_dialog)) {
+        ScreenDismissChoiceDialog();
+    }
+    s_clear_note_dialog = nullptr;
     HideBar();
     st.reader.selection_active = false;
     st.reader.selection_range = BookSourceRange{};

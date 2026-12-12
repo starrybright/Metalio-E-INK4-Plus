@@ -10,6 +10,7 @@
 #include "ui/apps/book/reader/book_note_editor.h"
 #include "assets/lang_reader.h"
 #include "business/conversation/person_store.h"
+#include "business/reader/book_back_layer.h"
 #include "business/reader/book_bookmark_jobs.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
@@ -46,14 +47,48 @@ struct NoteSaveResult : ScreenUiCompletion {
     bool excerpt_truncated = false;
 };
 static NoteSaveResult* s_save = nullptr;
-static lv_obj_t* s_leave_dialog = nullptr;   // R3：未存修改確認框（遮罩點擊收起時指標失效）
+// S6：三種確認框統一登記（刪除／未存／附加取代）。返回鍵（UiModal
+// 或 book_vk 層級判定）、點遮罩、程式取消都走登記的 on_cancel 清
+// 指標，返回＝取消該框，下層編輯器／面板不被關閉、不變孤兒。
+static lv_obj_t* s_delete_dialog = nullptr;  // S6：刪除確認框
+static lv_obj_t* s_leave_dialog = nullptr;   // R3：未存修改確認框
 static lv_obj_t* s_ai_confirm_dialog = nullptr;  // R3：AI 答案覆寫確認框
+// S6：編輯器實例世代，開啟／關閉各換一代；確認框回呼以開框當下
+// 世代驗證，編輯器已關閉／重開（id 已重置）時舊框回呼不作用。
+static uint32_t s_editor_generation = 0;
 
 // S7：截斷改用共用純函式 TruncateUtf8Bytes（book_bookmarks.h，可回報截斷）。
 
 static void DeleteKeyboardLayer();  // 第 7 項：刪鍵盤全屏層（定義在 AttachPanelDeleteGuard 後）
 
+/**
+ * @brief S6：取消一張已登記的確認框（若正開著）。
+ *
+ * 登記指標有效時它就是共用確認框單例，走 ScreenDismissChoiceDialog
+ * 取消語意（on_cancel 清指標；附加／取代框另回呼 on_saved(false)，
+ * 呼叫端不懸等）。指標已失效（父畫面刪樹）只清指標，不誤關別人的框。
+ */
+static void CancelRegisteredDialog(lv_obj_t*& dialog) {
+    if (dialog == nullptr) {
+        return;
+    }
+    if (lv_obj_is_valid(dialog)) {
+        ScreenDismissChoiceDialog();  // on_cancel 會清掉登記指標
+    }
+    dialog = nullptr;
+}
+
+void BookNoteEditorCancelAiConfirmDialog() {
+    CancelRegisteredDialog(s_ai_confirm_dialog);
+}
+
 static void ClosePanel() {
+    // S6：面板關閉前先取消還開著的確認框，不留孤兒框在畫面上；
+    // 世代換新，任何殘留回呼都驗不過 BookDialogTargetValid。
+    CancelRegisteredDialog(s_delete_dialog);
+    CancelRegisteredDialog(s_leave_dialog);
+    CancelRegisteredDialog(s_ai_confirm_dialog);
+    ++s_editor_generation;
     // 第 7 項：先刪鍵盤層（鍵盤 DELETE 回呼會拆 textarea 事件，此時
     // textarea 還活著），再刪面板；順序反了會對已刪的 textarea 操作。
     DeleteKeyboardLayer();
@@ -73,6 +108,10 @@ bool BookNoteEditorIsOpen() {
 
 void BookNoteEditorClose() {
     if (s_panel == nullptr) {
+        // S6：面板已不在但確認框可能還浮著（孤兒），一併取消。
+        CancelRegisteredDialog(s_delete_dialog);
+        CancelRegisteredDialog(s_leave_dialog);
+        CancelRegisteredDialog(s_ai_confirm_dialog);
         return;
     }
     ClosePanel();
@@ -150,6 +189,11 @@ static lv_obj_t* CreateKeyboardLayer(lv_obj_t* screen) {
 static void ClearStalePanel() {
     if (s_panel != nullptr && !lv_obj_is_valid(s_panel)) {
         ESP_LOGW(TAG, "note-editor open: stale panel, clearing");
+        // S6：面板被外部刪樹時確認框掛在畫面下不會跟著刪，取消之。
+        CancelRegisteredDialog(s_delete_dialog);
+        CancelRegisteredDialog(s_leave_dialog);
+        CancelRegisteredDialog(s_ai_confirm_dialog);
+        ++s_editor_generation;
         // 第 7 項：面板被外部刪樹時，鍵盤層是 screen 下的兄弟節點、不會
         // 跟著刪，須一併清掉，否則鍵盤孤兒殘留。
         DeleteKeyboardLayer();
@@ -239,7 +283,7 @@ static void ApplyNoteSave(ScreenUiCompletion* completion) {
 /** @brief 提交一則新增（Add）或更新（Update）；失敗時直接回報，不開寫盤旗標 */
 static bool SubmitSave(BookBookmark entry, bool update, bool deleted, const BookInfo& info,
                        BookNoteSavedCallback on_saved, bool keep_editor_open, bool note_truncated = false,
-                       bool excerpt_truncated = false) {
+                       bool excerpt_truncated = false, uint32_t delete_id = 0) {
     auto result = std::make_unique<NoteSaveResult>();
     result->info = info;
     result->apply = ApplyNoteSave;
@@ -254,8 +298,10 @@ static bool SubmitSave(BookBookmark entry, bool update, bool deleted, const Book
             BookBookmarkUpdateSubmit(Book_State().reader.session->BookmarkStore(), std::move(entry),
                                      [context]() { ScreenCompleteWork(context, true); });
     } else {
+        // S6：刪除 id 由確認框開框當下捕獲傳入，不讀可能已重置的
+        // s_entry_id（舊框回呼不得刪到重開後的另一筆）。
         result->request = BookBookmarkSubmit(Book_State().reader.session->BookmarkStore(), std::move(entry),
-                                             deleted ? std::vector<uint32_t>{s_entry_id} : std::vector<uint32_t>{},
+                                             deleted ? std::vector<uint32_t>{delete_id} : std::vector<uint32_t>{},
                                              [context]() { ScreenCompleteWork(context, true); });
     }
     if (!result->request) {
@@ -364,21 +410,34 @@ static void DeleteCurrentNote() {
     if (!SessionReady(info)) {
         return;
     }
-    auto* panel = lv_screen_active();
+    if (s_delete_dialog != nullptr && lv_obj_is_valid(s_delete_dialog)) {
+        return;  // 確認框已開著
+    }
     // R10：刪除確認指名刪除對象（畫線與備註一併消失），不用通用文案。
+    // S6：登記刪除框，返回鍵／點遮罩＝取消（不刪除、編輯器不動）；
+    // 回呼捕獲開框當下的 id 與世代，編輯器已關閉／重開時不作用。
+    const uint32_t entry_id = s_entry_id;
+    const uint32_t generation = s_editor_generation;
     ScreenDialogAction actions[] = {
         {LangString_BOOK_SEL_NOTE_DELETE,
-         [info]() {
-        if (s_saving) {
-            return;
-        }
-        BookNoteSavedCallback on_saved = std::move(s_on_saved);
-        s_on_saved = {};
-            SubmitSave(BookBookmark{}, false, true, info, std::move(on_saved), false);
+         [info, entry_id, generation]() {
+             s_delete_dialog = nullptr;
+             if (s_saving || !BookDialogTargetValid(BookNoteEditorIsOpen(), generation, s_editor_generation) ||
+                 s_entry_id != entry_id) {
+                 ESP_LOGW(TAG, "note-editor delete confirm stale, ignored");
+                 return;
+             }
+             BookNoteSavedCallback on_saved = std::move(s_on_saved);
+             s_on_saved = {};
+             SubmitSave(BookBookmark{}, false, true, info, std::move(on_saved), false, false, false, entry_id);
          }},
-        {LangString_BOOK_SEL_CANCEL, []() {}},
+        {LangString_BOOK_SEL_CANCEL, []() { s_delete_dialog = nullptr; }},
     };
-    ScreenShowChoiceDialog(panel, LangString_BOOK_SEL_DELETE_CONFIRM, actions, 2);
+    s_delete_dialog = ScreenShowChoiceDialog(lv_screen_active(), LangString_BOOK_SEL_DELETE_CONFIRM, actions, 2,
+                                             nullptr, []() { s_delete_dialog = nullptr; });
+    if (s_delete_dialog == nullptr && ScreenChoiceDialogIsOpen()) {
+        ScreenShowToast(LangString_BOOK_AI_BUSY);  // 已有其他確認框：不刪除、不困住
+    }
 }
 
 static void DoLeave(bool go_to) {
@@ -429,33 +488,49 @@ static void RequestLeave(bool go_to) {
     if (s_leave_dialog != nullptr && lv_obj_is_valid(s_leave_dialog)) {
         return;  // 確認框已開著
     }
+    // S6：回呼捕獲開框當下世代，編輯器已關閉／重開時舊框不作用；
+    // 返回鍵／點遮罩走 on_cancel＝繼續編輯（維持 R3），不丟修改。
+    const uint32_t generation = s_editor_generation;
     ScreenDialogAction actions[] = {
         {LangString_BOOK_SEL_UNSAVED_SAVE_LEAVE,
-         [go_to]() {
+         [go_to, generation]() {
              s_leave_dialog = nullptr;
-             SaveCurrentNote(go_to ? AfterSave::kLeaveGoTo : AfterSave::kLeaveClose);
+             if (BookDialogTargetValid(BookNoteEditorIsOpen(), generation, s_editor_generation)) {
+                 SaveCurrentNote(go_to ? AfterSave::kLeaveGoTo : AfterSave::kLeaveClose);
+             }
          }},
         {LangString_BOOK_SEL_UNSAVED_DISCARD,
-         [go_to]() {
+         [go_to, generation]() {
              s_leave_dialog = nullptr;
-             DoLeave(go_to);
+             if (BookDialogTargetValid(BookNoteEditorIsOpen(), generation, s_editor_generation)) {
+                 DoLeave(go_to);
+             }
          }},
         {LangString_BOOK_SEL_UNSAVED_KEEP, []() { s_leave_dialog = nullptr; }},
     };
-    s_leave_dialog = ScreenShowChoiceDialog(lv_screen_active(), LangString_BOOK_SEL_UNSAVED_TITLE, actions, 3);
+    s_leave_dialog = ScreenShowChoiceDialog(lv_screen_active(), LangString_BOOK_SEL_UNSAVED_TITLE, actions, 3,
+                                            nullptr, []() { s_leave_dialog = nullptr; });
     if (s_leave_dialog == nullptr) {
-        DoLeave(go_to);  // 確認框開不起來時不困住使用者（極罕見：已有其他彈窗）
+        // S6：確認框開不起來（已有其他彈窗）時留在編輯器，不再直接
+        // 離開丟棄未存修改；關掉上層框後再按一次取消／返回即可。
+        if (ScreenChoiceDialogIsOpen()) {
+            ScreenShowToast(LangString_BOOK_AI_BUSY);
+        }
     }
 }
 
 bool BookNoteEditorHandleBackKey() {
+    // S6：任一登記確認框開著時返回先取消該框（刪除不刪、附加取代
+    // 不存、未存繼續編輯），下層編輯器不動；下一次返回才離開。
+    // 一般路徑 UiModal 已先攔截，此處是層級判定的防禦性第二道。
+    if ((s_delete_dialog != nullptr && lv_obj_is_valid(s_delete_dialog)) ||
+        (s_leave_dialog != nullptr && lv_obj_is_valid(s_leave_dialog)) ||
+        (s_ai_confirm_dialog != nullptr && lv_obj_is_valid(s_ai_confirm_dialog))) {
+        ScreenDismissChoiceDialog();
+        return true;
+    }
     if (!BookNoteEditorIsOpen()) {
         return false;
-    }
-    if (s_leave_dialog != nullptr && lv_obj_is_valid(s_leave_dialog)) {
-        ScreenDismissChoiceDialog();  // 確認框開著：返回＝繼續編輯
-        s_leave_dialog = nullptr;
-        return true;
     }
     RequestLeave(false);
     return true;
@@ -508,6 +583,7 @@ static void OpenEditorPanel() {
     if (screen == nullptr) {
         return;
     }
+    ++s_editor_generation;  // S6：新編輯器實例，舊確認框回呼作廢
     auto* panel = lv_obj_create(screen);
     s_panel = panel;
     AttachPanelDeleteGuard();
@@ -738,6 +814,32 @@ static void DoSaveAiAnswer(const BookSourceRange& range, const std::string& exce
                excerpt_truncated);
 }
 
+/** @brief S6：目前工作階段是否仍是開框當下那本書（path＋大小＋mtime） */
+static bool SessionMatchesBook(const BookInfo& info) {
+    BookInfo current;
+    return SessionReady(current) && current.path == info.path && current.file_size == info.file_size &&
+           current.mtime == info.mtime;
+}
+
+/** @brief S6：重讀同範圍手寫備註現行文字（附加以現行內容為底，不用開框快照） */
+static bool FindManualNoteText(const BookSourceRange& range, std::string& note) {
+    BookInfo info;
+    if (!SessionReady(info)) {
+        return false;
+    }
+    for (const auto& entry : Book_State().reader.session->BookmarkStore().Entries()) {
+        if (entry.type == BookBookmarkType::kNote && entry.note_source == BookNoteSource::kManual &&
+            !entry.note.empty() && entry.start.chapter == range.start.chapter &&
+            entry.start.block == range.start.block && entry.start.offset == range.start.offset &&
+            entry.end.chapter == range.end.chapter && entry.end.block == range.end.block &&
+            entry.end.offset == range.end.offset) {
+            note = entry.note;
+            return true;
+        }
+    }
+    return false;
+}
+
 void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string& excerpt,
                                 const std::string& answer, BookAiNoteSavedCallback on_saved) {
     // R3d：同範圍已有手寫備註時，AI 答案不再整段靜默覆寫——先確認
@@ -758,18 +860,34 @@ void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string&
                         }
                         return;
                     }
-                    const std::string existing_note = entry.note;
+                    // S6：登記附加／取代框，返回鍵／點遮罩＝取消（不附加、
+                    // 不取代，回呼 on_saved(false) 與按取消鈕一致）；回呼
+                    // 驗證仍是同一本書，附加以重讀的現行備註為底，框開著
+                    // 期間的非同步刷新不會被開框快照覆蓋回去。
                     ScreenDialogAction actions[] = {
                         {LangString_BOOK_AI_APPEND_NOTE,
-                         [range, excerpt, answer, existing_note, on_saved]() mutable {
+                         [range, excerpt, answer, info, on_saved]() mutable {
                              s_ai_confirm_dialog = nullptr;
+                             std::string existing_note;
+                             if (!SessionMatchesBook(info) || !FindManualNoteText(range, existing_note)) {
+                                 if (on_saved) {
+                                     on_saved(false, false, false);
+                                 }
+                                 return;
+                             }
                              // S5：附加保留手寫來源，下次存答案仍跳本確認。
                              DoSaveAiAnswer(range, excerpt, existing_note + "\n\n" + answer,
                                             std::move(on_saved), true);
                          }},
                         {LangString_BOOK_AI_REPLACE_NOTE,
-                         [range, excerpt, answer, on_saved]() mutable {
+                         [range, excerpt, answer, info, on_saved]() mutable {
                              s_ai_confirm_dialog = nullptr;
+                             if (!SessionMatchesBook(info)) {
+                                 if (on_saved) {
+                                     on_saved(false, false, false);
+                                 }
+                                 return;
+                             }
                              DoSaveAiAnswer(range, excerpt, answer, std::move(on_saved));
                          }},
                         {LangString_BOOK_SEL_CANCEL,
@@ -781,11 +899,25 @@ void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string&
                          }},
                     };
                     s_ai_confirm_dialog = ScreenShowChoiceDialog(
-                        lv_screen_active(), LangString_BOOK_AI_OVERWRITE_NOTE_CONFIRM, actions, 3);
+                        lv_screen_active(), LangString_BOOK_AI_OVERWRITE_NOTE_CONFIRM, actions, 3, nullptr,
+                        [on_saved]() mutable {
+                            s_ai_confirm_dialog = nullptr;
+                            if (on_saved) {
+                                on_saved(false, false, false);
+                            }
+                        });
                     if (s_ai_confirm_dialog != nullptr) {
                         return;
                     }
-                    break;  // 確認框開不起來（已有其他彈窗）：落回原存檔路徑，不困住
+                    // S6：確認框開不起來（已有其他彈窗）時不存、不靜默
+                    // 取代手寫備註；回呼 false，使用者關掉上層框可重按。
+                    if (ScreenChoiceDialogIsOpen()) {
+                        ScreenShowToast(LangString_BOOK_AI_BUSY);
+                    }
+                    if (on_saved) {
+                        on_saved(false, false, false);
+                    }
+                    return;
                 }
             }
         }

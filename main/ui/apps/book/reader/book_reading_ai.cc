@@ -74,6 +74,9 @@ static void StopPoll() {
 static void ClosePanel(bool restore_selection = true) {
     s_busy = false;
     StopPoll();
+    // S6：面板程式關閉（離開閱讀器等）時取消附加／取代確認框，
+    // 不留孤兒框；返回鍵路徑框在更上層，已先被取消、此處 no-op。
+    BookNoteEditorCancelAiConfirmDialog();
     // 翻譯選單卡與攔截層掛 read_scr（非面板子樹），關面板前先收起，
     // 否則面板刪了選單還浮在閱讀畫面上。
     CloseTranslateLangCard();
@@ -683,10 +686,19 @@ static void CloseTranslateLangCard() {
     s_lang_card = s_lang_catcher = nullptr;
 }
 
+bool BookReadingAiTranslateMenuOpen() {
+    return s_lang_card != nullptr && lv_obj_is_valid(s_lang_card);
+}
+
+bool BookReadingAiOnAnswerPage() {
+    return s_on_answer_page && s_panel != nullptr && lv_obj_is_valid(s_panel);
+}
+
 bool BookReadingAiHandleBackKey() {
     // 關閉分層（與〔關閉〕鈕一致）：翻譯選單開著先關選單；答案頁
     // 先回問題頁；問題頁才由呼叫端關面板離開（一般入口回閱讀畫面，
-    // 備註編輯器入口回編輯器）。
+    // 備註編輯器入口回編輯器）。S6：確認框在更上層，由 UiModal／
+    // book_vk 層級判定先取消，不會走到這裡。
     if (s_lang_card != nullptr && lv_obj_is_valid(s_lang_card)) {
         CloseTranslateLangCard();
         return true;

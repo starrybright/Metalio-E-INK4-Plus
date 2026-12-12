@@ -318,6 +318,9 @@ bool BridgeIsReadingVoiceSession() {
 
 void BridgeReset() {
     StopWatchdog();
+    // S6：橋接重置（離書／待機／關覆蓋頁）時取消附加／取代確認框，
+    // 不留孤兒框在對話畫面上；框未開時 no-op。
+    BookNoteEditorCancelAiConfirmDialog();
     // 看守二：註銷回呼＋冪等旗標歸零。此處是最後防線：UNLOADED／離書路徑
     // 面板經 DELETE guard 死亡，不經 CloseOverlayPanelOnly；無論哪條路徑
     // 到這裡，回呼都不許殘留（否則下次開頁前投遞的結束通知會指到已清的橋接狀態）。

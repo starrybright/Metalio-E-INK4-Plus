@@ -63,9 +63,16 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
 void BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& text, int max_lines,
                                        bool with_prefix = true);
 
+/** @brief S6：翻譯語言選單卡是否開著（返回鍵層級判定用） */
+bool BookReadingAiTranslateMenuOpen();
+
+/** @brief S6：問 AI 面板是否在答案頁（返回鍵層級判定用） */
+bool BookReadingAiOnAnswerPage();
+
 /**
  * @brief 返回鍵關閉分層（與〔關閉〕鈕一致）：翻譯選單開著先關選單；
- * 答案頁先回問題頁；問題頁回 false 由呼叫端關面板離開。
+ * 答案頁先回問題頁；問題頁回 false 由呼叫端關面板離開。確認框在
+ * 更上層（S6），先由 UiModal／層級判定取消，不進本函式。
  * @return true＝已消費；false＝問題頁，照常關面板。
  */
 bool BookReadingAiHandleBackKey();

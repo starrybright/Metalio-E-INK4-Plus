@@ -25,6 +25,7 @@
 #include "ui/apps/book/reader/book_note_editor.h"
 #include "ui/apps/book/reader/book_reading_ai.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
+#include "business/reader/book_back_layer.h"
 #include "business/reader/book_reader_prefs.h"
 #include "ui/apps/book/reader/book_toc_footer.h"
 #include "ui/apps/book/settings/book_font_multi.h"
@@ -39,6 +40,7 @@
 #include "ui/common/runtime/input/vk_key_handler.h"
 #include "ui/common/runtime/input/vk_page_repeat.h"
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
+#include "ui/common/widgets/screen_common.h"
 
 bool BookScreen::IsReadScreenActive() {
     return std::strcmp(VkKey_ActiveScreen(), kScreenRead) == 0;
@@ -87,25 +89,36 @@ static bool CancelBookBatchForKey(const char* key) {
     return false;
 }
 
-// B 語意（89.35）＋關閉分層（Abel 2026-12-11 定案 A）：問 AI／備註
-// 覆蓋頁開著時，返回鍵（vk_prev／vk_home）逐層退：翻譯選單→問題頁、
-// 答案頁→問題頁、問題頁→關面板（吃掉按鍵，不翻頁、不離開閱讀器），
-// 面板關了下一次返回才走原本離開流程。與〔關閉〕鈕分層一致。
+// B 語意（89.35）＋關閉分層（Abel 2026-12-11 定案 A）＋S6 確認框
+// 最上層：返回鍵（vk_prev／vk_home）一次只退一層——確認框（刪除／
+// 附加取代／未存／清除備註，返回＝取消該框）→翻譯選單→答案頁→
+// 問題頁→關面板→備註編輯器（吃掉按鍵，不翻頁、不離開閱讀器），
+// 框／面板關了下一次返回才作用於下層。與〔關閉〕鈕分層一致。
+// 一般路徑 UiModal 已在 VkKey_Dispatch／BindingDispatch 先攔截
+// 確認框；此處以 BookBackTopLayer 統一判定，是未經 modal 的路徑
+// （如 OnPageKey）的第二道，兩邊語意相同（取消該框）。
 // 語音問答進行中關面板時，進行中的提問一併停掉（BookReadingAiClose
 // 停輪詢、清 s_busy、刪面板）。備註編輯器〔問 AI〕後兩面板可堆疊
 // （問 AI 在上、編輯器在下）：問題頁返回關問 AI 回編輯器，再一下
 // 關編輯器回閱讀頁。
 static bool CloseTopReaderPanelForBackKey() {
-    if (BookReadingAiHandleBackKey()) {
-        return true;  // 翻譯語言選單開著：先關選單回問題頁
-    }
-    if (BookReadingAiIsOpen()) {
-        BookReadingAiClose();
-        return true;
-    }
-    if (BookNoteEditorIsOpen()) {
-        BookNoteEditorHandleBackKey();  // R3：未存修改先確認，不靜默丟棄
-        return true;
+    const BookBackLayerState state{ScreenChoiceDialogIsOpen(), BookReadingAiTranslateMenuOpen(),
+                                   BookReadingAiIsOpen(), BookReadingAiOnAnswerPage(), BookNoteEditorIsOpen()};
+    switch (BookBackTopLayer(state)) {
+        case BookBackLayer::kConfirmDialog:
+            ScreenDismissChoiceDialog();  // S6：返回＝取消確認框，下層不動
+            return true;
+        case BookBackLayer::kTranslateMenu:
+        case BookBackLayer::kAnswerPage:
+            return BookReadingAiHandleBackKey();
+        case BookBackLayer::kAiPanel:
+            BookReadingAiClose();
+            return true;
+        case BookBackLayer::kNoteEditor:
+            BookNoteEditorHandleBackKey();  // R3：未存修改先確認，不靜默丟棄
+            return true;
+        case BookBackLayer::kNone:
+            return false;
     }
     return false;
 }

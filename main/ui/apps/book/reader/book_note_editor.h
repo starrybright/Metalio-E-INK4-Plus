@@ -40,10 +40,20 @@ bool BookNoteEditorIsOpen();
 void BookNoteEditorClose();
 
 /**
- * @brief R3：返回鍵離開編輯器——有未存修改時先跳確認（儲存並離開／
- * 不儲存離開／繼續編輯），不靜默丟棄。回傳 true 表示已消費此鍵。
+ * @brief R3＋S6：返回鍵離開編輯器——任一登記確認框（刪除／未存／
+ * 附加取代）開著時先取消該框（不刪除、不存、繼續編輯），下層不動；
+ * 無框時有未存修改先跳確認（儲存並離開／不儲存離開／繼續編輯），
+ * 不靜默丟棄。回傳 true 表示已消費此鍵。
  */
 bool BookNoteEditorHandleBackKey();
+
+/**
+ * @brief S6：取消附加／取代確認框（若開著），回呼 on_saved(false)。
+ *
+ * 問 AI 面板／語音覆蓋頁程式關閉（離開閱讀器等）時呼叫，不留孤兒框；
+ * 框未開時為 no-op。
+ */
+void BookNoteEditorCancelAiConfirmDialog();
 
 /** @brief 從選取範圍新增一則手寫備註（編輯器覆蓋頁，儲存後呼叫 on_saved） */
 void BookNoteEditorOpenForRange(const BookSourceRange& range, const std::string& excerpt,
