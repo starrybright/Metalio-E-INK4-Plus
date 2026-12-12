@@ -197,6 +197,18 @@ void BridgeOverlayOpen();
 void BridgeCloseOverlay();
 
 /**
+ * @brief S4：語音問已啟動回書（關覆蓋頁／對話介面返回鍵／PIN 取消
+ * 退路），標記暫存選取等閱讀器重開完成後恢復。
+ *
+ * 回書走 ResumeReader 依 .pos 重建閱讀畫面並重開書，當下不能直接
+ * 恢復選取（舊畫面將被刪）；標記後由書重開完成路徑
+ * （BookSelectionRestoreAfterBookReopen）同書同頁才恢復。無暫存
+ * （整頁語音問、編輯器入口、一般對話）時 no-op。BridgeCloseOverlay
+ * 內部已呼叫；對話介面其他回書路徑在導覽前呼叫。
+ */
+void BridgeMarkReturnToBook();
+
+/**
  * @brief 待機前關覆蓋頁（§7 R6）：停看門計時器 → 刪面板 → BridgeReset()，
  * 不導覽（待機收尾本身會 StopSession()；喚醒是新會話，不恢復覆蓋頁）。
  * 覆蓋頁未開時為 no-op。

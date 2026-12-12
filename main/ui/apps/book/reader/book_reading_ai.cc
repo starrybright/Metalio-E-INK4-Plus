@@ -16,6 +16,7 @@
 #include "ui/apps/book/book_screen_priv.h"
 #include "ui/apps/book/reader/book_note_editor.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
+#include "ui/apps/book/reader/book_selection_ui.h"  // S4：關面板恢復選取
 #include "ui/apps/book/reader/book_voice_bridge.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
@@ -67,7 +68,10 @@ static void StopPoll() {
     s_pending_request.reset();
 }
 
-static void ClosePanel() {
+// restore_selection：S4 關閉回閱讀頁恢復進問 AI 前的選取（文字
+// 路徑）。語音成功轉對話介面傳 false——選取暫存保留，等回書
+// 重開完成再恢復；離開閱讀器亦傳 false（暫存另行丟棄）。
+static void ClosePanel(bool restore_selection = true) {
     s_busy = false;
     StopPoll();
     // 翻譯選單卡與攔截層掛 read_scr（非面板子樹），關面板前先收起，
@@ -92,6 +96,11 @@ static void ClosePanel() {
     s_custom_question.clear();
     s_last_question.clear();
     s_saved_answer.clear();
+    if (restore_selection) {
+        // S4：同書同頁才恢復選取（編輯器入口／整頁問無暫存，no-op；
+        // 編輯器還在下方時暫存不存在，不會在編輯器上冒出選取列）。
+        BookSelectionRestoreAfterAskAi();
+    }
     RequestRenderReaderPage();  // 回到原頁，頁面位置不變
 }
 
@@ -99,12 +108,25 @@ bool BookReadingAiIsOpen() {
     return s_panel != nullptr && lv_obj_is_valid(s_panel);
 }
 
-void BookReadingAiClose() {
+bool BookReadingAiCanOpenOrToast() {
+    if (BookReadingAiIsOpen()) {
+        ESP_LOGW(TAG, "reading-ai open: panel already open, ignored");
+        ScreenShowToast(LangString_BOOK_AI_BUSY);
+        return false;
+    }
+    if (!ReadingAiConfigured()) {
+        ScreenShowToast(LangString_BOOK_AI_NOT_CONFIGURED);
+        return false;
+    }
+    return true;
+}
+
+void BookReadingAiClose(bool restore_selection) {
     if (s_panel == nullptr && !s_busy && s_poll_timer == nullptr) {
         CloseTranslateLangCard();  // 面板已不在但選單孤兒時一併清掉
         return;
     }
-    ClosePanel();
+    ClosePanel(restore_selection);
 }
 
 /**
@@ -447,7 +469,9 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
         // D4 接手點（89.36）：ClosePanel() 會清 s_sel_range，必須先把選取
         // 拷貝進 BridgeContext，否則語音問答的〔存成備註〕永遠拿不到範圍。
         BridgeCaptureFromReadingAi(s_sel_range, s_has_sel_range, s_scope_text, s_book_title, s_person_id);
-        ClosePanel();
+        // S4：語音路徑不即時恢復選取——人要進對話介面，選取暫存保留，
+        // 回書（關覆蓋頁／返回鍵標記＋閱讀器重開完成）時再恢復。
+        ClosePanel(false);
         RequestOpenAssistantFromReader();
         return;
     }
@@ -882,11 +906,8 @@ static void OnCustomQuestion() {
 void BookReadingAiOpen() {
     auto& st = Book_State();
     ClearStalePanel();
-    if (BookReadingAiIsOpen()) {
-        // 面板已開著：不再無聲返回，記 log 並提示（89.35）。
-        ESP_LOGW(TAG, "reading-ai open: panel already open, ignored");
-        ScreenShowToast(LangString_BOOK_AI_BUSY);
-        return;
+    if (!BookReadingAiCanOpenOrToast()) {
+        return;  // S4：與選取入口同一可用性檢查（忙碌／未設定皆有 Toast）
     }
     if (st.reader.session == nullptr || !st.reader.session->IsOpen() || st.reader.read_scr == nullptr ||
         !lv_obj_is_valid(st.reader.read_scr)) {
@@ -913,10 +934,6 @@ void BookReadingAiOpen() {
         ScreenShowToast(LangString_BOOK_AI_NO_TEXT);
         return;
     }
-    if (!ReadingAiConfigured()) {
-        ScreenShowToast(LangString_BOOK_AI_NOT_CONFIGURED);
-        return;
-    }
     HideReadChrome();
     s_busy = false;
     // S11：已存狀態不跨工作階段殘留——面板若被外部刪樹未走 ClosePanel，
@@ -939,18 +956,11 @@ void BookReadingAiOpen() {
 void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRange& range) {
     auto& st = Book_State();
     ClearStalePanel();
-    if (BookReadingAiIsOpen()) {
-        // 面板已開著：不再無聲返回，記 log 並提示（89.35）。
-        ESP_LOGW(TAG, "reading-ai open-with-selection: panel already open, ignored");
-        ScreenShowToast(LangString_BOOK_AI_BUSY);
-        return;
+    if (!BookReadingAiCanOpenOrToast()) {
+        return;  // S4：與選取入口同一可用性檢查（忙碌／未設定皆有 Toast）
     }
     if (text.empty() || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
         st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
-        return;
-    }
-    if (!ReadingAiConfigured()) {
-        ScreenShowToast(LangString_BOOK_AI_NOT_CONFIGURED);
         return;
     }
     HideReadChrome();

@@ -21,6 +21,16 @@
  */
 void BookReadingAiOpen();
 
+/**
+ * @brief S4：問 AI 面板此刻是否可開（共用可用性檢查）。
+ *
+ * 面板已開著 Toast「正在處理，請稍候」、AI 未設定 Toast 既有
+ * 未設定文案，皆回傳 false。選取模式按〔問 AI〕先呼叫本函式，
+ * 不可用時保留選取不銷毀；面板入口（整頁／選區／編輯器）開頁前
+ * 亦走同一檢查，兩處判斷不分岔。
+ */
+bool BookReadingAiCanOpenOrToast();
+
 /** @brief 問 AI 面板是否開著（面板指標非空且 LVGL 物件仍有效） */
 bool BookReadingAiIsOpen();
 
@@ -31,8 +41,11 @@ bool BookReadingAiIsOpen();
  * 取消 API，背景任務跑完或逾時（問答 60 秒、上下文 15 秒）後自行結束，
  * 結果丟棄，s_ask_busy／s_context_busy 由背景任務收尾清零。
  * 面板未開時為 no-op。由 ReleaseReaderSessionForLeave() 在離開閱讀器時呼叫。
+ * @param restore_selection S4：關閉回閱讀頁時恢復進問 AI 前的選取
+ *        （僅選取模式入口有暫存；編輯器入口、整頁問自動 no-op）。
+ *        離開閱讀器路徑傳 false，暫存由呼叫端另行丟棄。
  */
-void BookReadingAiClose();
+void BookReadingAiClose(bool restore_selection = true);
 
 /** @brief P2：以選取文字為固定範圍開問答頁（範圍不顯示切換列） */
 void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRange& range);

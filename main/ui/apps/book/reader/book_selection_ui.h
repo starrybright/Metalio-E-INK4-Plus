@@ -35,3 +35,38 @@ bool BookSelectionHandleTap(lv_event_t* e);
 
 /** @brief 退出选区（恢复自动翻页、清动作列、重光栅去掉选区底线） */
 void BookSelectionExit();
+
+/**
+ * @brief S4：文字問答面板關閉回閱讀頁時，恢復進問 AI 前的選取。
+ *
+ * 只有從選取模式按〔問 AI〕才有暫存（編輯器入口、整頁問皆無，
+ * 本函式為 no-op，編輯器維持回編輯器的既有行為）。同書同頁且
+ * 閱讀畫面就緒才恢復（範圍、動作列、書名列隱藏、遲滯位置一併
+ * 回到進問 AI 前的狀態，可直接接著畫線／加備註）；頁面已變則
+ * 丟棄暫存並恢復自動翻頁原狀態，不留錯位選區。
+ */
+void BookSelectionRestoreAfterAskAi();
+
+/**
+ * @brief S4：語音問已啟動回書（關覆蓋頁／對話介面返回鍵），標記
+ * 暫存選取等閱讀器重開完成後恢復。無暫存時 no-op（一般對話、
+ * 整頁語音問、編輯器入口語音問皆不恢復）。
+ */
+void BookSelectionMarkAwaitingResume();
+
+/**
+ * @brief S4：書重開完成（AsyncOpenDone 成功）時處理暫存選取。
+ *
+ * 已標記回書（語音路徑）且同書同頁才恢復；仍在問 AI 階段就遇
+ * 重開（中途離開語音、另開書）則丟棄暫存並恢復自動翻頁原狀態，
+ * 不讓選取在日後重開同書時突然冒出來。無暫存時 no-op。
+ */
+void BookSelectionRestoreAfterBookReopen();
+
+/**
+ * @brief S4：丟棄暫存選取（離開閱讀器等確定不恢復的路徑）。
+ * @param resume_auto_turn true＝人還在閱讀畫面，恢復進選取前的
+ *        自動翻頁狀態；false＝離開閱讀器，自動翻頁照離開路徑收尾，
+ *        不在此重啟計時器。
+ */
+void BookSelectionDiscardPendingRestore(bool resume_auto_turn);

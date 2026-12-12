@@ -82,6 +82,8 @@ bool Assistant_OnVkKey(const char* key) {
     // vk_home：直接出栈（阅读进百问回阅读）；不翻页、不清栈回首页
     if (std::strcmp(key, "vk_home") == 0) {
         ESP_LOGD(TAG, "vk_home -> navigate back");
+        // S4：閱讀語音問回書，標記暫存選取等重開完成後恢復（無暫存 no-op）。
+        BridgeMarkReturnToBook();
         // 导航可能等待或取消；页面资源统一在实际卸载时清理。
         VkPageRepeatStop();
         ScreenNavigateBack();
@@ -93,6 +95,7 @@ bool Assistant_OnVkKey(const char* key) {
             return true;
         }
         ESP_LOGD(TAG, "vk_prev on first page -> navigate back");
+        BridgeMarkReturnToBook();  // S4：同 vk_home 回書路徑
         return false;  // 默认策略 ScreenNavigateBack
     }
 

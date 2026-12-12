@@ -13,6 +13,7 @@
 #include "business/conversation/memory_service.h"
 #include "business/conversation/person_store.h"
 #include "ui/apps/assistant/assistant_flow.h"
+#include "ui/apps/book/reader/book_voice_bridge.h"  // S4：PIN 取消回書恢復選取標記
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/runtime/modal.h"
 #include "ui/common/runtime/screen_common_nav.h"
@@ -257,6 +258,7 @@ static void PinFallback() {
             PickPersonVerified(kPersonGuestId);
         } else {
             s_entry_pending = false;
+            BridgeMarkReturnToBook();  // S4：閱讀語音問回書，恢復選取標記（無暫存 no-op）
             ScreenNavigateBack();
         }
         return;

@@ -453,7 +453,8 @@ void ReleaseReaderSessionForLeave() {
     // 重進書後問 AI 入口在防重檢查靜默返回、唯重開機可清。ClosePanel 內的
     // RequestRenderReaderPage() 只是合併一次重繪請求，隨後拆畫面即被取代。
     // 所有離開閱讀器的路徑（回書單／回書架／回系統首頁）皆經此函式，一次覆蓋。
-    BookReadingAiClose();
+    BookReadingAiClose(false);  // S4：離開閱讀器不恢復選取，暫存下方丟棄
+    BookSelectionDiscardPendingRestore(false);
     BookNoteEditorClose();
     // 89.36（§9）：橋接狀態與 BookReadingAiClose() 並列清掉（先關面板、再清
     // 橋接，順序固定）；BridgeReset() 冪等，正常流程到這裡橋接已空。

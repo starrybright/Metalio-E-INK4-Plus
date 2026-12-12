@@ -38,6 +38,22 @@ static bool s_auto_turn_was_enabled = false;      // 进入选区前自动翻页
 static bool s_saving = false;                     // 画线写盘进行中，不接第二次
 static SelectionRange s_range;                    // 进行中的选区（含文字）
 
+// S4：從選取模式進問 AI 時暫存的選取快照，問答結束回閱讀頁恢復。
+// 只有 OnAskAi 會建立（編輯器入口、整頁問不暫存）；階段語意見
+// SelectionRestorePhase。書身分以 path＋file_size＋mtime 比對
+// （同 ApplySelectionSave 的身分判定），頁碼不同不恢復。
+struct PendingSelectionRestore {
+    SelectionRestorePhase phase = SelectionRestorePhase::kNone;
+    SelectionRange range;
+    int page = -1;
+    std::string book_path;
+    size_t book_file_size = 0;
+    int64_t book_mtime = 0;
+    bool auto_turn_was_enabled = false;  // 進選取前自動翻頁狀態（問 AI 期間保持停用）
+    bool bar_at_top = false;             // 進問 AI 前動作列遲滯位置
+};
+static PendingSelectionRestore s_pending_restore;
+
 struct SelectionSaveResult : ScreenUiCompletion {
     BookInfo info;
     BookBookmarkRequest request;
@@ -287,11 +303,45 @@ static void OnAskAi(lv_event_t*) {
     if (text.empty()) {
         return;
     }
+    // S4：先檢查 AI 是否可用再退選區（與面板端同一共用檢查）。
+    // 不可用（未設定／面板忙碌）時 Toast 既有文案並保留選取模式，
+    // 不銷毀選區讓使用者白選一場。
+    if (!BookReadingAiCanOpenOrToast()) {
+        return;
+    }
+    // S4：暫存選取快照，問答關閉回閱讀頁時恢復（文字路徑關面板
+    // 恢復；語音路徑回書重開後恢復），可直接接著畫線／加備註。
+    PendingSelectionRestore pending;
+    pending.phase = SelectionRestorePhase::kInAsk;
+    pending.range = s_range;
+    pending.page = Book_State().reader.selection_page;
+    if (auto* session = Book_State().reader.session.get(); session != nullptr && session->IsOpen()) {
+        pending.book_path = session->Info().path;
+        pending.book_file_size = session->Info().file_size;
+        pending.book_mtime = session->Info().mtime;
+        if (pending.page < 0) {
+            pending.page = session->CurrentPage();
+        }
+    }
+    pending.auto_turn_was_enabled = s_auto_turn_was_enabled;
+    pending.bar_at_top = s_bar_at_top;
     // 问答页盖住正文：先退选区，答案页关闭后回到原页（位置不变）。
     // P3：把选取范围一并带过去，答案页〔存成备注〕写回同一段选取。
     const BookSourceRange range{s_range.start, s_range.end};
     BookSelectionExit();
+    s_pending_restore = std::move(pending);
+    // 問 AI 期間選取只是暫停、不是結束：自動翻頁維持停用，否則
+    // 面板開著時計時翻頁，關閉後頁面已變、選取恢復不了（S4 守門
+    // 會丟棄）。恢復選取或丟棄暫存時再依原狀態處理。
+    if (s_pending_restore.auto_turn_was_enabled) {
+        SetReaderAutoTurnEnabled(false);
+    }
     BookReadingAiOpenWithSelection(text, range);
+    if (!BookReadingAiIsOpen()) {
+        // 面板沒開起來（工作階段失效等靜默失敗，或鍵盤建立失敗已由
+        // ClosePanel 恢復）：立刻把選取還回來，不讓暫存懸著。
+        BookSelectionRestoreAfterAskAi();
+    }
 }
 
 static void OnAddNote(lv_event_t*) {
@@ -327,7 +377,9 @@ static void RestoreFooterAfterBar() {
     }
 }
 
-static void ShowBar() {
+// initial_at_top：S4 恢復選取時帶入進問 AI 前的遲滯位置，動作列
+// 回到原處不跳位；長按新進選取維持 false，首次依當下位置決定。
+static void ShowBar(bool initial_at_top = false) {
     auto& st = Book_State();
     if (s_bar != nullptr || st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
         return;
@@ -406,7 +458,7 @@ static void ShowBar() {
     lv_obj_set_flex_grow(highlight, 1);
     lv_obj_set_flex_grow(add_note, 1);
     lv_obj_set_flex_grow(cancel, 1);
-    s_bar_at_top = false;  // 建置時先在底部，隨即依選區位置校正（R8）
+    s_bar_at_top = initial_at_top;  // 建置時先在底部，隨即依選區位置＋遲滯校正（R8／S3）
     UpdateBarPlacementAndExpandState();
 }
 
@@ -649,4 +701,74 @@ void BookSelectionExit() {
         RequestReaderNavigation(BookSession::NavigationKind::kRefresh);
         RequestRenderReaderPage();
     }
+}
+
+void BookSelectionDiscardPendingRestore(bool resume_auto_turn) {
+    if (s_pending_restore.phase == SelectionRestorePhase::kNone) {
+        return;
+    }
+    const bool auto_turn_was_enabled = s_pending_restore.auto_turn_was_enabled;
+    s_pending_restore = PendingSelectionRestore{};
+    if (resume_auto_turn && auto_turn_was_enabled) {
+        SetReaderAutoTurnEnabled(true);
+    }
+}
+
+void BookSelectionMarkAwaitingResume() {
+    if (s_pending_restore.phase == SelectionRestorePhase::kInAsk) {
+        s_pending_restore.phase = SelectionRestorePhase::kAwaitingResume;
+    }
+}
+
+/** @brief S4：依觸發時機嘗試恢復暫存選取；不符合資格即丟棄並恢復自動翻頁 */
+static void TryRestorePendingSelection(SelectionRestoreTrigger trigger) {
+    if (s_pending_restore.phase == SelectionRestorePhase::kNone) {
+        return;  // 整頁問／編輯器入口無暫存，維持既有行為
+    }
+    auto& st = Book_State();
+    auto* session = st.reader.session.get();
+    const bool session_open = session != nullptr && session->IsOpen();
+    const Page* page = session_open ? session->CurrentPageData() : nullptr;
+    // 閱讀畫面就緒：工作階段開著、閱讀狀態、純文字頁（選取只能
+    // 在這種頁恢復；圖文頁／插圖模式不恢復）。不要求光柵已完成——
+    // 語音回書重開後光柵由 RequestSelectionReraster 觸發重畫。
+    const bool reader_ready = session_open && !st.reader.opening.load() &&
+                              st.reader.read_chrome == BookUiState::ReadChrome::kReading &&
+                              st.reader.read_scr != nullptr && lv_obj_is_valid(st.reader.read_scr) &&
+                              st.reader.content != nullptr && !session->IsPageImagesMode() &&
+                              page != nullptr && PageIsTextOnly(*page);
+    const bool same_book = session_open && session->Info().path == s_pending_restore.book_path &&
+                           session->Info().file_size == s_pending_restore.book_file_size &&
+                           session->Info().mtime == s_pending_restore.book_mtime;
+    const bool same_page = session_open && session->CurrentPage() == s_pending_restore.page;
+    const bool range_valid = SourceBefore(s_pending_restore.range.start, s_pending_restore.range.end) &&
+                             !s_pending_restore.range.text.empty();
+    if (!SelectionRestoreEligible(s_pending_restore.phase, trigger, same_book, same_page, range_valid,
+                                  reader_ready, st.reader.selection_active)) {
+        // 頁面已變／階段不配對／畫面未就緒：丟棄暫存，不留錯位選區；
+        // 人已回到閱讀畫面，自動翻頁恢復進選取前的狀態。
+        ESP_LOGI(kTag, "selection restore dropped phase=%d trigger=%d same_book=%d same_page=%d ready=%d",
+                 static_cast<int>(s_pending_restore.phase), static_cast<int>(trigger), same_book ? 1 : 0,
+                 same_page ? 1 : 0, reader_ready ? 1 : 0);
+        BookSelectionDiscardPendingRestore(true);
+        return;
+    }
+    PendingSelectionRestore pending = std::move(s_pending_restore);
+    s_pending_restore = PendingSelectionRestore{};
+    s_range = std::move(pending.range);
+    // 自動翻頁維持停用（選取進行中），退出選取時依原狀態恢復。
+    s_auto_turn_was_enabled = pending.auto_turn_was_enabled;
+    st.reader.selection_page = pending.page;
+    st.reader.selection_suppress_click = false;
+    ESP_LOGI(kTag, "selection restored after ask-ai page=%d", pending.page);
+    ShowBar(pending.bar_at_top);  // 動作列＋書名列隱藏＋遲滯位置一併恢復
+    RequestSelectionReraster();   // selection_active／範圍寫回狀態並重光柵畫底線
+}
+
+void BookSelectionRestoreAfterAskAi() {
+    TryRestorePendingSelection(SelectionRestoreTrigger::kAskPanelClosed);
+}
+
+void BookSelectionRestoreAfterBookReopen() {
+    TryRestorePendingSelection(SelectionRestoreTrigger::kBookReopened);
 }

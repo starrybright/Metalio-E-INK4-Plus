@@ -14,6 +14,7 @@
 #include "ui/apps/assistant/assistant_screen.h"
 #include "ui/apps/book/reader/book_note_editor.h"
 #include "ui/apps/book/reader/book_reading_ai.h"  // 選取原文區塊共用 helper
+#include "ui/apps/book/reader/book_selection_ui.h"  // S4：回書恢復選取標記
 #include "ui/apps/book/reader/book_voice_bridge_snapshot.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
@@ -617,12 +618,17 @@ void BridgeOverlayOpen() {
     UpdateOverlayNavButtons();
 }
 
+void BridgeMarkReturnToBook() {
+    BookSelectionMarkAwaitingResume();
+}
+
 void BridgeCloseOverlay() {
     if (!BridgeOverlayIsOpen()) {
         return;
     }
     CloseOverlayPanelOnly();
     BridgeReset();
+    BridgeMarkReturnToBook();  // S4：回書重開完成後恢復選取（同書同頁才恢復）
     // 第 7 項（Abel 2026-12-11 10:04 定案 (a)，UX 評估建議 7）：關頁＝結束
     // 本輪，Toast 事後告知「已回書本，對話已結束」。Toast 掛在 lv_layer_top，
     // 全域有效，導覽後仍顯示 3 秒；放在 ScreenNavigateBack() 之前發，導覽

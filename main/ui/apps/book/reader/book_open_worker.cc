@@ -36,6 +36,7 @@
 #include "ui/apps/book/reader/book_layout_worker.h"
 #include "ui/apps/book/reader/book_reader_body.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
+#include "ui/apps/book/reader/book_selection_ui.h"  // S4：重開完成恢復暫存選取
 #include "business/reader/book_tap_zones.h"
 #include "ui/apps/book/shelf/book_bookshelf.h"
 #include "ui/apps/book/shelf/book_detail.h"
@@ -141,7 +142,13 @@ static void AsyncOpenDone(void* user_data) {
     st.reader.read_chrome = BookUiState::ReadChrome::kReading;
     RenderReaderPage();
     if (show_settings) {
+        // 設定卡片恢復路徑不疊選取列；暫存丟棄並恢復自動翻頁原狀態。
+        BookSelectionDiscardPendingRestore(true);
         ShowReadSettingsSheet(false);
+    } else {
+        // S4：語音問回書（ResumeReader 重開）在此恢復暫存選取，
+        // 同書同頁才恢復；中途離開另開書則丟棄。無暫存 no-op。
+        BookSelectionRestoreAfterBookReopen();
     }
     BeginReadingTimeTracking();
 }

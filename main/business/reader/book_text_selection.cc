@@ -603,6 +603,14 @@ bool SelectionBarAtTop(int end_bottom, int page_h, bool currently_at_top) {
     return end_bottom * 4 > page_h * 3;
 }
 
+bool SelectionRestoreEligible(SelectionRestorePhase phase, SelectionRestoreTrigger trigger, bool same_book,
+                              bool same_page, bool range_valid, bool reader_ready, bool selection_active) {
+    const bool phase_matches =
+        (phase == SelectionRestorePhase::kInAsk && trigger == SelectionRestoreTrigger::kAskPanelClosed) ||
+        (phase == SelectionRestorePhase::kAwaitingResume && trigger == SelectionRestoreTrigger::kBookReopened);
+    return phase_matches && same_book && same_page && range_valid && reader_ready && !selection_active;
+}
+
 int SelectionEndBottomY(const Page& page, const lv_font_t* font, int spacing_percent, lv_coord_t para_gap,
                         int page_w, int page_h, const TextStyle& style, const BookSourcePosition& range_end,
                         bool vertical) {

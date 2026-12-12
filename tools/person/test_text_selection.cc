@@ -727,6 +727,45 @@ int main() {
               TruncateUtf8Bytes(appended, 768, &truncated).size() == 768 && truncated);
     }
 
+    // ---- S4：問 AI 關閉恢復選取的資格判定（純函式）----
+    {
+        using Phase = SelectionRestorePhase;
+        using Trigger = SelectionRestoreTrigger;
+        auto Eligible = [](Phase phase, Trigger trigger, bool same_book, bool same_page, bool range_valid,
+                           bool reader_ready, bool selection_active) {
+            return SelectionRestoreEligible(phase, trigger, same_book, same_page, range_valid, reader_ready,
+                                            selection_active);
+        };
+        // 文字問答關面板、同書同頁：恢復。
+        Check("S4 text close restores",
+              Eligible(Phase::kInAsk, Trigger::kAskPanelClosed, true, true, true, true, false));
+        // 語音回書重開完成、同書同頁：恢復。
+        Check("S4 voice reopen restores",
+              Eligible(Phase::kAwaitingResume, Trigger::kBookReopened, true, true, true, true, false));
+        // 無暫存（整頁問／編輯器入口）：不恢復。
+        Check("S4 no pending no restore",
+              !Eligible(Phase::kNone, Trigger::kAskPanelClosed, true, true, true, true, false));
+        Check("S4 no pending reopen no restore",
+              !Eligible(Phase::kNone, Trigger::kBookReopened, true, true, true, true, false));
+        // 階段與觸發不配對：語音進行中書重開（中途離開另開書）不恢復；
+        // 已啟動回書後面板關閉事件不重複恢復。
+        Check("S4 in-ask reopen no restore",
+              !Eligible(Phase::kInAsk, Trigger::kBookReopened, true, true, true, true, false));
+        Check("S4 awaiting panel-close no restore",
+              !Eligible(Phase::kAwaitingResume, Trigger::kAskPanelClosed, true, true, true, true, false));
+        // 頁面已變：換書、翻頁、範圍無效、畫面未就緒、選取進行中皆不恢復。
+        Check("S4 different book no restore",
+              !Eligible(Phase::kInAsk, Trigger::kAskPanelClosed, false, true, true, true, false));
+        Check("S4 different page no restore",
+              !Eligible(Phase::kAwaitingResume, Trigger::kBookReopened, true, false, true, true, false));
+        Check("S4 invalid range no restore",
+              !Eligible(Phase::kInAsk, Trigger::kAskPanelClosed, true, true, false, true, false));
+        Check("S4 reader not ready no restore",
+              !Eligible(Phase::kInAsk, Trigger::kAskPanelClosed, true, true, true, false, false));
+        Check("S4 selection already active no restore",
+              !Eligible(Phase::kInAsk, Trigger::kAskPanelClosed, true, true, true, true, true));
+    }
+
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

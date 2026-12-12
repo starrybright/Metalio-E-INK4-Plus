@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include "lvgl.h"
 #include "book_bookmarks.h"
@@ -95,6 +96,33 @@ int SelectionEndBottomY(const Page& page, const lv_font_t* font, int spacing_per
  * 不遮中間帶終點）。end_bottom 未知（<0）或 page_h 無效時維持現況。
  */
 bool SelectionBarAtTop(int end_bottom, int page_h, bool currently_at_top);
+
+/**
+ * @brief S4：問 AI 期間暫存的選取恢復階段。
+ *
+ * kInAsk＝已從選取模式進問 AI（文字面板開著，或語音會話進行中），
+ * 尚未決定回書方式；kAwaitingResume＝語音路徑已明確啟動回書
+ * （關覆蓋頁／返回鍵），等閱讀器重開完成（ResumeReader 依 .pos
+ * 重建畫面）後才恢復。編輯器入口與整頁問不暫存，維持 kNone。
+ */
+enum class SelectionRestorePhase : uint8_t { kNone, kInAsk, kAwaitingResume };
+
+/** @brief S4：觸發恢復判定的時機（與階段必須配對，見 SelectionRestoreEligible） */
+enum class SelectionRestoreTrigger : uint8_t { kAskPanelClosed, kBookReopened };
+
+/**
+ * @brief S4：暫存選取此刻是否可恢復（純函式）。
+ *
+ * 階段與觸發必須配對：文字問答關面板只恢復 kInAsk；書重開完成只
+ * 恢復 kAwaitingResume（語音回書）。kInAsk 遇書重開＝使用者中途
+ * 離開語音（回首頁後另開書），不恢復、由呼叫端丟棄暫存，避免隔了
+ * 一段時間重開同書同頁選取突然冒出來。頁面已變（翻頁／換書／
+ * 重排後頁碼不同）一律不恢復，避免錯位選區；選取已在進行中、
+ * 範圍無效、閱讀畫面未就緒（工作階段未開／非閱讀狀態／圖文頁）
+ * 亦不恢復。
+ */
+bool SelectionRestoreEligible(SelectionRestorePhase phase, SelectionRestoreTrigger trigger, bool same_book,
+                              bool same_page, bool range_valid, bool reader_ready, bool selection_active);
 
 /** @brief 取某 PageItem 与某源区间的相交字节段（供光栅画底线） */
 bool SelectionItemByteSpan(const PageItem& item, const BookSourceRange& range, size_t& out_begin, size_t& out_end);
