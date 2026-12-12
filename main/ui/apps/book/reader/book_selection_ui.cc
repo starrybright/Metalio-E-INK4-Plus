@@ -41,19 +41,11 @@ static SelectionRange s_range;                    // 进行中的选区（含文
 struct SelectionSaveResult : ScreenUiCompletion {
     BookInfo info;
     BookBookmarkRequest request;
+    bool excerpt_truncated = false;  // S7(c)：摘錄截斷明示
 };
 static SelectionSaveResult* s_save = nullptr;
 
-static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
-    if (text.size() <= max_bytes) {
-        return text;
-    }
-    size_t end = max_bytes;
-    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
-        --end;
-    }
-    return text.substr(0, end);
-}
+// S7：截斷改用共用純函式 TruncateUtf8Bytes（book_bookmarks.h，可回報截斷）。
 
 /** @brief 共用查詢：命中既有畫線／備註（長按與點按同一語意，id 降冪＝最新優先） */
 static const BookBookmark* FindBookmarkAtHit(const SelectionHit& hit) {
@@ -78,7 +70,9 @@ static void ApplySelectionSave(ScreenUiCompletion* completion) {
     }
     if (result->request->ok) {
         session->AdoptBookmarks(std::move(result->request->store));
-        ScreenShowToast(LangString_BOOK_SEL_SAVED);
+        // S7(c)：摘錄超過 768 bytes 只存前段，明示而非只說已畫線。
+        ScreenShowToast(result->excerpt_truncated ? LangString_BOOK_SEL_EXCERPT_TRUNCATED_SAVED
+                                                  : LangString_BOOK_SEL_SAVED);
     } else {
         ScreenShowToast(result->request->error.empty() ? LangString_BOOK_SEL_SAVE_FAILED
                                                        : result->request->error.c_str());
@@ -122,10 +116,11 @@ static void SaveHighlight(bool confirmed_clear_note = false) {
     }
     BookBookmark entry;
     bool update = false;
+    bool excerpt_truncated = false;
     if (existing != nullptr) {
         // 完全相同範圍：Update 原紀錄（保留編號／頁碼／寫入時間），不新增。
         entry = *existing;
-        entry.excerpt = TruncateUtf8(s_range.text, BookBookmarkStore::kMaxExcerptBytes);
+        entry.excerpt = TruncateUtf8Bytes(s_range.text, BookBookmarkStore::kMaxExcerptBytes, &excerpt_truncated);
         entry.type = BookBookmarkType::kHighlight;
         entry.note.clear();
         entry.note_source = BookNoteSource::kManual;
@@ -135,12 +130,13 @@ static void SaveHighlight(bool confirmed_clear_note = false) {
         entry.end = s_range.end;
         entry.page = static_cast<uint32_t>(std::max(0, st.reader.session->CurrentPage()));
         entry.added_at = std::time(nullptr);
-        entry.excerpt = TruncateUtf8(s_range.text, BookBookmarkStore::kMaxExcerptBytes);
+        entry.excerpt = TruncateUtf8Bytes(s_range.text, BookBookmarkStore::kMaxExcerptBytes, &excerpt_truncated);
         entry.type = BookBookmarkType::kHighlight;
         entry.style = 0;
         entry.person_id = PersonStore::GetInstance().CurrentPersonId();
     }
     auto result = std::make_unique<SelectionSaveResult>();
+    result->excerpt_truncated = excerpt_truncated;
     result->info = st.reader.session->Info();
     result->apply = ApplySelectionSave;
     auto* context = result.get();

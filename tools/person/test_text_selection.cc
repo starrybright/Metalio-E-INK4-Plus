@@ -703,6 +703,30 @@ int main() {
               SelectionBarAtTop(751, 1000, at_top));
     }
 
+    // ---- S5/S7：附加來源保留＋768 bytes 截斷判定（純函式）----
+    Check("S5 append keeps manual", BookNoteSourceForAiSave(true) == BookNoteSource::kManual);
+    Check("S5 replace/new is ai", BookNoteSourceForAiSave(false) == BookNoteSource::kAi);
+    {
+        bool truncated = true;
+        Check("S7 exact fit not truncated",
+              TruncateUtf8Bytes(std::string(768, 'a'), 768, &truncated).size() == 768 && !truncated);
+        Check("S7 ascii over truncated",
+              TruncateUtf8Bytes(std::string(769, 'a'), 768, &truncated).size() == 768 && truncated);
+        // 256 個中文字 = 768 bytes 恰好；257 字截回 256 字（字元邊界）。
+        std::string cjk;
+        for (int i = 0; i < 257; ++i) cjk += "\xe5\x82\x99";  // 備
+        const std::string cut = TruncateUtf8Bytes(cjk, 768, &truncated);
+        Check("S7 cjk truncates at char boundary", cut.size() == 768 && truncated && cut == cjk.substr(0, 768));
+        // 上限落在字元中間（767）時退到前一字元邊界（765），不留半個字。
+        Check("S7 mid-char limit backs off", TruncateUtf8Bytes(cjk, 767, &truncated).size() == 765 && truncated);
+        Check("S7 short text untouched", TruncateUtf8Bytes("abc", 768, &truncated) == "abc" && !truncated);
+        Check("S7 null flag ok", TruncateUtf8Bytes(cjk, 768).size() == 768);
+        // 附加情境：手寫 700 bytes＋空行＋答案，整段截斷判定為真。
+        const std::string appended = std::string(700, 'a') + "\n\n" + std::string(200, 'b');
+        Check("S7 append overflow truncated",
+              TruncateUtf8Bytes(appended, 768, &truncated).size() == 768 && truncated);
+    }
+
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

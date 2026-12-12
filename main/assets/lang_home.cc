@@ -290,6 +290,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_SERVER_ERROR, "伺服器回应异常，请稍后再试", "Server error. Try again later.", "伺服器回應異常，請稍後再試") \
     X(BOOK_AI_PAGE_PROGRESS_FMT, "约 %d/%d 页", "Page %d of %d", "約 %d/%d 頁") \
     X(BOOK_AI_TEXT_TRUNCATED, "文字过长，只送出前段", "Text too long; only the first part was sent", "文字過長，只送出前段") \
+    X(BOOK_SEL_NOTE_TRUNCATED_SAVED, "备注过长，只存入前段", "Note too long; only the first part was saved", "備註過長，只存入前段") \
+    X(BOOK_SEL_EXCERPT_TRUNCATED, "选取过长，摘录只存前段", "Selection too long; excerpt keeps only the first part", "選取過長，摘錄只存前段") \
+    X(BOOK_SEL_EXCERPT_TRUNCATED_SAVED, "已保存，选取过长，摘录只存前段", "Saved. Selection too long; excerpt keeps only the first part", "已儲存，選取過長，摘錄只存前段") \
+    X(BOOK_SEL_NOTE_FULL, "备注已达长度上限", "Note length limit reached", "備註已達長度上限") \
     X(BOOK_AI_CONTEXT_PAGE_FMT, "已带入本页文字：《%s》", "Page text included: \"%s\"", "已帶入本頁文字：《%s》") \
     X(BOOK_AI_CONTEXT_SELECTION_FMT, "已带入选取文字：《%s》", "Selected text included: \"%s\"", "已帶入選取文字：《%s》") \
     X(BOOK_AI_CONTEXT_PAGE, "已带入本页文字", "Page text included", "已帶入本頁文字") \

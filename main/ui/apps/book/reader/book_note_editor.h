@@ -11,13 +11,21 @@
  * 儲存沿用 .bmk v2：備註即畫線＋note（type=kNote），不另起格式；
  * person_id 只記錄、不過濾（不分人，所有人可見）；預設不寫入對話記憶。
  * 備註清空後存回畫線（type 回 kHighlight）；AI 答案存成備註時
- * source=kAi，同範圍已有畫線／備註就 Update，否則 Add。
+ * source=kAi（S5：附加到手寫備註保留 kManual，下次存答案仍跳確認），
+ * 同範圍已有畫線／備註就 Update，否則 Add。
  * 寫盤走 BookBookmarkSubmit／BookBookmarkUpdateSubmit 背景任務，
  * 完成後在 UI 執行緒接回（沿用 P2 選取儲存的模式）。
  */
 
 /** @brief 儲存／刪除完成回呼（ok 為寫盤是否成功） */
 using BookNoteSavedCallback = std::function<void(bool ok)>;
+
+/**
+ * @brief S7：AI 答案存成備註完成回呼。
+ * note_truncated＝備註超過 768 bytes 只存前段（呼叫端 Toast 明示且
+ * 不禁用「存成備註」鈕）；excerpt_truncated＝新建時摘錄只存前段。
+ */
+using BookAiNoteSavedCallback = std::function<void(bool ok, bool note_truncated, bool excerpt_truncated)>;
 
 /** @brief 備註編輯器面板是否開著（面板指標非空且 LVGL 物件仍有效） */
 bool BookNoteEditorIsOpen();
@@ -46,4 +54,4 @@ void BookNoteEditorOpenForEntry(uint32_t id);
 
 /** @brief 問 AI 答案存成備註（無編輯器，直接寫盤；同範圍已有則 Update，否則 Add） */
 void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string& excerpt,
-                                const std::string& answer, BookNoteSavedCallback on_saved = {});
+                                const std::string& answer, BookAiNoteSavedCallback on_saved = {});

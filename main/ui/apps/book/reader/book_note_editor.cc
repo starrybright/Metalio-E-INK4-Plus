@@ -41,21 +41,15 @@ struct NoteSaveResult : ScreenUiCompletion {
     // true＝寫盤完成後不關編輯器（自動存檔後問 AI、AI 答案存成備註）；
     // 成功時改刷新編輯器內容。false＝沿用舊行為，關編輯器。
     bool keep_editor_open = false;
+    // S7：截斷明示——成功 Toast 改報截斷，不宣稱完整存好。
+    bool note_truncated = false;
+    bool excerpt_truncated = false;
 };
 static NoteSaveResult* s_save = nullptr;
 static lv_obj_t* s_leave_dialog = nullptr;   // R3：未存修改確認框（遮罩點擊收起時指標失效）
 static lv_obj_t* s_ai_confirm_dialog = nullptr;  // R3：AI 答案覆寫確認框
 
-static std::string TruncateUtf8(const std::string& text, size_t max_bytes) {
-    if (text.size() <= max_bytes) {
-        return text;
-    }
-    size_t end = max_bytes;
-    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
-        --end;
-    }
-    return text.substr(0, end);
-}
+// S7：截斷改用共用純函式 TruncateUtf8Bytes（book_bookmarks.h，可回報截斷）。
 
 static void DeleteKeyboardLayer();  // 第 7 項：刪鍵盤全屏層（定義在 AttachPanelDeleteGuard 後）
 
@@ -204,6 +198,8 @@ static void ApplyNoteSave(ScreenUiCompletion* completion) {
     const bool ok = result->request && result->request->ok;
     const bool was_deleted = result->deleted;
     const bool keep_editor_open = result->keep_editor_open;
+    const bool note_truncated = result->note_truncated;
+    const bool excerpt_truncated = result->excerpt_truncated;
     BookNoteSavedCallback on_saved = std::move(result->on_saved);
     const bool had_panel = s_panel != nullptr;
     // R3a：儲存／刪除失敗不關編輯器，保留打好的文字可重試（舊行為不論
@@ -222,7 +218,11 @@ static void ApplyNoteSave(ScreenUiCompletion* completion) {
         // 文字，摘錄不變；問 AI 關閉回到編輯器時看到的就是存好的內容。
         RefreshEditorFromStore();
     }
-    if (ok) {
+    if (ok && note_truncated) {
+        ScreenShowToast(LangString_BOOK_SEL_NOTE_TRUNCATED_SAVED);  // S7：截斷明示
+    } else if (ok && excerpt_truncated) {
+        ScreenShowToast(LangString_BOOK_SEL_EXCERPT_TRUNCATED_SAVED);  // S7(c)
+    } else if (ok) {
         ScreenShowToast(was_deleted ? LangString_BOOK_SEL_NOTE_DELETED : LangString_BOOK_SEL_NOTE_SAVED);
     } else {
         ScreenShowToast(result->request && !result->request->error.empty() ? result->request->error.c_str()
@@ -238,13 +238,16 @@ static void ApplyNoteSave(ScreenUiCompletion* completion) {
 
 /** @brief 提交一則新增（Add）或更新（Update）；失敗時直接回報，不開寫盤旗標 */
 static bool SubmitSave(BookBookmark entry, bool update, bool deleted, const BookInfo& info,
-                       BookNoteSavedCallback on_saved, bool keep_editor_open) {
+                       BookNoteSavedCallback on_saved, bool keep_editor_open, bool note_truncated = false,
+                       bool excerpt_truncated = false) {
     auto result = std::make_unique<NoteSaveResult>();
     result->info = info;
     result->apply = ApplyNoteSave;
     result->deleted = deleted;
     result->on_saved = std::move(on_saved);
     result->keep_editor_open = keep_editor_open;
+    result->note_truncated = note_truncated;
+    result->excerpt_truncated = excerpt_truncated;
     auto* context = result.get();
     if (update) {
         result->request =
@@ -297,7 +300,11 @@ static void SaveCurrentNote(AfterSave after = AfterSave::kClose) {
         return;
     }
     const char* raw = lv_textarea_get_text(s_textarea);
-    const std::string note = TruncateUtf8(raw != nullptr ? raw : "", BookBookmarkStore::kMaxNoteBytes);
+    // S7(b)：輸入框已以 bytes 上限即時截斷（見 EnforceNoteByteLimit），
+    // 這裡是縱深防禦；真的截到時旗標帶去 ApplyNoteSave 明示。
+    bool note_truncated = false;
+    const std::string note =
+        TruncateUtf8Bytes(raw != nullptr ? raw : "", BookBookmarkStore::kMaxNoteBytes, &note_truncated);
     if (then_ask && ((s_existing && note == s_entry.note) || (!s_existing && note.empty()))) {
         // 備註未改（或新備註還沒打字）：沒有未存內容，直接去問；
         // 答案存成備註時同範圍 Update／Add，與選取後問 AI 一致。
@@ -340,7 +347,8 @@ static void SaveCurrentNote(AfterSave after = AfterSave::kClose) {
             }
         };
     }
-    SubmitSave(std::move(entry), s_existing, false, info, std::move(on_saved), after != AfterSave::kClose);
+    SubmitSave(std::move(entry), s_existing, false, info, std::move(on_saved), after != AfterSave::kClose,
+               note_truncated);
 }
 
 /** @brief 〔問 AI〕：未存的備註先自動存檔，成功後以摘錄原文開問 AI 面板 */
@@ -398,7 +406,9 @@ static bool HasUnsavedChanges() {
         return false;
     }
     const char* raw = lv_textarea_get_text(s_textarea);
-    const std::string note = TruncateUtf8(raw != nullptr ? raw : "", BookBookmarkStore::kMaxNoteBytes);
+    // S7(b)：比對原文不先截斷——尾段修改也要算未存（舊版截斷後比對，
+    // 超過 768 bytes 的尾段改了也看不出來，取消可能不跳確認就丟）。
+    const std::string note = raw != nullptr ? raw : "";
     return s_existing ? note != s_entry.note : !note.empty();
 }
 
@@ -473,6 +483,26 @@ static lv_obj_t* NoteButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb
     return button;
 }
 
+/**
+ * @brief S7(b)：備註輸入上限改 bytes 計（768 bytes），打多少存多少。
+ *
+ * lv_textarea max_length 與注音鍵盤都以字元數計（768 字元可達 2304
+ * bytes），舊版可打 768 個中文字、存檔只剩約 256 字還顯示已儲存。
+ * 此處在每次 VALUE_CHANGED 後檢查 bytes：超過就截回字元邊界並 Toast
+ * 明示已達上限。set_text 回寫會再觸發本回呼，但回寫後已在上限內，
+ * 直接返回、不遞迴。max_length 保留 768 字元作外層界（ASCII 恰好
+ * 768 bytes，注音鍵盤的滿格提示語意不變）。
+ */
+static void EnforceNoteByteLimit(lv_event_t* event) {
+    auto* textarea = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    const char* raw = lv_textarea_get_text(textarea);
+    if (raw == nullptr || std::string(raw).size() <= BookBookmarkStore::kMaxNoteBytes) {
+        return;
+    }
+    lv_textarea_set_text(textarea, TruncateUtf8Bytes(raw, BookBookmarkStore::kMaxNoteBytes).c_str());
+    ScreenShowToast(LangString_BOOK_SEL_NOTE_FULL);
+}
+
 static void OpenEditorPanel() {
     auto* screen = lv_screen_active();
     if (screen == nullptr) {
@@ -507,7 +537,8 @@ static void OpenEditorPanel() {
     s_textarea = textarea;
     lv_obj_set_width(textarea, lv_pct(100));
     lv_obj_set_height(textarea, UiSy(110));
-    lv_textarea_set_max_length(textarea, 768);
+    lv_textarea_set_max_length(textarea, 768);  // 字元外層界；bytes 上限見 EnforceNoteByteLimit
+    lv_obj_add_event_cb(textarea, EnforceNoteByteLimit, LV_EVENT_VALUE_CHANGED, nullptr);
     lv_textarea_set_placeholder_text(textarea, LangString_BOOK_SEL_NOTE_PLACEHOLDER);
     lv_textarea_set_text(textarea, s_entry.note.c_str());
     lv_obj_set_style_text_font(textarea, UiFont(), 0);
@@ -603,13 +634,17 @@ void BookNoteEditorOpenForRange(const BookSourceRange& range, const std::string&
     s_entry.end = range.end;
     s_entry.page = static_cast<uint32_t>(st.reader.session->CurrentPage());
     s_entry.added_at = std::time(nullptr);
-    s_entry.excerpt = TruncateUtf8(excerpt, BookBookmarkStore::kMaxExcerptBytes);
+    bool excerpt_truncated = false;
+    s_entry.excerpt = TruncateUtf8Bytes(excerpt, BookBookmarkStore::kMaxExcerptBytes, &excerpt_truncated);
     s_entry.type = BookBookmarkType::kNote;
     s_entry.style = 0;
     s_entry.note_source = BookNoteSource::kManual;
     s_entry.person_id = PersonStore::GetInstance().CurrentPersonId();
     s_on_saved = std::move(on_saved);
     OpenEditorPanel();
+    if (excerpt_truncated) {
+        ScreenShowToast(LangString_BOOK_SEL_EXCERPT_TRUNCATED);  // S7(c)：摘錄截斷明示
+    }
 }
 
 void BookNoteEditorOpenForEntry(uint32_t id) {
@@ -643,21 +678,26 @@ void BookNoteEditorOpenForEntry(uint32_t id) {
 }
 
 static void DoSaveAiAnswer(const BookSourceRange& range, const std::string& excerpt,
-                           const std::string& answer, BookNoteSavedCallback on_saved) {
+                           const std::string& answer, BookAiNoteSavedCallback on_saved,
+                           bool appended_to_manual = false) {
     if (s_saving || !SourceBefore(range.start, range.end) || answer.empty()) {
         if (on_saved) {
-            on_saved(false);
+            on_saved(false, false, false);
         }
         return;
     }
     BookInfo info;
     if (!SessionReady(info)) {
         if (on_saved) {
-            on_saved(false);
+            on_saved(false, false, false);
         }
         return;
     }
-    const std::string note = TruncateUtf8(answer, BookBookmarkStore::kMaxNoteBytes);
+    // S7(a)：答案（或附加後的整段）超過 768 bytes 只存前段，旗標經
+    // ApplyNoteSave 的 Toast 與回呼明示，呼叫端不禁用「存成備註」鈕。
+    bool note_truncated = false;
+    const std::string note = TruncateUtf8Bytes(answer, BookBookmarkStore::kMaxNoteBytes, &note_truncated);
+    bool excerpt_truncated = false;
     // 同範圍已有畫線／備註就 Update（保留原編號與頁碼），否則 Add 新的一則。
     const BookBookmark* found = nullptr;
     for (const auto& entry : Book_State().reader.session->BookmarkStore().Entries()) {
@@ -679,20 +719,27 @@ static void DoSaveAiAnswer(const BookSourceRange& range, const std::string& exce
         entry.end = range.end;
         entry.page = static_cast<uint32_t>(Book_State().reader.session->CurrentPage());
         entry.added_at = std::time(nullptr);
-        entry.excerpt = TruncateUtf8(excerpt, BookBookmarkStore::kMaxExcerptBytes);
+        entry.excerpt = TruncateUtf8Bytes(excerpt, BookBookmarkStore::kMaxExcerptBytes, &excerpt_truncated);
         entry.style = 0;
         entry.person_id = PersonStore::GetInstance().CurrentPersonId();
     }
     entry.type = BookBookmarkType::kNote;
     entry.note = note;
-    entry.note_source = BookNoteSource::kAi;
+    // S5：附加保留 kManual（下次仍跳確認、標題仍「備註」），取代／新建才 kAi。
+    entry.note_source = BookNoteSourceForAiSave(appended_to_manual);
     // keep_editor_open：備註編輯器若開在問 AI 面板下方，存完不關編輯器，
     // 改刷新其備註文字（問完回到編輯器看到 AI 答案）。
-    SubmitSave(std::move(entry), update, false, info, std::move(on_saved), true);
+    BookNoteSavedCallback wrapped = [on_saved, note_truncated, excerpt_truncated](bool ok) {
+        if (on_saved) {
+            on_saved(ok, note_truncated, excerpt_truncated);
+        }
+    };
+    SubmitSave(std::move(entry), update, false, info, std::move(wrapped), true, note_truncated,
+               excerpt_truncated);
 }
 
 void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string& excerpt,
-                                const std::string& answer, BookNoteSavedCallback on_saved) {
+                                const std::string& answer, BookAiNoteSavedCallback on_saved) {
     // R3d：同範圍已有手寫備註時，AI 答案不再整段靜默覆寫——先確認
     // 附加（原備註＋空行＋答案）或取代；取消／點遮罩收起不存、回呼 false。
     // 已有 AI 備註或純畫線維持原 Update 語意，不跳確認。
@@ -707,7 +754,7 @@ void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string&
                     entry.end.offset == range.end.offset) {
                     if (s_ai_confirm_dialog != nullptr && lv_obj_is_valid(s_ai_confirm_dialog)) {
                         if (on_saved) {
-                            on_saved(false);
+                            on_saved(false, false, false);
                         }
                         return;
                     }
@@ -716,8 +763,9 @@ void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string&
                         {LangString_BOOK_AI_APPEND_NOTE,
                          [range, excerpt, answer, existing_note, on_saved]() mutable {
                              s_ai_confirm_dialog = nullptr;
+                             // S5：附加保留手寫來源，下次存答案仍跳本確認。
                              DoSaveAiAnswer(range, excerpt, existing_note + "\n\n" + answer,
-                                            std::move(on_saved));
+                                            std::move(on_saved), true);
                          }},
                         {LangString_BOOK_AI_REPLACE_NOTE,
                          [range, excerpt, answer, on_saved]() mutable {
@@ -728,7 +776,7 @@ void BookNoteEditorSaveAiAnswer(const BookSourceRange& range, const std::string&
                          [on_saved]() mutable {
                              s_ai_confirm_dialog = nullptr;
                              if (on_saved) {
-                                 on_saved(false);
+                                 on_saved(false, false, false);
                              }
                          }},
                     };

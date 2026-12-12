@@ -54,6 +54,41 @@ enum class BookNoteSource : uint8_t {
     kAi = 1,
 };
 
+/**
+ * @brief S5：AI 答案存入後的備註來源。
+ *
+ * 附加到手寫備註（appended_to_manual）保留 kManual：原手寫還在裡面，
+ * 下次存新答案仍須跳附加／取代確認，不可因附加過一次就靜默整段取代
+ * （R3 防覆寫被自己的附加路徑繞過）。取代／新建／覆寫 AI 備註才 kAi。
+ * 標題與清單類型顯示依此自動正確：附加後仍顯示「備註」而非「AI 備註」。
+ */
+inline BookNoteSource BookNoteSourceForAiSave(bool appended_to_manual) {
+    return appended_to_manual ? BookNoteSource::kManual : BookNoteSource::kAi;
+}
+
+/**
+ * @brief S7：依 bytes 上限截斷 UTF-8，截在字元邊界（不切半個字）。
+ *
+ * truncated 非空時回報是否真的截掉了內容，呼叫端據此 Toast 明示、
+ * 且不把「存成備註」鈕禁用為已存（存的不是完整的答案）。
+ */
+inline std::string TruncateUtf8Bytes(const std::string& text, size_t max_bytes, bool* truncated = nullptr) {
+    if (text.size() <= max_bytes) {
+        if (truncated != nullptr) {
+            *truncated = false;
+        }
+        return text;
+    }
+    size_t end = max_bytes;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
+        --end;
+    }
+    if (truncated != nullptr) {
+        *truncated = true;
+    }
+    return text.substr(0, end);
+}
+
 struct BookBookmark {
     uint32_t id = 0;
     BookSourcePosition start, end;

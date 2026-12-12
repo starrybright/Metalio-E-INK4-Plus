@@ -282,6 +282,8 @@ static void CloseOverlayPanelOnly() {
 
 void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, const std::string& scope_text,
                                 const std::string& book_title, const std::string& person_id) {
+    // S11：新一輪接手先清已存狀態，上一輪同文案答案不可鎖死本輪存備註。
+    s_saved_answer_text.clear();
     // 接手是深拷貝；接手失敗（記憶體不足）時寧可無範圍，也不可讓
     // ClosePanel() 之後才去讀已清空的 s_sel_range（§5.2）。
     try {
@@ -320,6 +322,7 @@ void BridgeReset() {
     // 到這裡，回呼都不許殘留（否則下次開頁前投遞的結束通知會指到已清的橋接狀態）。
     ConversationController::GetInstance().SetSessionEndedCallback(nullptr);
     s_session_ended = false;
+    s_saved_answer_text.clear();  // S11：已存狀態不跨會話殘留
     s_ctx = BridgeContext{};
     // 〔看全文〕鈕物件隨對話畫面生死；此處只歸空快取指標，不刪物件。
     s_fulltext_btn = nullptr;
@@ -410,8 +413,14 @@ static void OnSaveAnswerAsNote() {
     const BookSourceRange range = s_ctx.sel_range;
     const std::string excerpt = s_ctx.scope_text;
     const std::string answer = s_ctx.answer;
-    BookNoteEditorSaveAiAnswer(range, excerpt, answer, [answer](bool ok) {
+    BookNoteEditorSaveAiAnswer(range, excerpt, answer,
+                               [answer](bool ok, bool note_truncated, bool excerpt_truncated) {
         if (!ok) {
+            return;
+        }
+        if (note_truncated) {
+            // S7(a)：只存入前段——Toast 明示且不禁用按鈕、不記已存（同文字頁）。
+            ScreenShowToast(LangString_BOOK_SEL_NOTE_TRUNCATED_SAVED);
             return;
         }
         // R6：已存狀態改字＋變灰（與文字答案頁一致）。
@@ -423,7 +432,9 @@ static void OnSaveAnswerAsNote() {
             }
             lv_obj_add_state(s_overlay_save_btn, LV_STATE_DISABLED);
         }
-        ScreenShowToast(LangString_BOOK_AI_NOTE_SAVED);
+        // S7(c)：摘錄截斷也要明示，不被「已存成備註」蓋掉。
+        ScreenShowToast(excerpt_truncated ? LangString_BOOK_SEL_EXCERPT_TRUNCATED_SAVED
+                                          : LangString_BOOK_AI_NOTE_SAVED);
     });
 }
 

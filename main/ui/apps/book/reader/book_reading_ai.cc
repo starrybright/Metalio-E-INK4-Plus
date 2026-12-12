@@ -231,8 +231,15 @@ static void OnSaveAnswerAsNote() {
     const BookSourceRange range = s_sel_range;
     const std::string excerpt = s_scope_text;
     const std::string answer = s_last_answer;
-    BookNoteEditorSaveAiAnswer(range, excerpt, answer, [answer](bool ok) {
+    BookNoteEditorSaveAiAnswer(range, excerpt, answer,
+                               [answer](bool ok, bool note_truncated, bool excerpt_truncated) {
         if (!ok) {
+            return;
+        }
+        if (note_truncated) {
+            // S7(a)：只存入前段——Toast 明示且不禁用按鈕、不記已存，
+            // 使用者知道存的不是完整答案（再按一次為同範圍 Update）。
+            ScreenShowToast(LangString_BOOK_SEL_NOTE_TRUNCATED_SAVED);
             return;
         }
         // R6：已存狀態——按鈕改字「已存成備註」並變灰，不靠 Toast 判斷。
@@ -244,7 +251,9 @@ static void OnSaveAnswerAsNote() {
             }
             lv_obj_add_state(s_save_note_btn, LV_STATE_DISABLED);
         }
-        ScreenShowToast(LangString_BOOK_AI_NOTE_SAVED);
+        // S7(c)：摘錄截斷也要明示，不被「已存成備註」蓋掉。
+        ScreenShowToast(excerpt_truncated ? LangString_BOOK_SEL_EXCERPT_TRUNCATED_SAVED
+                                          : LangString_BOOK_AI_NOTE_SAVED);
     });
 }
 
@@ -910,6 +919,11 @@ void BookReadingAiOpen() {
     }
     HideReadChrome();
     s_busy = false;
+    // S11：已存狀態不跨工作階段殘留——面板若被外部刪樹未走 ClosePanel，
+    // 上一輪的 s_saved_answer 會讓同文案答案在新選取上直接顯示已存禁用。
+    // 只在外部 Open 入口清，不在 OpenPanel 清：答案頁回問題頁也走
+    // OpenPanel，同一工作階段內已存禁用（R6）必須保留。
+    s_saved_answer.clear();
     s_custom_question.clear();  // 新一輪問答，自訂問題不帶上一輪殘留
     // 第 4 項：整頁問答沒有選取——明確清掉上一輪殘留，否則面板若經外部
     // 刪樹、下一輪整頁問可能誤帶殘留選取而誤顯示原文行。
@@ -941,6 +955,11 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
     }
     HideReadChrome();
     s_busy = false;
+    // S11：已存狀態不跨工作階段殘留——面板若被外部刪樹未走 ClosePanel，
+    // 上一輪的 s_saved_answer 會讓同文案答案在新選取上直接顯示已存禁用。
+    // 只在外部 Open 入口清，不在 OpenPanel 清：答案頁回問題頁也走
+    // OpenPanel，同一工作階段內已存禁用（R6）必須保留。
+    s_saved_answer.clear();
     s_custom_question.clear();  // 新一輪問答，自訂問題不帶上一輪殘留
     s_scope_text = text;
     s_book_title = st.reader.session->Info().title;
