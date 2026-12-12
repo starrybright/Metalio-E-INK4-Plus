@@ -498,6 +498,60 @@ int main() {
         Check("R1 tap after range moves end", !SelectionTapMovesStart(page, mid, after));
     }
 
+    // S1：區內點按改字元序號距離——同行右半移終點、左半移起點，
+    // 跨行等行距以字元序號決勝（舊行距判斷同行／等距永遠移起點）。
+    {
+        // 同行 ASCII 10 字全選：左半移起點、右半移終點、正中間等距移起點。
+        Page page;
+        page.items.push_back(MakeItem("0123456789", 0, 0));
+        SelectionRange full;
+        full.start = {0, 0, 0};
+        full.end = {0, 0, 10};
+        Check("S1 same line left half moves start", SelectionTapMovesStart(page, full, HitAt(page, 0, 2)));
+        Check("S1 same line right half moves end", !SelectionTapMovesStart(page, full, HitAt(page, 0, 8)));
+        Check("S1 same line just right of middle moves end",
+              !SelectionTapMovesStart(page, full, HitAt(page, 0, 6)));
+        Check("S1 same line exact middle tie moves start", SelectionTapMovesStart(page, full, HitAt(page, 0, 5)));
+        // 同行 CJK 10 字（每字 3 bytes）：第 8 字（右半）移終點、第 2 字移起點。
+        Page cjk;
+        cjk.items.push_back(MakeItem("你好世界再見了朋友們", 0, 0));
+        SelectionRange cjk_full;
+        cjk_full.start = {0, 0, 0};
+        cjk_full.end = {0, 0, 30};
+        Check("S1 same line cjk left moves start", SelectionTapMovesStart(cjk, cjk_full, HitAt(cjk, 0, 3)));
+        Check("S1 same line cjk right moves end", !SelectionTapMovesStart(cjk, cjk_full, HitAt(cjk, 0, 21)));
+        // 選區非整行（第 2..8 字）：中點在第 5 字，右側第 6 字移終點、左側第 3 字移起點。
+        SelectionRange part;
+        part.start = {0, 0, 6};
+        part.end = {0, 0, 24};
+        Check("S1 partial line left of midpoint moves start",
+              SelectionTapMovesStart(cjk, part, HitAt(cjk, 0, 9)));
+        Check("S1 partial line right of midpoint moves end",
+              !SelectionTapMovesStart(cjk, part, HitAt(cjk, 0, 18)));
+        // 跨行等行距：3 行各 10 字全選，點中間行——行距兩端皆 1，
+        // 以字元序號決勝：中間行右半（序號 18，距終 12）移終點，左半移起點。
+        Page multi;
+        multi.items.push_back(MakeItem("0123456789", 0, 0));
+        multi.items.push_back(MakeItem("0123456789", 0, 10));
+        multi.items.push_back(MakeItem("0123456789", 0, 20));
+        SelectionRange multi_full;
+        multi_full.start = {0, 0, 0};
+        multi_full.end = {0, 0, 30};
+        Check("S1 cross line equal rows right chars move end",
+              !SelectionTapMovesStart(multi, multi_full, HitAt(multi, 1, 8)));
+        Check("S1 cross line equal rows left chars move start",
+              SelectionTapMovesStart(multi, multi_full, HitAt(multi, 1, 2)));
+        Check("S1 cross line exact char middle tie moves start",
+              SelectionTapMovesStart(multi, multi_full, HitAt(multi, 1, 5)));
+        // 直排：單欄 10 字，攤平序即欄內閱讀序——點欄下半（第 8 字）移終點、上半移起點。
+        Page vcol;
+        vcol.items.push_back(MakeItem("你好世界再見了朋友們", 0, 0));
+        Check("S1 vertical column lower half moves end",
+              !SelectionTapMovesStart(vcol, cjk_full, HitAt(vcol, 0, 21)));
+        Check("S1 vertical column upper half moves start",
+              SelectionTapMovesStart(vcol, cjk_full, HitAt(vcol, 0, 3)));
+    }
+
     // R7：段距帶長按吸附最近行（橫排）／欄（直排），頁尾遠處不吸附。
     {
         Page page;
@@ -528,26 +582,37 @@ int main() {
         }
     }
 
-    // R8 修正：動作列移頂判斷用終點實際座標，不用 item 序號比例。
+    // R8＋S3：動作列移頂用終點實際下緣座標（SelectionEndBottomY），
+    // 不用 item 序號比例；位置加遲滯帶（SelectionBarAtTop 純函式）：
+    // 進下 1/4 移頂、回上 1/2 回底、中間帶維持現況。
     // vfont 行高 40、line_gap 36、頁高 1000：橫排 layout count=13，
-    // 行下緣依序約 76/153/230/307/384/461/538/615/692/.../1000，
-    // 下三分之一門檻為下緣 > 666（第 9 行起）。
+    // 行下緣依序約 76/153/230/307/384/461/538/615/692/769/.../1000。
     {
-        auto BottomThird = [&](const Page& page, const BookSourcePosition& end, bool vertical) {
-            return SelectionEndInBottomThird(page, &vfont, 10, 56, kVW, kVH, vstyle, end, vertical);
+        auto EndBottom = [&](const Page& page, const BookSourcePosition& end, bool vertical) {
+            return SelectionEndBottomY(page, &vfont, 10, 56, kVW, kVH, vstyle, end, vertical);
         };
-        // 橫排滿頁 13 行：上／中留底、下移頂。
+        // 進入選取模式（遲滯重置、在底）依當下位置決定。
+        auto InitialAtTop = [&](const Page& page, const BookSourcePosition& end, bool vertical) {
+            return SelectionBarAtTop(EndBottom(page, end, vertical), kVH, false);
+        };
+        // 橫排滿頁 13 行：上／中／中間帶（第 9 行下緣約 692）留底，
+        // 下 1/4（第 10 行約 769）與末行移頂。
         Page full;
         for (int i = 0; i < 13; ++i) {
             full.items.push_back(MakeItem("正文內容文字", static_cast<uint32_t>(i), static_cast<uint32_t>(i * 30)));
         }
-        Check("R8 horizontal top stays bottom", !BottomThird(full, {0, 0, 3}, false));
-        Check("R8 horizontal middle stays bottom", !BottomThird(full, {0, 6, 183}, false));
-        Check("R8 horizontal bottom third moves top", BottomThird(full, {0, 8, 243}, false));
-        Check("R8 horizontal last row moves top", BottomThird(full, {0, 12, 363}, false));
-        // 連續改選上→下、下→上：同一頁兩次判斷各自獨立，不慢一步。
-        Check("R8 horizontal reselect bottom then top",
-              BottomThird(full, {0, 12, 363}, false) && !BottomThird(full, {0, 0, 3}, false));
+        Check("R8 horizontal top end bottom in upper half", EndBottom(full, {0, 0, 3}, false) <= kVH / 2);
+        Check("S3 horizontal top stays bottom", !InitialAtTop(full, {0, 0, 3}, false));
+        Check("S3 horizontal middle stays bottom", !InitialAtTop(full, {0, 6, 183}, false));
+        Check("S3 horizontal hysteresis band stays bottom initially",
+              !InitialAtTop(full, {0, 8, 243}, false));
+        Check("S3 horizontal bottom quarter moves top", InitialAtTop(full, {0, 9, 273}, false));
+        Check("S3 horizontal last row moves top", InitialAtTop(full, {0, 12, 363}, false));
+        // 已在頂部時終點退回中間帶不回底（帶內不翻跳），退回上半才回底。
+        Check("S3 horizontal band holds top",
+              SelectionBarAtTop(EndBottom(full, {0, 8, 243}, false), kVH, true));
+        Check("S3 horizontal back to upper half returns bottom",
+              !SelectionBarAtTop(EndBottom(full, {0, 0, 3}, false), kVH, true));
         // 橫排短頁（章末 4 行，文字只佔上方）：最後一行仍在上半部，
         // 舊比例判斷 4*3>4*2 會誤判移頂。
         Page short_page;
@@ -555,7 +620,7 @@ int main() {
             short_page.items.push_back(
                 MakeItem("正文內容文字", static_cast<uint32_t>(i), static_cast<uint32_t>(i * 30)));
         }
-        Check("R8 horizontal short page last row stays bottom", !BottomThird(short_page, {0, 3, 93}, false));
+        Check("S3 horizontal short page last row stays bottom", !InitialAtTop(short_page, {0, 3, 93}, false));
         // 章名兩行佔兩列：終點在章名第二行留底，終點在頁末移頂。
         Page titled;
         PageItem title = MakeItem("第一章\n章名標題", 0, 0);
@@ -565,10 +630,10 @@ int main() {
             titled.items.push_back(
                 MakeItem("正文內容文字", static_cast<uint32_t>(i + 1), static_cast<uint32_t>(60 + i * 30)));
         }
-        Check("R8 horizontal title second line stays bottom", !BottomThird(titled, {0, 0, 13}, false));
-        Check("R8 horizontal titled page last row moves top", BottomThird(titled, {0, 11, 363}, false));
+        Check("S3 horizontal title second line stays bottom", !InitialAtTop(titled, {0, 0, 13}, false));
+        Check("S3 horizontal titled page last row moves top", InitialAtTop(titled, {0, 11, 363}, false));
 
-        // 直排 7 欄、每欄 20 字（字步進 40）：判斷看終點字元 y，
+        // 直排 7 欄、每欄 20 字（字步進 40）：下緣看終點字元 y，
         // 與欄位序（左右）無關。舊比例判斷兩方向都反（Abel 實機回報）。
         Page vcols;
         std::string col_text;
@@ -579,22 +644,63 @@ int main() {
             vcols.items.push_back(MakeItem(col_text, static_cast<uint32_t>(i), static_cast<uint32_t>(i * 90)));
         }
         // 最後一欄（最左）上方 2 字：下緣 80，留底（舊判斷移頂）。
-        Check("R8 vertical last column top stays bottom", !BottomThird(vcols, {0, 6, 546}, true));
-        // 第一欄（最右）下方 18 字：下緣 720，移頂（舊判斷留底遮字）。
-        Check("R8 vertical first column bottom moves top", BottomThird(vcols, {0, 0, 54}, true));
-        // 中間欄中段 10 字：下緣 400，留底；同欄 18 字移頂。
-        Check("R8 vertical middle column middle stays bottom", !BottomThird(vcols, {0, 3, 300}, true));
-        Check("R8 vertical middle column bottom moves top", BottomThird(vcols, {0, 3, 324}, true));
-        // 連續改選下→上：各自獨立。
-        Check("R8 vertical reselect bottom then top",
-              BottomThird(vcols, {0, 0, 54}, true) && !BottomThird(vcols, {0, 6, 546}, true));
-        // 段首縮進 2 字（top=80）：14 字下緣 640 留底，15 字 680 移頂。
+        Check("R8 vertical last column top end bottom", EndBottom(vcols, {0, 6, 546}, true) == 80);
+        Check("S3 vertical last column top stays bottom", !InitialAtTop(vcols, {0, 6, 546}, true));
+        // 第一欄（最右）下方 18 字：下緣 720 在中間帶——初始留底、
+        // 已在頂維持頂；20 字下緣 800 進下 1/4 移頂（舊判斷留底遮字）。
+        Check("R8 vertical first column 18 glyphs end bottom", EndBottom(vcols, {0, 0, 54}, true) == 720);
+        Check("S3 vertical band stays bottom initially", !InitialAtTop(vcols, {0, 0, 54}, true));
+        Check("S3 vertical band holds top", SelectionBarAtTop(EndBottom(vcols, {0, 0, 54}, true), kVH, true));
+        Check("S3 vertical first column bottom moves top", InitialAtTop(vcols, {0, 0, 60}, true));
+        // 中間欄中段 10 字：下緣 400，留底；同欄 20 字下緣 800 移頂。
+        Check("S3 vertical middle column middle stays bottom", !InitialAtTop(vcols, {0, 3, 300}, true));
+        Check("S3 vertical middle column bottom moves top", InitialAtTop(vcols, {0, 3, 330}, true));
+        // 段首縮進 2 字（top=80）：16 字下緣 720 中間帶初始留底，
+        // 17 字下緣 760 進下 1/4 移頂。
         Page vindent;
         PageItem indented = MakeItem(col_text, 0, 0);
         indented.para_indent = true;
         vindent.items.push_back(indented);
-        Check("R8 vertical indent 14 glyphs stays bottom", !BottomThird(vindent, {0, 0, 42}, true));
-        Check("R8 vertical indent 15 glyphs moves top", BottomThird(vindent, {0, 0, 45}, true));
+        Check("S3 vertical indent band stays bottom initially", !InitialAtTop(vindent, {0, 0, 48}, true));
+        Check("S3 vertical indent bottom quarter moves top", InitialAtTop(vindent, {0, 0, 51}, true));
+        // 終點未知（空頁）：下緣 -1，遲滯維持現況不翻跳。
+        Page empty_page;
+        Check("R8 empty page end bottom unknown", EndBottom(empty_page, {0, 0, 0}, false) == -1);
+        Check("S3 unknown end holds bottom", !SelectionBarAtTop(-1, kVH, false));
+        Check("S3 unknown end holds top", SelectionBarAtTop(-1, kVH, true));
+    }
+
+    // S3 純函式界線（頁高 1000：上 1/2=500、下 1/4 界線=750）。
+    {
+        Check("S3 at 750 from bottom stays bottom", !SelectionBarAtTop(750, 1000, false));
+        Check("S3 at 751 from bottom moves top", SelectionBarAtTop(751, 1000, false));
+        Check("S3 at 1000 from bottom moves top", SelectionBarAtTop(1000, 1000, false));
+        Check("S3 at 501 from top holds top", SelectionBarAtTop(501, 1000, true));
+        Check("S3 at 500 from top returns bottom", !SelectionBarAtTop(500, 1000, true));
+        Check("S3 at 0 from top returns bottom", !SelectionBarAtTop(0, 1000, true));
+        Check("S3 band 600 holds bottom", !SelectionBarAtTop(600, 1000, false));
+        Check("S3 band 600 holds top", SelectionBarAtTop(600, 1000, true));
+        Check("S3 invalid page height holds state",
+              SelectionBarAtTop(900, 0, true) && !SelectionBarAtTop(900, 0, false));
+        // 連續微調序列：進下 1/4 移頂後在帶內來回不翻跳，
+        // 回上 1/2 回底後帶內來回也不翻跳，再進下 1/4 才再移頂。
+        bool at_top = false;
+        at_top = SelectionBarAtTop(760, 1000, at_top);
+        bool held_top = at_top;
+        for (int y : {740, 620, 700, 510, 749}) {
+            at_top = SelectionBarAtTop(y, 1000, at_top);
+            held_top = held_top && at_top;
+        }
+        Check("S3 sequence band oscillation holds top", held_top);
+        at_top = SelectionBarAtTop(500, 1000, at_top);
+        bool held_bottom = !at_top;
+        for (int y : {620, 740, 560, 750}) {
+            at_top = SelectionBarAtTop(y, 1000, at_top);
+            held_bottom = held_bottom && !at_top;
+        }
+        Check("S3 sequence band oscillation holds bottom", held_bottom);
+        Check("S3 sequence re-entering bottom quarter moves top again",
+              SelectionBarAtTop(751, 1000, at_top));
     }
 
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);

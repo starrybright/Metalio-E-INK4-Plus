@@ -242,6 +242,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_SEL_SAVED, "已画线", "Highlighted", "已畫線") \
     X(BOOK_SEL_SAVE_FAILED, "画线失败，请重试", "Highlight failed. Try again.", "畫線失敗，請重試") \
     X(BOOK_SEL_NO_TEXT, "此处没有文字", "No text here", "此處沒有文字") \
+    X(BOOK_SEL_IMAGE_PAGE, "图文页无法选取文字", "Text can't be selected on pages with images", "圖文頁無法選取文字") \
     X(BOOK_SEL_TYPE_HIGHLIGHT, "画线", "Highlight", "畫線") \
     X(BOOK_SEL_TYPE_NOTE, "备注", "Note", "備註") \
     X(BOOK_SEL_TYPE_AI_NOTE, "AI 备注", "AI note", "AI 備註") \

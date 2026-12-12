@@ -76,6 +76,7 @@ extern const char* LangString_BOOK_SEL_CANCEL;
 extern const char* LangString_BOOK_SEL_SAVED;
 extern const char* LangString_BOOK_SEL_SAVE_FAILED;
 extern const char* LangString_BOOK_SEL_NO_TEXT;
+extern const char* LangString_BOOK_SEL_IMAGE_PAGE;
 extern const char* LangString_BOOK_SEL_TYPE_HIGHLIGHT;
 extern const char* LangString_BOOK_SEL_TYPE_NOTE;
 extern const char* LangString_BOOK_SEL_TYPE_AI_NOTE;

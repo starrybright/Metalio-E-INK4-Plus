@@ -577,37 +577,37 @@ bool SelectionTapMovesStart(const Page& page, const SelectionRange& range, const
     if (!SourceBefore(hit.source, range.end)) {
         return false;
     }
-    // 由來源位置重算端點所在 item：起點取第一個結束位置在起點之後的
-    // 文字 item；終點取最後一個開始位置在終點之前的文字 item。
-    long start_item = -1, end_item = -1;
-    for (size_t idx = 0; idx < page.items.size(); ++idx) {
-        const auto& item = page.items[idx];
-        if (item.kind != ContentKind::kText || item.text.empty() || item.source_block == UINT32_MAX) {
-            continue;
-        }
-        const BookSourcePosition begin{item.source_chapter, item.source_block, item.source_begin};
-        const BookSourcePosition end{item.source_chapter, item.source_block, item.source_end};
-        if (start_item < 0 && SourceBefore(range.start, end)) {
-            start_item = static_cast<long>(idx);
-        }
-        if (SourceBefore(begin, range.end)) {
-            end_item = static_cast<long>(idx);
-        }
-    }
-    if (start_item < 0 || end_item < 0) {
+    // S1：區內比字元序號距離（攤平序），不比行距——同行兩端行距皆 0，
+    // 舊判斷永遠移起點；跨行等行距也以字元序號決勝。命中序號落在
+    // [start_idx, end_idx)（命中來源在選區內、終點半開），兩距皆非負；
+    // 等距（正中間）移起點，規則固定可學。
+    const auto flat = BuildFlat(page);
+    const size_t start_idx = FlatLowerBound(page, flat, range.start);
+    const size_t end_idx = FlatLowerBound(page, flat, range.end);
+    const size_t hit_idx = FlatLowerBound(page, flat, hit.source);
+    if (start_idx >= end_idx || hit_idx < start_idx || hit_idx >= end_idx) {
         return true;
     }
-    const long hit_item = static_cast<long>(hit.item_index);
-    const long dist_start = hit_item >= start_item ? hit_item - start_item : start_item - hit_item;
-    const long dist_end = hit_item >= end_item ? hit_item - end_item : end_item - hit_item;
-    return dist_start <= dist_end;
+    return hit_idx - start_idx <= end_idx - hit_idx;
 }
 
-bool SelectionEndInBottomThird(const Page& page, const lv_font_t* font, int spacing_percent,
-                               lv_coord_t para_gap, int page_w, int page_h, const TextStyle& style,
-                               const BookSourcePosition& range_end, bool vertical) {
+bool SelectionBarAtTop(int end_bottom, int page_h, bool currently_at_top) {
+    if (end_bottom < 0 || page_h <= 0) {
+        return currently_at_top;
+    }
+    if (currently_at_top) {
+        // 已在頂：終點下緣回到上 1/2（含界線）才回底，中間帶維持頂部。
+        return end_bottom * 2 > page_h;
+    }
+    // 在底：終點下緣進入下 1/4（嚴格大於 3/4）才移頂，中間帶維持底部。
+    return end_bottom * 4 > page_h * 3;
+}
+
+int SelectionEndBottomY(const Page& page, const lv_font_t* font, int spacing_percent, lv_coord_t para_gap,
+                        int page_w, int page_h, const TextStyle& style, const BookSourcePosition& range_end,
+                        bool vertical) {
     if (font == nullptr || page_w <= 0 || page_h <= 0) {
-        return false;
+        return -1;
     }
     if (vertical) {
         // 終點 item：最後一個開始位置在終點之前的文字 item（與舊比例
@@ -623,7 +623,7 @@ bool SelectionEndInBottomThird(const Page& page, const lv_font_t* font, int spac
             }
         }
         if (end_item == nullptr) {
-            return false;
+            return -1;
         }
         const int cell = font->line_height;
         const int top = end_item->para_indent && !end_item->chapter_title
@@ -673,7 +673,7 @@ bool SelectionEndInBottomThird(const Page& page, const lv_font_t* font, int spac
             pen += advance;
             i += n;
         }
-        return bottom * 3 > page_h * 2;
+        return bottom;
     }
 
     // 橫排：鏡像 SelectionHitTest 的行推進（含段距與章名多行），
@@ -703,7 +703,7 @@ bool SelectionEndInBottomThird(const Page& page, const lv_font_t* font, int spac
         size_t line_off = 0;
         for (int line = 0; line < lines; ++line) {
             if (row >= layout.count || row_y + layout.CellHeight(row) > page_h) {
-                return end_bottom >= 0 && end_bottom * 3 > page_h * 2;
+                return end_bottom;
             }
             if (item.source_block != UINT32_MAX) {
                 const BookSourcePosition begin{item.source_chapter, item.source_block,
@@ -721,7 +721,7 @@ bool SelectionEndInBottomThird(const Page& page, const lv_font_t* font, int spac
         any = true;
         previous_title = item.chapter_title;
     }
-    return end_bottom >= 0 && end_bottom * 3 > page_h * 2;
+    return end_bottom;
 }
 
 bool SelectionItemByteSpan(const PageItem& item, const BookSourceRange& range, size_t& out_begin, size_t& out_end) {

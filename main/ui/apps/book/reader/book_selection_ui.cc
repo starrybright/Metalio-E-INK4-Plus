@@ -190,12 +190,15 @@ static lv_obj_t* SelectionButton(lv_obj_t* parent, const char* text, lv_event_cb
 }
 
 /**
- * @brief R8＋R9：動作列位置與擴選鈕可用狀態，隨選區變化更新。
- * R8：選區終點落在畫面下三分之一時動作列改到頂部，不遮底部選區；
- * 其餘維持底部（Abel 定案 A 的到底＋安全邊距）。判斷用終點實際
- * 座標（SelectionEndInBottomThird），不用 item 序號比例：橫排短頁
- * 比例會誤判，直排 item 序是欄位進度而非字元 y，比例兩方向都反
- * （Abel 89.40 實機回報：上方選取跑頂、下方選取留底遮字）。
+ * @brief R8＋S3＋R9：動作列位置與擴選鈕可用狀態，隨選區變化更新。
+ * R8：判斷用選區終點實際下緣座標（SelectionEndBottomY），不用 item
+ * 序號比例：橫排短頁比例會誤判，直排 item 序是欄位進度而非字元 y，
+ * 比例兩方向都反（Abel 89.40 實機回報：上方選取跑頂、下方選取留底
+ * 遮字）。S3：位置加遲滯帶（SelectionBarAtTop）——終點進入下 1/4
+ * 才移頂、回到上 1/2 才回底，中間帶維持目前位置，擴段／微調不再
+ * 逐次上下翻跳換位；遲滯狀態 s_bar_at_top 在進入選取模式時重置
+ * （ShowBar／長按入口），首次依當下位置決定。其餘維持 Abel 定案 A
+ * 的到底＋安全邊距。
  * R9：已達句／段界時對應擴選鈕變灰禁用，標籤與行為一致、不再無聲無變化。
  */
 static void UpdateBarPlacementAndExpandState() {
@@ -207,12 +210,13 @@ static void UpdateBarPlacementAndExpandState() {
     if (page == nullptr) {
         return;
     }
-    const bool at_top = SelectionEndInBottomThird(
+    const int end_bottom = SelectionEndBottomY(
         *page, BookFont(), st.reader.session->LineSpacingPercent(), st.reader.session->ParaGap(),
         st.reader.text_col_w, st.reader.viewport_h, st.reader.session->Style(), s_range.end,
         st.reader.session->VerticalWriting());
-    // 每次更新都重新對齊，不只在狀態改變時：位置永遠由目前選區決定，
-    // 不留舊狀態慢一步的空間（對齊冪等，成本可忽略）。
+    const bool at_top = SelectionBarAtTop(end_bottom, st.reader.viewport_h, s_bar_at_top);
+    // 每次更新都重新對齊，不只在狀態改變時（對齊冪等，成本可忽略）；
+    // S3 遲滯由 s_bar_at_top 承載，中間帶不翻跳。
     s_bar_at_top = at_top;
     if (at_top) {
         lv_obj_align(s_bar, LV_ALIGN_TOP_MID, 0, UiSy(8));
@@ -450,13 +454,28 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
     if (BookSelectionIsActive() || st.reader.content == nullptr || lv_event_get_target(e) != st.reader.content) {
         return;
     }
+    // S2：閱讀中長按正文即選取意圖。未命中（吸附範圍外／空白）與整頁
+    // 不可選（圖文頁）都吃掉抬起那次 CLICKED（比照 R2 suppress），不再
+    // 翻頁／開選單把人帶離本頁；圖文頁另 Toast 說明不可選，不再靜默。
+    // 非閱讀狀態（開書中／設定或目錄開啟）不攔，抬起點按照常分派；
+    // 正常點按（無長按）與長按命中路徑不受影響。
+    if (st.reader.opening.load() || st.reader.session == nullptr || !st.reader.session->IsOpen() ||
+        st.reader.read_chrome != BookUiState::ReadChrome::kReading) {
+        return;
+    }
     const Page* page = nullptr;
     bool vertical = false, rtl = false;
     if (!SelectionPreconditions(page, vertical, rtl)) {
+        st.reader.selection_suppress_click = true;  // S2：吃掉抬起點按
+        const Page* current = st.reader.session->CurrentPageData();
+        if (st.reader.session->IsPageImagesMode() || (current != nullptr && !PageIsTextOnly(*current))) {
+            ScreenShowToast(LangString_BOOK_SEL_IMAGE_PAGE);
+        }
         return;
     }
     lv_point_t pt = {};
     if (!ReadEventPoint(e, &pt)) {
+        st.reader.selection_suppress_click = true;  // S2：座標讀不到也吃掉，不翻頁
         return;
     }
     const auto area = ReadContentArea();
@@ -466,7 +485,8 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
                                       st.reader.session->ParaGap(), st.reader.text_col_w, st.reader.viewport_h,
                                       st.reader.session->Style(), lx, ly, vertical, rtl);
     if (!hit.found) {
-        return;  // 插图／空白行不进入选区，抬起后仍走正常点按
+        st.reader.selection_suppress_click = true;  // S2：未命中吃掉抬起點按，不翻頁／開選單
+        return;
     }
     // 主修复：长按已画线／备注的范围直接开既有项目的编辑器，不建新选区、
     // 不 ShowBar。R2：抬起那次 CLICKED 必須吃掉——不吃的話選單格會在
@@ -482,10 +502,12 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
     }
     const auto word = SelectionExpandWord(*page, hit);
     if (!SourceBefore(word.start, word.end)) {
+        st.reader.selection_suppress_click = true;  // S2：同未命中，吃掉抬起點按
         ScreenShowToast(LangString_BOOK_SEL_NO_TEXT);
         return;
     }
     s_range = word;
+    s_bar_at_top = false;  // S3：遲滯重置，首次依當下選區位置決定（ShowBar 內校正）
     s_auto_turn_was_enabled = ReaderAutoTurnEnabled();
     SetReaderAutoTurnEnabled(false);  // 选区内停掉自动翻页计时
     st.reader.selection_page = st.reader.session->CurrentPage();
