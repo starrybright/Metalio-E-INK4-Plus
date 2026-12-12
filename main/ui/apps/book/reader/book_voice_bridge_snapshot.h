@@ -127,6 +127,34 @@ inline bool BridgeShowPttHoldHint(bool reading_voice_session, bool overlay_open,
     return is_listening || is_idle;
 }
 
+/**
+ * @brief 帶入內容指示行顯示判斷（Abel 2026-12-12 定案）。
+ *
+ * 純函式，主機可測。語音問跳到對話畫面後，畫面原本與一般語音對話無異，
+ * 看不出選取／本頁文字已帶入；指示行（「已帶入選取文字：《書名》」／
+ * 「已帶入本頁文字：《書名》」）只掛在閱讀語音問會話上：
+ *  - reading_voice_session 立旗才顯示，一般語音對話不顯示。
+ *  - 與 PTT 提示行不同，不看裝置狀態：聆聽／播音／待命皆常駐，讓使用者
+ *    隨時確認本輪帶了什麼進來；會話結束／離開經 BridgeReset() 歸零旗標，
+ *    不殘留到下次一般對話。
+ *  - 覆蓋頁開著時不顯示（全屏面板本來就蓋住，且覆蓋頁自有原文／範圍標示）。
+ */
+inline bool BridgeShowContextHint(bool reading_voice_session, bool overlay_open) {
+    return reading_voice_session && !overlay_open;
+}
+
+/**
+ * @brief 〔看全文〕鈕顯示判斷（Abel 2026-12-12 定案：限閱讀語音問會話）。
+ *
+ * 純函式，主機可測。舊判斷只看 flow 有無 assistant turn，一般語音對話
+ * 也會出現〔看全文〕，點進去只有問答、標題還寫「問 AI」；改為閱讀語音問
+ * 會話（reading_voice_session 立旗，含追問輪次）且已有答案 turn 才顯示。
+ * 一般對話不立旗，永遠不出現；旗標由 BridgeReset() 歸零，不跨會話殘留。
+ */
+inline bool BridgeShowFullTextButton(bool reading_voice_session, bool has_assistant_turn) {
+    return reading_voice_session && has_assistant_turn;
+}
+
 inline bool BridgeShowReadAloudStopButton(bool read_aloud_playing) {
     return read_aloud_playing;
 }

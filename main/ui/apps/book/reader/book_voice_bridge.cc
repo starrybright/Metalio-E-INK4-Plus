@@ -81,6 +81,7 @@ static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（
 static bool s_session_ended = false;                 // 看守二：本覆蓋頁實例是否已轉 S6（冪等旗標）
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
 static lv_obj_t* s_ptt_hint_label = nullptr;         // 第 6 項：C2 常駐提示行（隨畫面生死）
+static lv_obj_t* s_context_hint_label = nullptr;     // 帶入內容指示行（隨畫面生死）
 
 static void StopWatchdog() {
     if (s_watchdog_timer != nullptr) {
@@ -324,6 +325,8 @@ void BridgeReset() {
     s_fulltext_btn = nullptr;
     // 第 6 項：提示行同款——物件隨對話畫面生死，只歸空快取指標。
     s_ptt_hint_label = nullptr;
+    // 帶入內容指示行同款：旗標已隨 s_ctx 歸零，指標歸空，不殘留到下次對話。
+    s_context_hint_label = nullptr;
 }
 
 bool BridgeOverlayIsOpen() {
@@ -467,6 +470,17 @@ void BridgeOverlayOpen() {
     lv_obj_set_width(status_label, lv_pct(100));
     lv_obj_set_style_text_font(status_label, UiFont(), 0);
     lv_obj_set_style_text_color(status_label, UiColorForeground(), 0);
+    // 整頁問範圍標示（Abel 2026-12-12 定案）：文字問問題頁／答案頁 R17 已有
+    // 「問這頁」標示，語音覆蓋頁漏了，整頁問時覆蓋頁只剩問答、看不出問的
+    // 範圍。重用同一字串與呈現（Emphasis 字重）；選取問有原文區塊，不加。
+    // 守門帶 reading_voice_session：非閱讀會話（理論上〔看全文〕已限閱讀
+    // 會話才出現）不誤標「問這頁」。
+    if (s_ctx.reading_voice_session && !s_ctx.has_sel_range) {
+        auto* scope_label = lv_label_create(panel);
+        lv_label_set_text(scope_label, LangString_BOOK_AI_ASK_PAGE);
+        lv_obj_set_style_text_font(scope_label, UiFont(UiFontRole::Emphasis), 0);
+        lv_obj_set_style_text_color(scope_label, UiColorForeground(), 0);
+    }
     // 第 2 項：C4 頂部「你的問題」行（標題下方、分隔線之上）。問題文字
     // 來自 flow 的 stt（§6.1）；拿不到時整行省略，不影響答案與按鈕。
     if (!s_ctx.question.empty()) {
@@ -677,8 +691,11 @@ void BridgeRefreshFullTextButton() {
     if (s_fulltext_btn == nullptr || !lv_obj_is_valid(s_fulltext_btn)) {
         return;
     }
-    const bool has_answer = Assistant_FlowHasAssistantTurn();
-    if (has_answer) {
+    // Abel 2026-12-12 定案：〔看全文〕限閱讀語音問會話（含追問輪次，旗標
+    // 在會話期間常駐）；一般語音對話即使有答案 turn 也不出現。覆蓋頁開啟、
+    // 回對話追問、存成備註路徑不經此守門，不受影響。
+    const bool show = BridgeShowFullTextButton(BridgeIsReadingVoiceSession(), Assistant_FlowHasAssistantTurn());
+    if (show) {
         lv_obj_remove_flag(s_fulltext_btn, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(s_fulltext_btn);
     } else {
@@ -715,7 +732,85 @@ void BridgeAttachPttHoldHint(lv_obj_t* scr, lv_coord_t body_bottom) {
     s_ptt_hint_label = hint;
 }
 
+// 帶入內容指示行（Abel 2026-12-12 定案）：「已帶入選取文字：《書名》」／
+// 「已帶入本頁文字：《書名》」。版面（與 PTT 提示行同一組 body_bottom 座標）：
+// PTT 提示行 y = body_bottom - 100、高 32px；指示行在其正上方 8px
+// （y = body_bottom - 140、高 32px），全幅置中；不透明底色蓋住身後一行
+// 字幕文字；不攔截觸控（CLICKABLE 已清），點按落到下方 page_hit 翻頁層。
+// 底部區由下而上：PTT 熱區（底 64px）→〔看全文〕鈕帶（body_bottom 上
+// 8～60px）→ PTT 提示行 → 指示行，互不重疊。
+void BridgeAttachContextHint(lv_obj_t* scr, lv_coord_t body_bottom) {
+    if (scr == nullptr || !lv_obj_is_valid(scr)) {
+        return;
+    }
+    if (s_context_hint_label != nullptr && lv_obj_is_valid(s_context_hint_label)) {
+        return;
+    }
+    auto* hint = lv_label_create(scr);
+    lv_obj_set_size(hint, LV_HOR_RES, UiSy(32));
+    lv_obj_set_pos(hint, 0, body_bottom - UiSy(68) - UiSy(32) - UiSy(8) - UiSy(32));
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(hint, UiFont(), 0);
+    lv_obj_set_style_text_color(hint, UiColorForeground(), 0);
+    lv_obj_set_style_bg_color(hint, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(hint, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(hint, 0, 0);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(hint, "");
+    lv_obj_clear_flag(hint, LV_OBJ_FLAG_CLICKABLE);  // 不攔截觸控，點按落到 page_hit
+    lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);  // 初始隱藏；由刷新函式決定
+    s_context_hint_label = hint;
+}
+
+// 指示行文字：選取／備註問用「選取文字」、整頁問用「本頁文字」
+// （has_sel_range 為準，與覆蓋頁原文區塊／存成備註同一守門）；書名取
+// BridgeContext::book_title（接手時深拷貝），過長以像素寬度截斷加「…」
+// （ScreenEllipsizeText，UTF-8 安全，比照「你的問題」行）；書名為空時
+// 用不帶書名的字串，不顯示空《》。
+static std::string ContextHintText() {
+    if (s_ctx.book_title.empty()) {
+        return s_ctx.has_sel_range ? LangString_BOOK_AI_CONTEXT_SELECTION : LangString_BOOK_AI_CONTEXT_PAGE;
+    }
+    const char* fmt = s_ctx.has_sel_range ? LangString_BOOK_AI_CONTEXT_SELECTION_FMT
+                                          : LangString_BOOK_AI_CONTEXT_PAGE_FMT;
+    const lv_font_t* font = UiFont();
+    const lv_coord_t content_w = LV_HOR_RES - UiSx(16);
+    char buf[512];
+    std::snprintf(buf, sizeof(buf), fmt, s_ctx.book_title.c_str());
+    if (ScreenMeasureTextWidth(font, buf) <= content_w) {
+        return buf;
+    }
+    char empty_buf[128];
+    std::snprintf(empty_buf, sizeof(empty_buf), fmt, "");
+    const lv_coord_t budget = std::max<lv_coord_t>(0, content_w - ScreenMeasureTextWidth(font, empty_buf));
+    const std::string title = ScreenEllipsizeText(s_ctx.book_title, font, budget);
+    std::snprintf(buf, sizeof(buf), fmt, title.c_str());
+    return buf;
+}
+
+void BridgeRefreshContextHint() {
+    if (s_context_hint_label == nullptr || !lv_obj_is_valid(s_context_hint_label)) {
+        return;
+    }
+    const bool show = ConversationPresentation::IsActive() &&
+                      BridgeShowContextHint(BridgeIsReadingVoiceSession(), BridgeOverlayIsOpen());
+    if (!show) {
+        lv_obj_add_flag(s_context_hint_label, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    // 文字沒變不重設，避免狀態翻轉時電子紙局部刷新（R15 同款）。
+    const std::string text = ContextHintText();
+    if (text != lv_label_get_text(s_context_hint_label)) {
+        lv_label_set_text(s_context_hint_label, text.c_str());
+    }
+    lv_obj_remove_flag(s_context_hint_label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_context_hint_label);
+}
+
 void BridgeRefreshPttHoldHint() {
+    // 帶入內容指示行與 PTT 提示行共用刷新時機（PTT 同步點＋〔回對話追問〕
+    // 跳回）；先刷指示行，PTT 提示行物件無效時也不漏刷。
+    BridgeRefreshContextHint();
     if (s_ptt_hint_label == nullptr || !lv_obj_is_valid(s_ptt_hint_label)) {
         return;
     }

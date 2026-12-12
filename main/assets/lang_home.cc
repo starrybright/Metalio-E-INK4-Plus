@@ -289,6 +289,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_SERVER_ERROR, "伺服器回应异常，请稍后再试", "Server error. Try again later.", "伺服器回應異常，請稍後再試") \
     X(BOOK_AI_PAGE_PROGRESS_FMT, "约 %d/%d 页", "Page %d of %d", "約 %d/%d 頁") \
     X(BOOK_AI_TEXT_TRUNCATED, "文字过长，只送出前段", "Text too long; only the first part was sent", "文字過長，只送出前段") \
+    X(BOOK_AI_CONTEXT_PAGE_FMT, "已带入本页文字：《%s》", "Page text included: \"%s\"", "已帶入本頁文字：《%s》") \
+    X(BOOK_AI_CONTEXT_SELECTION_FMT, "已带入选取文字：《%s》", "Selected text included: \"%s\"", "已帶入選取文字：《%s》") \
+    X(BOOK_AI_CONTEXT_PAGE, "已带入本页文字", "Page text included", "已帶入本頁文字") \
+    X(BOOK_AI_CONTEXT_SELECTION, "已带入选取文字", "Selected text included", "已帶入選取文字") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \

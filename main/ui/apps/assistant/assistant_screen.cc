@@ -641,6 +641,10 @@ lv_obj_t* AssistantScreen::Create() {
     // 〔看全文〕鈕帶之上 8px，全幅一行；初始隱藏，只在閱讀語音問會話的
     // 聆聽／待命時由 PTT 同步點刷新顯示，一般語音對話不出現）。
     BridgeAttachPttHoldHint(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
+    // 帶入內容指示行「已帶入選取／本頁文字：《書名》」（PTT 提示行正上方
+    // 8px，全幅一行；初始隱藏，只在閱讀語音問會話由 PTT 同步點刷新顯示，
+    // 一般語音對話不出現）。
+    BridgeAttachContextHint(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
     FirmwareMemoryCheckpoint("assistant-screen-ready");
     return scr;
 }

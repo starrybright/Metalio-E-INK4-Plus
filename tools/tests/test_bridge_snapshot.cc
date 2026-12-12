@@ -284,6 +284,21 @@ int main() {
     Check("hint general idle hidden", !Hint(false, false, false, true));
     Check("hint overlay open hides", !Hint(true, true, true, false));
 
+    // 帶入內容指示行顯示判斷（BridgeShowContextHint，Abel 2026-12-12 定案）。
+    // 閱讀語音問會話常駐顯示（不看裝置狀態）；一般對話不顯示；
+    // 覆蓋頁開著時不顯示（覆蓋頁自有原文／範圍標示）。
+    Check("context hint reading session shows", BridgeShowContextHint(true, false));
+    Check("context hint general conversation hidden", !BridgeShowContextHint(false, false));
+    Check("context hint overlay open hides", !BridgeShowContextHint(true, true));
+    Check("context hint general overlay hidden", !BridgeShowContextHint(false, true));
+
+    // 〔看全文〕鈕顯示判斷（BridgeShowFullTextButton，Abel 2026-12-12 定案：
+    // 限閱讀語音問會話）。一般對話即使有答案 turn 也不出現。
+    Check("fulltext reading with answer shows", BridgeShowFullTextButton(true, true));
+    Check("fulltext reading without answer hidden", !BridgeShowFullTextButton(true, false));
+    Check("fulltext general with answer hidden", !BridgeShowFullTextButton(false, true));
+    Check("fulltext general without answer hidden", !BridgeShowFullTextButton(false, false));
+
     // ── 看守二（設計 §3.2）：BridgeSessionEndedShouldTransition ──
     // 轉 S6 的閘門＋冪等判定（純函式）。註冊／註銷與原因映射走控制器／
     // LVGL（ESP-IDF），主機無法編譯該層，列入實機測卡；此處測決策本體。

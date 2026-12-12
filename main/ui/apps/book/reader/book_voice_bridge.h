@@ -126,6 +126,30 @@ void BridgeAttachPttHoldHint(lv_obj_t* scr, lv_coord_t body_bottom);
  */
 void BridgeRefreshPttHoldHint();
 
+/**
+ * @brief 帶入內容指示行（Abel 2026-12-12 定案）：在對話畫面建立
+ * 「已帶入選取文字：《書名》」／「已帶入本頁文字：《書名》」一行
+ * （AssistantScreen::Create 末尾、PTT 提示行之後呼叫）。
+ *
+ * 位置：PTT 提示行正上方 8px（body_bottom 上 140～108px），全幅一行置中；
+ * 底緣高於 PTT 熱區頂緣（VER - 68）約 132px，不蓋 PTT 熱區、不被它吃掉；
+ * 不透明底色蓋住身後一行字幕文字。初始隱藏；由 BridgeRefreshContextHint()
+ * 依 BridgeShowContextHint() 顯示／隱藏。防重：已建立即返回。不攔截觸控
+ * （CLICKABLE 已清），點按落到下方的 page_hit 翻頁層。
+ */
+void BridgeAttachContextHint(lv_obj_t* scr, lv_coord_t body_bottom);
+
+/**
+ * @brief 依目前狀態顯示／隱藏帶入內容指示行，並更新文字（書名過長截斷）。
+ *
+ * 只在閱讀語音問會話顯示（聆聽／播音／待命皆常駐，不看裝置狀態）；
+ * 一般對話不顯示；會話結束／離開經 BridgeReset() 歸零旗標與快取指標，
+ * 不殘留。呼叫點與 PTT 提示行共用：BridgeRefreshPttHoldHint() 內一併
+ * 刷新（PTT 同步點＋〔回對話追問〕跳回皆涵蓋）。指示行物件無效
+ * （畫面已卸載）時為 no-op。
+ */
+void BridgeRefreshContextHint();
+
 /** @brief 第 5 項：讀取朗讀播放狀態閘門（見 BridgeSetReadAloudPlaying） */
 bool BridgeReadAloudPlaying();
 
@@ -192,12 +216,13 @@ bool BridgeOverlayScrollBy(int dir);
  * 放在正文區右下角、PTT 熱區之上（底部 64px 為 PTT 熱區且在最前景，
  * 鈕底緣須高於熱區頂緣）；body_bottom 由呼叫端傳入正文底緣
  * （VER - FooterH - PageIndH），橋接不碰對話畫面的私有版面常數。
- * 初始隱藏，依 flow 是否有 assistant turn 由 BridgeRefreshFullTextButton()
- * 顯示／隱藏。防重：已建立即返回。
+ * 初始隱藏，由 BridgeRefreshFullTextButton() 依 BridgeShowFullTextButton()
+ * 顯示／隱藏（Abel 2026-12-12 定案：限閱讀語音問會話且已有答案 turn，
+ * 一般語音對話不出現）。防重：已建立即返回。
  */
 void BridgeAttachFullTextButton(lv_obj_t* scr, lv_coord_t body_bottom);
 
-/** @brief 依 flow 是否有已完成的 assistant turn，顯示／隱藏〔看全文〕鈕 */
+/** @brief 閱讀語音問會話且 flow 有已完成的 assistant turn 時，顯示〔看全文〕鈕 */
 void BridgeRefreshFullTextButton();
 
 /**
