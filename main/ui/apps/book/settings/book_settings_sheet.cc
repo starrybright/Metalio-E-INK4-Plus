@@ -1821,7 +1821,9 @@ enum BookSettingsSheetBookmarkAction {
     kBookmarkRemove,
     kBookmarkClick,
     kBookmarkLong,
-    kBookmarkPrevious
+    kBookmarkPrevious,
+    kBookmarkSortNewest,    // S15：依新增（id 降冪）
+    kBookmarkSortPosition   // S15：依頁碼（書中位置升冪）
 };
 
 struct BookSettingsSheetBookmarkRequest {
@@ -1923,6 +1925,17 @@ static void BookmarkRequestAsync(void* data) {
         auto& selected = st.settings.bookmark_selected;
         if (request->action == kBookmarkCancel) {
             ResetBookmarkSelection();
+        } else if (request->action == kBookmarkSortNewest || request->action == kBookmarkSortPosition) {
+            // S15：切換排序回到第一組；點已選中的那顆不動（不把人 yank 回第一組）。
+            // 多選集合以 id 記、不受排序影響，照留。
+            const int sort = request->action == kBookmarkSortPosition ? kBookReaderBookmarkSortPosition
+                                                                       : kBookReaderBookmarkSortNewest;
+            if (BookReaderPrefsBookmarkSort() == sort) {
+                return;
+            }
+            BookReaderPrefsSetBookmarkSort(sort);
+            st.settings.bookmark_group = 0;
+            st.settings.reader_scroll[2] = 0;
         } else if (request->action == kBookmarkNext || request->action == kBookmarkPrevious) {
             const int groups = std::max<int>(1, (session->BookmarkStore().Entries().size() + 5) / 6);
             const int delta = request->action == kBookmarkNext ? 1 : -1;
@@ -2159,12 +2172,16 @@ static void BuildSheetBookmarks(lv_obj_t* body) {
     }
     const int groups = std::max<int>(1, (entries.size() + 5) / 6);
     st.settings.bookmark_group = std::min(st.settings.bookmark_group, groups - 1);
+    // S15：顯示順序依排序偏好（儲存順序恆 id 降冪不動）；依頁碼用源位置升冪。
+    const bool sort_by_position = BookReaderPrefsBookmarkSort() == kBookReaderBookmarkSortPosition;
+    const auto order = SortedBookmarkIndices(
+        entries, sort_by_position ? BookBookmarkSort::kPosition : BookBookmarkSort::kNewest);
     for (int i = 0; i < 6; ++i) {
         const size_t index = st.settings.bookmark_group * 6 + i;
         if (index >= entries.size()) {
             break;
         }
-        const auto& entry = entries[index];
+        const auto& entry = entries[order[index]];
         const auto& sample = samples[i];
         const int row_top = landscape ? 8 + (i % 3) * row_step : y(70) + i * row_step;
         const int column_x = landscape && i >= 3 ? (width + 16) / 2 : 0;
@@ -2247,6 +2264,21 @@ static void BuildSheetBookmarks(lv_obj_t* body) {
             }
         }
     }
+    // S15：排序分段鈕（現行填色）。直向放清單左上空帶（第一列上方）；
+    // 橫向列從頂部排起、無空帶，改放底部中央（組數標籤移到其右）。
+    if (!entries.empty()) {
+        const int pill_w = landscape ? 118 : x(118);
+        const int pill_h = landscape ? font->line_height + 12
+                                     : std::max(30, std::min(y(70) - 10, static_cast<int>(font->line_height) + 12));
+        const int pill_x = landscape ? (width - (2 * pill_w + 8)) / 2 : x(16);
+        const int pill_y = landscape ? height - pill_h - 8 : 5;
+        auto* newest = SheetButton(page, LangString_BOOK_BOOKMARK_SORT_NEWEST, pill_w, pill_h, BookmarkActionEvent,
+                                   kBookmarkSortNewest, !sort_by_position);
+        lv_obj_set_pos(newest, pill_x, pill_y);
+        auto* by_page = SheetButton(page, LangString_BOOK_BOOKMARK_SORT_POSITION, pill_w, pill_h,
+                                    BookmarkActionEvent, kBookmarkSortPosition, sort_by_position);
+        lv_obj_set_pos(by_page, pill_x + pill_w + 8, pill_y);
+    }
     if (st.settings.bookmark_group > 0) {
         auto* previous = SheetButton(page, "<<", x(64), std::max<int>(UiSy(30), font->line_height + 8),
                                      BookmarkActionEvent, kBookmarkPrevious);
@@ -2263,7 +2295,8 @@ static void BuildSheetBookmarks(lv_obj_t* body) {
         char text[24];
         std::snprintf(text, sizeof(text), "%d / %d", st.settings.bookmark_group + 1, groups);
         auto* count = SheetLabel(page, text, font);
-        lv_obj_align(count, LV_ALIGN_BOTTOM_MID, 0, landscape ? -12 : -y(20));
+        // 橫向底部中央是排序鈕，組數標籤右移避開。
+        lv_obj_align(count, LV_ALIGN_BOTTOM_MID, landscape ? 158 : 0, landscape ? -12 : -y(20));
     }
 }
 

@@ -79,6 +79,7 @@ static int s_auto_turn_seconds = BOARD_READER_AUTO_TURN_SECONDS;
 static int s_writing_mode = kBookReaderWritingHorizontal;
 static int s_text_align = kBookReaderTextAlignJustify;
 static int s_inline_images = 1;
+static int s_bookmark_sort = kBookReaderBookmarkSortNewest;
 static int s_text_direction = kBookReaderTextLeftToRight;
 static int s_page_turn = BOARD_READER_PAGE_TURN_DEFAULT;
 static int s_shelf_view = kDefaultShelfView;
@@ -225,6 +226,9 @@ static void LoadFromNvs() {
     s_text_align = settings.GetInt(kNvsTextAlignKey, kBookReaderTextAlignJustify) == kBookReaderTextAlignLeft
                        ? kBookReaderTextAlignLeft : kBookReaderTextAlignJustify;
     s_inline_images = settings.GetInt("inline_images", 1) != 0;
+    s_bookmark_sort = settings.GetInt("bm_sort", kBookReaderBookmarkSortNewest) == kBookReaderBookmarkSortPosition
+                          ? kBookReaderBookmarkSortPosition
+                          : kBookReaderBookmarkSortNewest;
     s_text_direction = settings.GetInt(kNvsTextDirectionKey, kBookReaderTextLeftToRight) == kBookReaderTextRightToLeft
                            ? kBookReaderTextRightToLeft
                            : kBookReaderTextLeftToRight;
@@ -275,6 +279,7 @@ enum class BookPrefsPersistKind : uint8_t {
     kInlineImages = 18,
     kFooterLayout = 19,
     kTextAlign = 20,
+    kBookmarkSort = 21,
     kCount,
 };
 
@@ -349,6 +354,9 @@ static void PersistOne(BookPrefsPersistArg* p) {
                 break;
             case BookPrefsPersistKind::kTextAlign:
                 settings.SetInt(kNvsTextAlignKey, p->ival);
+                break;
+            case BookPrefsPersistKind::kBookmarkSort:
+                settings.SetInt("bm_sort", p->ival);
                 break;
             case BookPrefsPersistKind::kPageTurn:
                 settings.SetInt("page_turn", p->ival);
@@ -940,6 +948,27 @@ void BookReaderPrefsSetInlineImages(int value) {
         return;
     }
     arg->ival = value;
+    StartPersist(arg);
+}
+
+int BookReaderPrefsBookmarkSort() {
+    BookReaderPrefsEnsureLoaded();
+    return s_bookmark_sort;
+}
+
+void BookReaderPrefsSetBookmarkSort(int sort) {
+    BookReaderPrefsEnsureLoaded();
+    sort = sort == kBookReaderBookmarkSortPosition ? kBookReaderBookmarkSortPosition
+                                                    : kBookReaderBookmarkSortNewest;
+    if (s_bookmark_sort == sort) {
+        return;
+    }
+    s_bookmark_sort = sort;
+    auto* arg = NewPersistArg(BookPrefsPersistKind::kBookmarkSort);
+    if (!arg) {
+        return;
+    }
+    arg->ival = sort;
     StartPersist(arg);
 }
 

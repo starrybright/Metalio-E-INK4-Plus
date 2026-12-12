@@ -326,6 +326,17 @@ int BookReaderPrefsInlineImages();
 /** @brief 设置并保存页内插图开关。 */
 void BookReaderPrefsSetInlineImages(int value);
 
+enum {
+    kBookReaderBookmarkSortNewest = 0,    // 書籤清單依新增（最新在前，預設）
+    kBookReaderBookmarkSortPosition = 1,  // 書籤清單依頁碼（書中位置升冪）
+};
+
+/** @brief 讀取書籤清單排序偏好，預設依新增。 */
+int BookReaderPrefsBookmarkSort();
+
+/** @brief 設定並保存書籤清單排序偏好。 */
+void BookReaderPrefsSetBookmarkSort(int sort);
+
 /** @brief 读取晃动翻页开关，默认关闭 */
 int BookReaderPrefsShakeTurn();
 

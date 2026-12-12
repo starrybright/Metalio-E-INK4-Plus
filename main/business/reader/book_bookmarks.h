@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -139,6 +141,42 @@ inline const BookBookmark* FindBookmarkForRange(const std::vector<BookBookmark>&
         }
     }
     return nullptr;
+}
+
+/** @brief S15：書籤清單排序方式 */
+enum class BookBookmarkSort : uint8_t {
+    kNewest = 0,    // 依新增：id 降冪（現行行為，最新在前）
+    kPosition = 1,  // 依頁碼：書中位置升冪
+};
+
+/**
+ * @brief S15：回傳 entries 依 sort 排列的索引（不動原列表，儲存順序不變）。
+ *
+ * 依頁碼用 start 源位置（章／內容塊／塊內偏移，TXT 為檔案位元組偏移）
+ * 當書中順序鍵：獨立於分頁，改字型／版面後順序不跳；page 欄位是新增
+ * 當下的分頁頁碼，版面一變就失準，只作顯示。起點相同（同段多則）依
+ * end 升冪、再依 id 升冪，結果確定不隨輸入順序漂移。
+ */
+inline std::vector<size_t> SortedBookmarkIndices(const std::vector<BookBookmark>& entries, BookBookmarkSort sort) {
+    std::vector<size_t> order(entries.size());
+    for (size_t i = 0; i < entries.size(); ++i) {
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(), [&entries, sort](size_t a, size_t b) {
+        const BookBookmark& lhs = entries[a];
+        const BookBookmark& rhs = entries[b];
+        if (sort == BookBookmarkSort::kPosition) {
+            if (!SourceEqual(lhs.start, rhs.start)) {
+                return SourceBefore(lhs.start, rhs.start);
+            }
+            if (!SourceEqual(lhs.end, rhs.end)) {
+                return SourceBefore(lhs.end, rhs.end);
+            }
+            return lhs.id < rhs.id;
+        }
+        return lhs.id > rhs.id;
+    });
+    return order;
 }
 
 class BookBookmarkStore {

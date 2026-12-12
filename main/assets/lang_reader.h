@@ -119,6 +119,8 @@ extern const char* LangString_BOOK_SEL_DELETE_CONFIRM;
 extern const char* LangString_BOOK_BOOKMARK_PAGE_FMT;
 extern const char* LangString_BOOK_BOOKMARK_EDIT;
 extern const char* LangString_BOOK_BOOKMARK_GO;
+extern const char* LangString_BOOK_BOOKMARK_SORT_NEWEST;
+extern const char* LangString_BOOK_BOOKMARK_SORT_POSITION;
 extern const char* LangString_BOOK_SEL_HINT;
 extern const char* LangString_BOOK_AI_SHOW_ALL;
 extern const char* LangString_BOOK_AI_LAST_SUFFIX;
