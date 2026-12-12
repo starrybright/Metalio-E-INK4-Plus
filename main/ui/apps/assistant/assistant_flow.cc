@@ -176,7 +176,8 @@ bool Assistant_FlowHasAssistantTurn() {
                                   LangString_ASSISTANT_AI_PREFIX, BridgeFlowAccess{});
 }
 
-void PresentAppendUi(bool jump_to_new, int reflow_from_page, bool show_content) {
+void PresentAppendUi(bool jump_to_new, int reflow_from_page, bool show_content,
+                     bool has_assistant_append = false) {
     bool want_paint = false;
     {
         std::lock_guard<std::mutex> g(Assistant_State().stream.session_mu);
@@ -222,12 +223,30 @@ void PresentAppendUi(bool jump_to_new, int reflow_from_page, bool show_content) 
     }
     // 89.36：flow 有已完成的 assistant turn 時顯示〔看全文〕鈕（顯示鎖內，
     // 與 Assistant_UpdatePageIndicator 同款呼叫位置）。
-    BridgeRefreshFullTextButton();
+    // S10：assistant 追加先通知橋接（記錄串流時間、覆蓋頁新內容標示、
+    // 按鈕改〔看目前內容〕），通知內含按鈕刷新，不重複呼叫。
+    if (has_assistant_append) {
+        BridgeNotifyAssistantAppend();
+    } else {
+        BridgeRefreshFullTextButton();
+    }
 }
 
 void Assistant_AppendFlowAndShow(FlowList&& chunk, bool jump_to_new) {
     if (chunk.empty()) {
         return;
+    }
+    // S10：本批是否含 assistant 文字（與快照同一認定：RichText 首 span
+    // 為粗體 AI 前綴）；歷史回放不是串流，不通知。
+    bool has_assistant_append = false;
+    if (!Assistant_State().layout.replaying_history) {
+        for (const auto& item : chunk) {
+            if (item.kind == FlowKind::RichText && !item.spans.empty() && item.spans.front().bold &&
+                item.spans.front().text == LangString_ASSISTANT_AI_PREFIX) {
+                has_assistant_append = true;
+                break;
+            }
+        }
     }
     int reflow_from_page = 0;
     bool page_advanced = false;
@@ -285,7 +304,7 @@ void Assistant_AppendFlowAndShow(FlowList&& chunk, bool jump_to_new) {
         page_advanced = Assistant_State().layout.page_index != page_before;
     }
     // 跟隨翻頁屬離散事件，比照 jump_to_new 立即繪製（不受串流節流延遲）。
-    PresentAppendUi(jump_to_new || page_advanced, reflow_from_page, true);
+    PresentAppendUi(jump_to_new || page_advanced, reflow_from_page, true, has_assistant_append);
 }
 
 bool Assistant_ReplaceYunxinSpeech(FlowList&& chunk) {
@@ -330,6 +349,8 @@ bool Assistant_ReplaceYunxinSpeech(FlowList&& chunk) {
             } else {
                 Assistant_UpdatePageIndicator();
             }
+            // S10：網易串流以尾項替換更新，同屬 assistant 追加，通知橋接。
+            BridgeNotifyAssistantAppend();
         }
     }
     return true;

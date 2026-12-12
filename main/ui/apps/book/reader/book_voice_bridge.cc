@@ -83,6 +83,35 @@ static bool s_session_ended = false;                 // 看守二：本覆蓋頁
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
 static lv_obj_t* s_ptt_hint_label = nullptr;         // 第 6 項：C2 常駐提示行（隨畫面生死）
 static lv_obj_t* s_context_hint_label = nullptr;     // 帶入內容指示行（隨畫面生死）
+static BridgeContextClaim s_context_claim = BridgeContextClaim::kGone;  // S8：帶入宣稱狀態
+static int64_t s_last_assistant_append_us = 0;       // S10：最後 assistant 追加時間（串流判斷）
+static bool s_overlay_new_content = false;           // S10：覆蓋頁快照後有新追加
+
+// S8：會話結束回呼註冊（接手時註冊、BridgeReset 註銷；覆蓋頁開頁重複
+// 註冊同一 lambda 無害）。lambda 不捕獲任何物件，只調靜態橋接函式。
+static void RegisterSessionEndedCallback() {
+    ConversationController::GetInstance().SetSessionEndedCallback(
+        [](SessionEndedReason reason) { BridgeOnSessionEnded(reason); });
+}
+
+// S10：答案是否可能仍在串流（播音中或最近有追加；判斷本體為純函式）。
+static bool AnswerStreamingLikely() {
+    const bool speaking = SystemState::GetInstance().Device() == kDeviceStateSpeaking;
+    return BridgeAnswerStreamingLikely(speaking, s_last_assistant_append_us, esp_timer_get_time());
+}
+
+// S10：覆蓋頁狀態行尾綴（生成中／有新內容）；無提示時回空字串。
+static const char* OverlayNoticeSuffix(bool streaming_likely) {
+    switch (BridgeOverlayContentNotice(streaming_likely, s_overlay_new_content)) {
+        case BridgeOverlayNotice::kGenerating:
+            return LangString_BOOK_AI_ANSWER_GENERATING_SUFFIX;
+        case BridgeOverlayNotice::kNewContent:
+            return LangString_BOOK_AI_NEW_CONTENT_SUFFIX;
+        case BridgeOverlayNotice::kNone:
+            return "";
+    }
+    return "";
+}
 
 static void StopWatchdog() {
     if (s_watchdog_timer != nullptr) {
@@ -154,10 +183,15 @@ static BridgeSessionState UpdateSessionStatusLine() {
     }
     if (s_overlay_status_label != nullptr && lv_obj_is_valid(s_overlay_status_label)) {
         // R15：文字沒變不重設（倒數已 10 秒一桶），避免每秒局部刷新。
+        // S10：尾綴標示快照未完成（生成中）或已過期（有新內容）；看門
+        // 每 tick 重算，串流停下後尾綴自動切換／消失。
         const std::string text = BridgeSessionStatusText(
-            alive, s_ctx.last_activity_us, esp_timer_get_time(), LangString_BOOK_AI_SESSION_ALIVE,
-            LangString_BOOK_AI_SESSION_ENDED_SHORT, LangString_BOOK_AI_SESSION_ALIVE_MIN_FMT,
-            LangString_BOOK_AI_SESSION_ALIVE_SEC_FMT);
+                                     alive, s_ctx.last_activity_us, esp_timer_get_time(),
+                                     LangString_BOOK_AI_SESSION_ALIVE,
+                                     LangString_BOOK_AI_SESSION_ENDED_SHORT,
+                                     LangString_BOOK_AI_SESSION_ALIVE_MIN_FMT,
+                                     LangString_BOOK_AI_SESSION_ALIVE_SEC_FMT) +
+                                 OverlayNoticeSuffix(alive && AnswerStreamingLikely());
         if (text != lv_label_get_text(s_overlay_status_label)) {
             lv_label_set_text(s_overlay_status_label, text.c_str());
         }
@@ -181,7 +215,9 @@ static void OnWatchdogTick(lv_timer_t* timer) {
     }
     if (UpdateSessionStatusLine() == BridgeSessionState::kEnded) {
         // 看守二冪等旗標：看門先轉 S6，後到的結束回呼即丟棄（不重複轉態）。
+        // S8：回呼遺失時看門是底線，帶入宣稱同步轉結束提示。
         s_session_ended = true;
+        s_context_claim = BridgeContextClaimOnSessionEnded(s_context_claim);
         StopWatchdog();
     }
 }
@@ -199,20 +235,24 @@ static void StartWatchdog() {
 // 本函式只在 LVGL 執行緒執行（控制器經 ScreenLvAsync 投遞，見
 // ConversationController::NotifySessionEnded），可直接碰 LVGL 物件與橋接字串。
 // 轉 S6 的條件（純函式 BridgeSessionEndedShouldTransition，主機可測）：
-// 覆蓋頁開著且本實例尚未轉 S6。覆蓋頁沒開（對話畫面自己的狀態列本來就會
-// 回到待命）或已是 S6（同一會話結束重複投遞：網路錯誤＋通道關閉、goodbye＋
-// 通道關閉、裝置端收尾＋通道關閉，皆為同一事件的多路到達）時什麼都不做——
+// 覆蓋頁開著且本實例尚未轉 S6。S8 起另有帶入宣稱轉換：閱讀會話且宣稱
+// 仍成立（kClaimed）→ 轉結束提示（指示行改文案、PTT 提示行隱藏），
+// 覆蓋頁沒開也要處理——回呼因此在接手時即註冊（見
+// BridgeCaptureFromReadingAi），不再只限覆蓋頁期間。兩者皆已處理
+// （同一會話結束重複投遞：網路錯誤＋通道關閉、goodbye＋通道關閉、
+// 裝置端收尾＋通道關閉，皆為同一事件的多路到達）時什麼都不做——
 // 不重複轉態、不重複 Toast（本函式本來就不發 Toast）。
 // 注意：狀態行不經 UpdateSessionStatusLine() 重讀——通知到達時權威狀態
 // 可能尚未翻轉（例如網路錯誤先於通道關閉到達），重讀會把「對話已結束」
-// 蓋回「對話進行中」；直接寫既有結束字串。原因僅記 log：狀態行沿用既有
-// BOOK_AI_SESSION_ENDED_SHORT「對話已結束」，不新增三語字串（原因四種
-// 各需三語新字串＋缺字稽核，超出本項範圍；映射表見 conversation_controller.h）。
+// 蓋回「對話進行中」；直接寫既有結束字串（S10 尾綴照加：快照後有新
+// 內容時結束後仍須標示）。原因僅記 log（映射表見 conversation_controller.h）。
 void BridgeOnSessionEnded(SessionEndedReason reason) {
-    if (!BridgeSessionEndedShouldTransition(BridgeOverlayIsOpen(), s_session_ended)) {
+    const bool overlay_transition = BridgeSessionEndedShouldTransition(BridgeOverlayIsOpen(), s_session_ended);
+    const bool claim_transition =
+        s_ctx.reading_voice_session && s_context_claim == BridgeContextClaim::kClaimed;
+    if (!overlay_transition && !claim_transition) {
         return;
     }
-    s_session_ended = true;
     const char* reason_name = "unknown";
     switch (reason) {
         case SessionEndedReason::kTimeout:
@@ -228,12 +268,24 @@ void BridgeOnSessionEnded(SessionEndedReason reason) {
             reason_name = "stopped-by-device";
             break;
     }
-    ESP_LOGI(kBridgeLogTag, "session ended: %s -> S6", reason_name);
-    if (s_overlay_status_label != nullptr && lv_obj_is_valid(s_overlay_status_label)) {
-        lv_label_set_text(s_overlay_status_label, LangString_BOOK_AI_SESSION_ENDED_SHORT);
+    ESP_LOGI(kBridgeLogTag, "session ended: %s (overlay=%d claim=%d)", reason_name,
+             overlay_transition ? 1 : 0, claim_transition ? 1 : 0);
+    if (claim_transition) {
+        s_context_claim = BridgeContextClaimOnSessionEnded(s_context_claim);
     }
-    SetAskAgainEnabled(false);
-    StopWatchdog();
+    if (overlay_transition) {
+        s_session_ended = true;
+        if (s_overlay_status_label != nullptr && lv_obj_is_valid(s_overlay_status_label)) {
+            const std::string text =
+                std::string(LangString_BOOK_AI_SESSION_ENDED_SHORT) + OverlayNoticeSuffix(false);
+            lv_label_set_text(s_overlay_status_label, text.c_str());
+        }
+        SetAskAgainEnabled(false);
+        StopWatchdog();
+    }
+    // S8：指示行改結束文案、PTT 提示行隱藏（覆蓋頁開著時兩者本就隱藏，
+    // 刷新為 no-op 顯示面，但裝置狀態轉移照跑）。
+    BridgeRefreshPttHoldHint();
 }
 
 // 覆蓋頁掛 LV_EVENT_DELETE 自清（89.35 同款）：只清面板指標與計時器，
@@ -260,11 +312,12 @@ static void AttachOverlayDeleteGuard() {
 // 只關覆蓋頁面板（不導覽、不清橋接）：〔回對話追問〕跳回同一會話用（§4.2）。
 static void CloseOverlayPanelOnly() {
     StopWatchdog();
-    // 看守二：覆蓋頁關了即註銷回呼（89.35 同類殘留不許重演）。投遞在途的
-    // 回呼不受註銷影響，但到達時 BridgeOverlayIsOpen() 已為 false，
-    // BridgeOnSessionEnded() 直接丟棄，不碰已刪面板。
-    ConversationController::GetInstance().SetSessionEndedCallback(nullptr);
+    // S8：回呼不再隨覆蓋頁關閉註銷——〔回對話追問〕跳回後會話結束仍須
+    // 通知指示行改文案。註銷點只剩 BridgeReset()（離書／關覆蓋頁回書／
+    // 待機覆蓋頁／UNLOADED）。投遞在途的回呼到達時覆蓋頁已關，
+    // BridgeOnSessionEnded() 只轉帶入宣稱、不碰已刪面板。
     s_session_ended = false;
+    s_overlay_new_content = false;  // S10：快照丟棄，重新開啟重新快照
     if (s_overlay_panel != nullptr && lv_obj_is_valid(s_overlay_panel)) {
         lv_obj_delete(s_overlay_panel);
         // DELETE guard 已歸空面板／捲動／按鈕指標。
@@ -298,9 +351,18 @@ void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, co
         // 待命時出現；一般語音對話不經此接手，旗標維持 false。
         next.reading_voice_session = true;
         s_ctx = std::move(next);
+        // S8：新一輪帶入宣稱成立；S10 串流／新內容狀態歸零。
+        s_context_claim = BridgeContextClaim::kClaimed;
+        s_last_assistant_append_us = 0;
+        s_overlay_new_content = false;
+        // S8：接手即註冊會話結束回呼（覆蓋頁沒開時結束也要改指示行）；
+        // BridgeReset() 註銷。此刻無進行中會話（人在閱讀頁），無舊會話
+        // 結束投遞誤傷新宣稱的窗口。
+        RegisterSessionEndedCallback();
     } catch (...) {
         ESP_LOGE(kBridgeLogTag, "capture failed: out of memory, selection dropped");
         s_ctx = BridgeContext{};
+        s_context_claim = BridgeContextClaim::kGone;
     }
 }
 
@@ -328,11 +390,19 @@ void BridgeReset() {
     s_session_ended = false;
     s_saved_answer_text.clear();  // S11：已存狀態不跨會話殘留
     s_ctx = BridgeContext{};
-    // 〔看全文〕鈕物件隨對話畫面生死；此處只歸空快取指標，不刪物件。
+    s_context_claim = BridgeContextClaim::kGone;  // S8：宣稱不跨會話殘留
+    s_last_assistant_append_us = 0;
+    s_overlay_new_content = false;
+    // S8：物件隨對話畫面生死、不刪物件；但待機覆蓋頁路徑畫面不死，
+    // 只歸空指標會讓指示行／提示行／〔看全文〕鈕在喚醒後殘留顯示
+    // （且指標已空、刷新救不回來）。歸空前先隱藏，物件有效才碰。
+    for (lv_obj_t* obj : {s_fulltext_btn, s_ptt_hint_label, s_context_hint_label}) {
+        if (obj != nullptr && lv_obj_is_valid(obj)) {
+            lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
     s_fulltext_btn = nullptr;
-    // 第 6 項：提示行同款——物件隨對話畫面生死，只歸空快取指標。
     s_ptt_hint_label = nullptr;
-    // 帶入內容指示行同款：旗標已隨 s_ctx 歸零，指標歸空，不殘留到下次對話。
     s_context_hint_label = nullptr;
 }
 
@@ -455,6 +525,7 @@ void BridgeOverlayOpen() {
     // 快照（§6.1：點〔看全文〕的當下一次快照）；失敗時答案留空，覆蓋頁
     // 顯示「尚未收到答案文字」，不顯示上一輪殘留（§6.5）。
     s_ctx.answer.clear();
+    s_overlay_new_content = false;  // S10：新快照起點，之後的追加才算新內容
     BridgeSnapshotAnswer();
     // 第 2 項：同一次快照問題文字；拿不到時 question 留空，C4 省略該行。
     s_ctx.question.clear();
@@ -604,13 +675,11 @@ void BridgeOverlayOpen() {
     // 第 3 項：開頁先上漆一次狀態行＋〔回對話追問〕可用狀態（S6 開頁即變灰），
     // 再決定是否啟動看門——會話已結束（S6）即不啟動（已無需再查）。
     const bool overlay_alive = UpdateSessionStatusLine() != BridgeSessionState::kEnded;
-    // 看守二（設計 §3.2）：開頁即註冊會話結束回呼（S6 開頁亦註冊：無害，
-    // 投遞到達時冪等旗標已立，直接丟棄）；關頁／BridgeReset() 時註銷（見
-    // CloseOverlayPanelOnly／BridgeReset）。註冊的 lambda 不捕獲任何物件，
-    // 只調靜態橋接函式，故殘留回呼也不會懸空（防線在註銷，不在捕獲）。
+    // 看守二（設計 §3.2）＋S8：回呼接手時已註冊，開頁重複註冊同一
+    // lambda 無害（S6 開頁亦註冊：投遞到達時冪等旗標已立，直接丟棄）；
+    // 註銷只在 BridgeReset()。
     s_session_ended = !overlay_alive;
-    ConversationController::GetInstance().SetSessionEndedCallback(
-        [](SessionEndedReason reason) { BridgeOnSessionEnded(reason); });
+    RegisterSessionEndedCallback();
     if (overlay_alive) {
         StartWatchdog();
     }
@@ -642,11 +711,18 @@ void BridgeCloseOverlay() {
 }
 
 void BridgeCloseOverlayForStandby() {
-    if (!BridgeOverlayIsOpen()) {
+    if (BridgeOverlayIsOpen()) {
+        CloseOverlayPanelOnly();
+        BridgeReset();
         return;
     }
-    CloseOverlayPanelOnly();
-    BridgeReset();
+    // S8：覆蓋頁未開時待機不清橋接，但喚醒是新會話、選取上下文已不在：
+    // 帶入宣稱轉結束提示，喚醒刷新（ResumeApplications＋裝置狀態翻轉）
+    // 時指示行顯示結束文案，不再宣稱「已帶入」。待機收尾 StopSession
+    // 的結束回呼隨後到達亦是同一轉換，冪等。
+    if (s_ctx.reading_voice_session) {
+        s_context_claim = BridgeContextClaimOnSessionEnded(s_context_claim);
+    }
 }
 
 bool BridgeOverlayScrollBy(int dir) {
@@ -716,11 +792,40 @@ void BridgeRefreshFullTextButton() {
     // 回對話追問、存成備註路徑不經此守門，不受影響。
     const bool show = BridgeShowFullTextButton(BridgeIsReadingVoiceSession(), Assistant_FlowHasAssistantTurn());
     if (show) {
+        // S10：串流可能未結束時改〔看目前內容〕，不宣稱全文；串流停下後
+        // 由追加通知／裝置狀態翻轉（PTT 同步刷新）切回〔看全文〕。
+        // 文字沒變不重設，避免電子紙局部刷新。
+        auto* label = lv_obj_get_child(s_fulltext_btn, 0);
+        const char* text = AnswerStreamingLikely() ? LangString_BOOK_AI_VIEW_CURRENT
+                                                   : LangString_BOOK_AI_VIEW_FULL;
+        if (label != nullptr && std::strcmp(lv_label_get_text(label), text) != 0) {
+            lv_label_set_text(label, text);
+        }
         lv_obj_remove_flag(s_fulltext_btn, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(s_fulltext_btn);
     } else {
         lv_obj_add_flag(s_fulltext_btn, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+lv_coord_t BridgeHintBandHeight() {
+    // S9：與 BridgeAttachContextHint 的 y 偏移同一組數字（指示行頂緣距
+    // 正文底緣），逐項 UiSy 縮放求和，內縮量與物件實際佔高一致。
+    return UiSy(68) + UiSy(32) + UiSy(8) + UiSy(32);
+}
+
+void BridgeNotifyAssistantAppend() {
+    if (!s_ctx.reading_voice_session) {
+        return;
+    }
+    s_last_assistant_append_us = esp_timer_get_time();
+    if (BridgeOverlayIsOpen()) {
+        // S10：快照後有新內容，狀態行即時加尾綴（看門 tick 亦會重算，
+        // 此處即時更新不等 1 秒）。
+        s_overlay_new_content = true;
+        UpdateSessionStatusLine();
+    }
+    BridgeRefreshFullTextButton();
 }
 
 // 第 6 項：C2 常駐提示行——「按住不放，說完再放開」。
@@ -809,17 +914,27 @@ static std::string ContextHintText() {
 }
 
 void BridgeRefreshContextHint() {
+    // S8：裝置狀態轉移先跑（結束後回待命→kEndedIdle；再聆聽／播音→
+    // kGone 收掉結束文案），物件無效時狀態機照樣推進。
+    const auto device = SystemState::GetInstance().Device();
+    s_context_claim = BridgeContextClaimOnDeviceState(
+        s_context_claim, device == kDeviceStateIdle,
+        device == kDeviceStateListening || device == kDeviceStateSpeaking);
     if (s_context_hint_label == nullptr || !lv_obj_is_valid(s_context_hint_label)) {
         return;
     }
     const bool show = ConversationPresentation::IsActive() &&
-                      BridgeShowContextHint(BridgeIsReadingVoiceSession(), BridgeOverlayIsOpen());
+                      BridgeShowContextHint(BridgeIsReadingVoiceSession(), BridgeOverlayIsOpen(),
+                                            s_context_claim);
     if (!show) {
         lv_obj_add_flag(s_context_hint_label, LV_OBJ_FLAG_HIDDEN);
         return;
     }
     // 文字沒變不重設，避免狀態翻轉時電子紙局部刷新（R15 同款）。
-    const std::string text = ContextHintText();
+    // S8：宣稱成立顯示「已帶入…」；結束後改結束文案，不再宣稱帶入。
+    const std::string text = s_context_claim == BridgeContextClaim::kClaimed
+                                 ? ContextHintText()
+                                 : std::string(LangString_BOOK_AI_CONTEXT_ENDED_HINT);
     if (text != lv_label_get_text(s_context_hint_label)) {
         lv_label_set_text(s_context_hint_label, text.c_str());
     }
@@ -829,8 +944,10 @@ void BridgeRefreshContextHint() {
 
 void BridgeRefreshPttHoldHint() {
     // 帶入內容指示行與 PTT 提示行共用刷新時機（PTT 同步點＋〔回對話追問〕
-    // 跳回）；先刷指示行，PTT 提示行物件無效時也不漏刷。
+    // 跳回＋待機喚醒）；先刷指示行，PTT 提示行物件無效時也不漏刷。
     BridgeRefreshContextHint();
+    // S10：裝置狀態翻轉（播音結束等）同步〔看全文〕／〔看目前內容〕文案。
+    BridgeRefreshFullTextButton();
     if (s_ptt_hint_label == nullptr || !lv_obj_is_valid(s_ptt_hint_label)) {
         return;
     }
@@ -839,8 +956,10 @@ void BridgeRefreshPttHoldHint() {
         return;
     }
     const auto device = SystemState::GetInstance().Device();
+    // S8：宣稱非 kClaimed（結束／新對話）時隱藏，結束文案已含按住指示。
     const bool show = BridgeShowPttHoldHint(BridgeIsReadingVoiceSession(), BridgeOverlayIsOpen(),
-                                            device == kDeviceStateListening, device == kDeviceStateIdle);
+                                            device == kDeviceStateListening, device == kDeviceStateIdle,
+                                            s_context_claim);
     if (show) {
         lv_obj_remove_flag(s_ptt_hint_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(s_ptt_hint_label);

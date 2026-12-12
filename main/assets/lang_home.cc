@@ -298,6 +298,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_CONTEXT_SELECTION_FMT, "已带入选取文字：《%s》", "Selected text included: \"%s\"", "已帶入選取文字：《%s》") \
     X(BOOK_AI_CONTEXT_PAGE, "已带入本页文字", "Page text included", "已帶入本頁文字") \
     X(BOOK_AI_CONTEXT_SELECTION, "已带入选取文字", "Selected text included", "已帶入選取文字") \
+    X(BOOK_AI_CONTEXT_ENDED_HINT, "对话已结束，按住说话将开始新对话", "Conversation ended. Hold to start a new one", "對話已結束，按住說話將開始新對話") \
+    X(BOOK_AI_VIEW_CURRENT, "看目前内容", "View so far", "看目前內容") \
+    X(BOOK_AI_ANSWER_GENERATING_SUFFIX, "（答案生成中，以下为目前内容）", " (still generating; showing current text)", "（答案生成中，以下為目前內容）") \
+    X(BOOK_AI_NEW_CONTENT_SUFFIX, "（有新内容，重新开启看全文可更新）", " (new content available; reopen to update)", "（有新內容，重新開啟看全文可更新）") \
     X(BOOK_DURATION_HM_FMT, "%u小时%u分钟", "%uh %um", "%u小時%u分鐘") \
     X(BOOK_READING_PROGRESS, "阅读进度", "Reading progress", "閱讀進度") \
     X(BOOK_CHAPTER_PREV, "上一章", "Prev chapter", "上一章") \

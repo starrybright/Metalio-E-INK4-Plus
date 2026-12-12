@@ -275,7 +275,7 @@ int main() {
     // （參數皆 false＝非聆聽非待命）；一般語音對話不立旗→不顯示；
     // 覆蓋頁開著時不顯示（覆蓋頁是閱讀狀態、PTT 已停用）。
     auto Hint = [](bool reading, bool overlay, bool listening, bool idle) {
-        return BridgeShowPttHoldHint(reading, overlay, listening, idle);
+        return BridgeShowPttHoldHint(reading, overlay, listening, idle, BridgeContextClaim::kClaimed);
     };
     Check("hint reading listening shows", Hint(true, false, true, false));
     Check("hint reading idle-waiting shows", Hint(true, false, false, true));
@@ -283,14 +283,89 @@ int main() {
     Check("hint general conversation hidden", !Hint(false, false, true, false));
     Check("hint general idle hidden", !Hint(false, false, false, true));
     Check("hint overlay open hides", !Hint(true, true, true, false));
+    // S8：會話結束後 PTT 提示行隱藏（結束文案已含按住指示）；
+    // 新對話開始（kGone）同樣不顯示。
+    Check("S8 hint ended hides",
+          !BridgeShowPttHoldHint(true, false, false, true, BridgeContextClaim::kEnded));
+    Check("S8 hint ended-idle hides",
+          !BridgeShowPttHoldHint(true, false, false, true, BridgeContextClaim::kEndedIdle));
+    Check("S8 hint gone hides",
+          !BridgeShowPttHoldHint(true, false, true, false, BridgeContextClaim::kGone));
 
     // 帶入內容指示行顯示判斷（BridgeShowContextHint，Abel 2026-12-12 定案）。
-    // 閱讀語音問會話常駐顯示（不看裝置狀態）；一般對話不顯示；
+    // 閱讀語音問會話常駐顯示；一般對話不顯示；
     // 覆蓋頁開著時不顯示（覆蓋頁自有原文／範圍標示）。
-    Check("context hint reading session shows", BridgeShowContextHint(true, false));
-    Check("context hint general conversation hidden", !BridgeShowContextHint(false, false));
-    Check("context hint overlay open hides", !BridgeShowContextHint(true, true));
-    Check("context hint general overlay hidden", !BridgeShowContextHint(false, true));
+    // S8：結束後改文案仍顯示（kEnded／kEndedIdle），新對話開始後隱藏。
+    Check("context hint reading session shows",
+          BridgeShowContextHint(true, false, BridgeContextClaim::kClaimed));
+    Check("context hint general conversation hidden",
+          !BridgeShowContextHint(false, false, BridgeContextClaim::kClaimed));
+    Check("context hint overlay open hides",
+          !BridgeShowContextHint(true, true, BridgeContextClaim::kClaimed));
+    Check("context hint general overlay hidden",
+          !BridgeShowContextHint(false, true, BridgeContextClaim::kClaimed));
+    Check("S8 context hint ended shows ended text",
+          BridgeShowContextHint(true, false, BridgeContextClaim::kEnded));
+    Check("S8 context hint ended-idle shows ended text",
+          BridgeShowContextHint(true, false, BridgeContextClaim::kEndedIdle));
+    Check("S8 context hint gone hides", !BridgeShowContextHint(true, false, BridgeContextClaim::kGone));
+    Check("S8 context hint ended overlay hides",
+          !BridgeShowContextHint(true, true, BridgeContextClaim::kEnded));
+
+    // S8：帶入宣稱狀態機（BridgeContextClaimOnSessionEnded／OnDeviceState）。
+    {
+        using Claim = BridgeContextClaim;
+        Check("S8 claim ended from claimed",
+              BridgeContextClaimOnSessionEnded(Claim::kClaimed) == Claim::kEnded);
+        Check("S8 claim ended idempotent",
+              BridgeContextClaimOnSessionEnded(Claim::kEnded) == Claim::kEnded);
+        Check("S8 claim gone stays gone",
+              BridgeContextClaimOnSessionEnded(Claim::kGone) == Claim::kGone);
+        // goodbye 到達但舊答案還在播音：結束提示不立刻收掉。
+        Check("S8 ended while speaking stays ended",
+              BridgeContextClaimOnDeviceState(Claim::kEnded, false, true) == Claim::kEnded);
+        Check("S8 ended then idle", BridgeContextClaimOnDeviceState(Claim::kEnded, true, false) ==
+                                        Claim::kEndedIdle);
+        Check("S8 ended-idle stays idle",
+              BridgeContextClaimOnDeviceState(Claim::kEndedIdle, true, false) == Claim::kEndedIdle);
+        // 結束後按住說話（聆聽）＝新對話，結束文案收掉。
+        Check("S8 ended-idle then listening gone",
+              BridgeContextClaimOnDeviceState(Claim::kEndedIdle, false, true) == Claim::kGone);
+        // 宣稱成立期間裝置狀態翻轉不影響宣稱。
+        Check("S8 claimed idle stays claimed",
+              BridgeContextClaimOnDeviceState(Claim::kClaimed, true, false) == Claim::kClaimed);
+        Check("S8 claimed speaking stays claimed",
+              BridgeContextClaimOnDeviceState(Claim::kClaimed, false, true) == Claim::kClaimed);
+        // 序列：逾時（結束→待命）→按住新對話（聆聽→播音）全程不宣稱帶入。
+        Claim c = Claim::kClaimed;
+        c = BridgeContextClaimOnSessionEnded(c);
+        c = BridgeContextClaimOnDeviceState(c, true, false);
+        Check("S8 timeout sequence ended-idle", c == Claim::kEndedIdle);
+        c = BridgeContextClaimOnDeviceState(c, false, true);
+        Check("S8 timeout sequence new chat gone", c == Claim::kGone);
+    }
+
+    // S10：串流判斷（BridgeAnswerStreamingLikely）與覆蓋頁尾綴種類。
+    {
+        const int64_t t0 = 100000000LL;
+        Check("S10 speaking is streaming", BridgeAnswerStreamingLikely(true, 0, t0));
+        Check("S10 no append not speaking complete", !BridgeAnswerStreamingLikely(false, 0, t0));
+        Check("S10 recent append streaming", BridgeAnswerStreamingLikely(false, t0, t0 + 1000000LL));
+        Check("S10 quiet boundary complete",
+              !BridgeAnswerStreamingLikely(false, t0, t0 + kBridgeStreamingQuietUs));
+        Check("S10 long quiet complete",
+              !BridgeAnswerStreamingLikely(false, t0, t0 + kBridgeStreamingQuietUs + 5000000LL));
+        Check("S10 notice none", BridgeOverlayContentNotice(false, false) == BridgeOverlayNotice::kNone);
+        Check("S10 notice generating",
+              BridgeOverlayContentNotice(true, false) == BridgeOverlayNotice::kGenerating);
+        Check("S10 notice generating wins over new",
+              BridgeOverlayContentNotice(true, true) == BridgeOverlayNotice::kGenerating);
+        Check("S10 notice new content",
+              BridgeOverlayContentNotice(false, true) == BridgeOverlayNotice::kNewContent);
+    }
+
+    // S9：提示帶設計高度＝鈕帶 60＋PTT 行 40＋指示行 40。
+    Check("S9 hint band design height", kBridgeHintBandDesignH == 140);
 
     // 〔看全文〕鈕顯示判斷（BridgeShowFullTextButton，Abel 2026-12-12 定案：
     // 限閱讀語音問會話）。一般對話即使有答案 turn 也不出現。

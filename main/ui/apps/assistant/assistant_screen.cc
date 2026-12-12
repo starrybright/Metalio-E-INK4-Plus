@@ -346,6 +346,14 @@ lv_obj_t* AssistantScreen::Create() {
     const lv_coord_t body_h = LV_VER_RES - header_h - person_strip_h - kFooterH - kPageIndicatorH;
     Assistant_State().layout.viewport_w = LV_HOR_RES - kContentPadX * 2;
     Assistant_State().layout.viewport_h = body_h - kContentPadY * 2;
+    // S9：閱讀語音問會話時正文 viewport 底部內縮提示帶高度（指示行＋
+    // PTT 提示行＋〔看全文〕鈕帶實際佔高），分頁／跟隨尾端計算連動，
+    // 字幕尾行不被提示帶遮住；一般對話不內縮。旗標在進頁前由接手立好
+    // （BridgeCaptureFromReadingAi），Create 當下即知；會話結束提示收掉
+    // 後不即時還原（避免重分頁跳動），重進頁面依當時旗標重算。
+    if (BridgeIsReadingVoiceSession()) {
+        Assistant_State().layout.viewport_h -= BridgeHintBandHeight();
+    }
     if (Assistant_State().layout.viewport_h < Assistant_FontLineHeight(ui_font)) {
         Assistant_State().layout.viewport_h = Assistant_FontLineHeight(ui_font);
     }
@@ -630,6 +638,9 @@ lv_obj_t* AssistantScreen::Create() {
             ConversationPresentation::SetStandby(true);
         } else if (event == UiPagePowerEvent::ResumeApplications) {
             ConversationPresentation::SetStandby(false);
+            // S8：喚醒是新會話，指示行依宣稱狀態刷新（結束文案或隱藏），
+            // 不等裝置狀態翻轉的 PTT 同步點，避免喚醒畫面殘留「已帶入」。
+            BridgeRefreshPttHoldHint();
         }
     }});
     if (auto* binding = YunxinBindingCreatePanel(scr)) {

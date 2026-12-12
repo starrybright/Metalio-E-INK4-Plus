@@ -142,11 +142,13 @@ void BridgeAttachContextHint(lv_obj_t* scr, lv_coord_t body_bottom);
 /**
  * @brief 依目前狀態顯示／隱藏帶入內容指示行，並更新文字（書名過長截斷）。
  *
- * 只在閱讀語音問會話顯示（聆聽／播音／待命皆常駐，不看裝置狀態）；
- * 一般對話不顯示；會話結束／離開經 BridgeReset() 歸零旗標與快取指標，
- * 不殘留。呼叫點與 PTT 提示行共用：BridgeRefreshPttHoldHint() 內一併
- * 刷新（PTT 同步點＋〔回對話追問〕跳回皆涵蓋）。指示行物件無效
- * （畫面已卸載）時為 no-op。
+ * 只在閱讀語音問會話顯示（聆聽／播音／待命皆常駐）；一般對話不顯示；
+ * 離開經 BridgeReset() 歸零旗標與快取指標，不殘留。S8：文案依帶入宣稱
+ * 狀態切換——會話活著顯示「已帶入…」，結束／待機喚醒後改「對話已結束，
+ * 按住說話將開始新對話」，新對話開始後隱藏（狀態機見
+ * book_voice_bridge_snapshot.h BridgeContextClaim）。呼叫點與 PTT 提示行
+ * 共用：BridgeRefreshPttHoldHint() 內一併刷新（PTT 同步點＋〔回對話
+ * 追問〕跳回＋待機喚醒皆涵蓋）。指示行物件無效（畫面已卸載）時為 no-op。
  */
 void BridgeRefreshContextHint();
 
@@ -167,10 +169,12 @@ void BridgeReset();
  * @brief 看守二（設計 §3.2）：會話結束回呼的 LVGL 執行緒端。
  *
  * 只由 ConversationController 經 ScreenLvAsync 投遞呼叫（控制器在三條
- * 會話結束路徑收尾時發：通道關閉／網路錯誤／裝置端主動停）。收到時：
- * 覆蓋頁開著且尚未轉 S6 → 轉 S6（狀態行「對話已結束」、〔回對話追問〕
- * 變灰、看門計時器停）；覆蓋頁沒開或已是 S6 → 什麼都不做（冪等）。
- * 原因僅記 log，狀態行沿用既有 BOOK_AI_SESSION_ENDED_SHORT，不新增三語字串。
+ * 會話結束路徑收尾時發：通道關閉／網路錯誤／裝置端主動停）。S8 起回呼
+ * 在接手（BridgeCaptureFromReadingAi）時即註冊、BridgeReset() 才註銷，
+ * 不再只限覆蓋頁開著期間。收到時：覆蓋頁開著且尚未轉 S6 → 轉 S6
+ * （狀態行「對話已結束」、〔回對話追問〕變灰、看門計時器停）；閱讀
+ * 會話帶入宣稱仍成立 → 轉結束提示（指示行改文案、PTT 提示行隱藏）；
+ * 兩者皆已處理 → 什麼都不做（冪等）。原因僅記 log。
  */
 void BridgeOnSessionEnded(SessionEndedReason reason);
 
@@ -211,7 +215,8 @@ void BridgeMarkReturnToBook();
 /**
  * @brief 待機前關覆蓋頁（§7 R6）：停看門計時器 → 刪面板 → BridgeReset()，
  * 不導覽（待機收尾本身會 StopSession()；喚醒是新會話，不恢復覆蓋頁）。
- * 覆蓋頁未開時為 no-op。
+ * S8：覆蓋頁未開時不再是 no-op——閱讀會話帶入宣稱轉結束提示，喚醒後
+ * 指示行顯示「對話已結束…」而非「已帶入」（喚醒的新會話不含選取上下文）。
  */
 void BridgeCloseOverlayForStandby();
 
@@ -236,6 +241,25 @@ void BridgeAttachFullTextButton(lv_obj_t* scr, lv_coord_t body_bottom);
 
 /** @brief 閱讀語音問會話且 flow 有已完成的 assistant turn 時，顯示〔看全文〕鈕 */
 void BridgeRefreshFullTextButton();
+
+/**
+ * @brief S9：提示帶實際高度（指示行頂緣距正文底緣，UiSy 逐項縮放求和）。
+ *
+ * 對話畫面 Create 時若為閱讀語音問會話，正文 viewport_h 扣除此高度，
+ * 分頁／跟隨尾端計算連動，字幕尾行不被指示行＋PTT 提示行＋〔看全文〕
+ * 鈕帶遮住；一般對話不扣。會話結束提示收掉後不即時還原高度（避免
+ * 重分頁跳動），離開對話畫面重進即依當時旗標重算。
+ */
+lv_coord_t BridgeHintBandHeight();
+
+/**
+ * @brief S10：assistant 文字追加通知（flow 追加路徑呼叫，顯示鎖內）。
+ *
+ * 記錄最後追加時間供串流判斷（BridgeAnswerStreamingLikely）；覆蓋頁
+ * 開著時標記快照後有新內容並即時更新狀態行尾綴；同步刷新〔看全文〕
+ * 鈕文案（串流中改〔看目前內容〕）。非閱讀會話 no-op。
+ */
+void BridgeNotifyAssistantAppend();
 
 /**
  * @brief 從 flow 快照最新 assistant turn 進 BridgeContext::answer（D5）。

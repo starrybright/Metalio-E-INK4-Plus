@@ -102,6 +102,100 @@ inline std::string BridgeSessionStatusText(bool alive, int64_t last_activity_us,
  * 文字問答案頁（book_reading_ai.cc ApplyAskResult）同閘門。
  */
 /**
+ * @brief S8：帶入內容宣稱狀態（指示行／PTT 提示查會話存活）。
+ *
+ * 純函式狀態機，主機可測。問題（第二輪 review §7）：指示行只看閱讀會話
+ * 旗標，會話逾時／拜拜／斷線／待機喚醒後仍宣稱「已帶入」，按住說話開的
+ * 其實是新會話、上下文已消耗或過期。
+ *  - kClaimed：接手後、會話尚未結束，指示行顯示「已帶入…」。
+ *  - kEnded：收到會話結束通知（看守二回呼）或待機暫停，指示行改顯示
+ *    「對話已結束，按住說話將開始新對話」，PTT 提示行隱藏（結束文案已
+ *    含按住指示，不再兩行一起暗示延續舊會話）。
+ *  - kEndedIdle：結束後已觀察到裝置回待命。與 kEnded 分開是為了分辨
+ *    「goodbye 到達但舊答案還在播音」與「使用者已按住開始新對話」：
+ *    前者裝置仍 Speaking，不可把結束提示立刻收掉。
+ *  - kGone：結束後使用者已開始新對話（裝置聆聽／播音），指示行與 PTT
+ *    提示行皆隱藏，回到一般對話樣貌，不再宣稱帶入、也不再掛結束文案。
+ * 轉移只由事件驅動（結束回呼／待機／裝置狀態翻轉時的刷新），不輪詢
+ * SessionStateForBridge()：連線預開期間通道未開，該查詢會回 kEnded，
+ * 輪詢會在進頁初期誤判結束（見 conversation_controller.cc 註解）。
+ */
+enum class BridgeContextClaim : uint8_t { kClaimed, kEnded, kEndedIdle, kGone };
+
+inline BridgeContextClaim BridgeContextClaimOnSessionEnded(BridgeContextClaim claim) {
+    return claim == BridgeContextClaim::kClaimed ? BridgeContextClaim::kEnded : claim;
+}
+
+inline BridgeContextClaim BridgeContextClaimOnDeviceState(BridgeContextClaim claim, bool is_idle,
+                                                          bool is_listening_or_speaking) {
+    if (claim == BridgeContextClaim::kEnded && is_idle) {
+        return BridgeContextClaim::kEndedIdle;
+    }
+    if (claim == BridgeContextClaim::kEndedIdle && is_listening_or_speaking) {
+        return BridgeContextClaim::kGone;
+    }
+    return claim;
+}
+
+/**
+ * @brief S10：答案是否可能仍在串流（〔看全文〕改〔看目前內容〕的判斷）。
+ *
+ * 純函式，主機可測。可取得訊號只有兩個，皆非權威的「串流結束」事件：
+ *  - 裝置播音中（is_speaking）：TTS 還在播，後面可能還有句子；但本機
+ *    播音關閉（先看文字）時裝置不進 Speaking，單靠它會漏判。
+ *  - 最近有 assistant 文字追加（last_append_us）：追加後 quiet_us 內
+ *    視為生成中；句子間隔超過 quiet 時可能短暫誤判完成，屬保守方向
+ *    的反面，故 quiet 取 4 秒（串流合併窗 0.4 秒、句子生成間隔通常
+ *    短於此）。誤判「生成中」只是按鈕文案保守，不誤導；誤判「完成」
+ *    由覆蓋頁狀態行的「有新內容」提示兜底（見下）。
+ * last_append_us <= 0（本輪尚無追加）且未播音 → false。
+ */
+constexpr int64_t kBridgeStreamingQuietUs = 4000000LL;  // 4 秒無追加視為串流結束
+
+inline bool BridgeAnswerStreamingLikely(bool is_speaking, int64_t last_append_us, int64_t now_us,
+                                        int64_t quiet_us = kBridgeStreamingQuietUs) {
+    if (is_speaking) {
+        return true;
+    }
+    if (last_append_us <= 0) {
+        return false;
+    }
+    return now_us - last_append_us < quiet_us;
+}
+
+/**
+ * @brief S10：覆蓋頁狀態行尾綴提示種類。
+ *
+ * 純函式，主機可測。覆蓋頁是開頁當下的一次快照（D5），不自動更新：
+ *  - kGenerating：串流可能未結束，快照是未完成的「目前內容」，存成
+ *    備註存的也是半截——狀態行明示，讓使用者知道未完成。
+ *  - kNewContent：串流已停、但快照之後有新追加，畫面不是最新內容，
+ *    重新開啟〔看全文〕可更新。
+ *  - kNone：快照即完整最新內容，不加尾綴。
+ * 兩者同時成立時取 kGenerating（未完成是更重要的事實；串流停下後
+ * 看門下一個 tick 自然切到 kNewContent）。
+ */
+enum class BridgeOverlayNotice : uint8_t { kNone, kGenerating, kNewContent };
+
+inline BridgeOverlayNotice BridgeOverlayContentNotice(bool streaming_likely,
+                                                      bool new_content_since_snapshot) {
+    if (streaming_likely) {
+        return BridgeOverlayNotice::kGenerating;
+    }
+    if (new_content_since_snapshot) {
+        return BridgeOverlayNotice::kNewContent;
+    }
+    return BridgeOverlayNotice::kNone;
+}
+
+// S9：提示帶設計高度（397 邏輯座標）：〔看全文〕鈕帶 60（鈕高 52＋上距 8）
+// ＋ PTT 提示行 40（行高 32＋間距 8）＋ 指示行 40（行高 32＋間距 8）＝ 140，
+// 即指示行頂緣距正文底緣的距離。閱讀會話時正文 viewport 底部內縮此高度，
+// 字幕尾行不被兩行提示＋按鈕帶遮住；韌體端以 UiSy 逐項縮放求和
+// （BridgeHintBandHeight），與各物件實際位置同一組數字。
+constexpr int kBridgeHintBandDesignH = (52 + 8) + (32 + 8) + (32 + 8);
+
+/**
  * @brief 第 6 項：C2 常駐提示行顯示判斷（UX 評估建議 6、設計 §2.1 S3／S7）。
  *
  * 純函式，主機可測；唯一顯示條件是「本輪是閱讀語音問會話，且覆蓋頁沒開，
@@ -118,10 +212,13 @@ inline std::string BridgeSessionStatusText(bool alive, int64_t last_activity_us,
  *    且全屏面板本來就蓋住提示行。
  * 放開後提示行不消失（Idle 仍屬「等待說話」）：播音開始才隱藏，播完回
  * 待命又出現；實機重測卡按此寫明。
+ * S8：帶入宣稱不再成立（claim 非 kClaimed）時隱藏——會話結束後指示行
+ * 改顯示結束文案（含按住指示），PTT 提示行再常駐只會暗示延續舊會話；
+ * 新對話開始（kGone）後回到一般對話樣貌，同樣不顯示。
  */
 inline bool BridgeShowPttHoldHint(bool reading_voice_session, bool overlay_open, bool is_listening,
-                                  bool is_idle) {
-    if (!reading_voice_session || overlay_open) {
+                                  bool is_idle, BridgeContextClaim claim) {
+    if (!reading_voice_session || overlay_open || claim != BridgeContextClaim::kClaimed) {
         return false;
     }
     return is_listening || is_idle;
@@ -135,12 +232,17 @@ inline bool BridgeShowPttHoldHint(bool reading_voice_session, bool overlay_open,
  * 「已帶入本頁文字：《書名》」）只掛在閱讀語音問會話上：
  *  - reading_voice_session 立旗才顯示，一般語音對話不顯示。
  *  - 與 PTT 提示行不同，不看裝置狀態：聆聽／播音／待命皆常駐，讓使用者
- *    隨時確認本輪帶了什麼進來；會話結束／離開經 BridgeReset() 歸零旗標，
+ *    隨時確認本輪帶了什麼進來；離開經 BridgeReset() 歸零旗標，
  *    不殘留到下次一般對話。
  *  - 覆蓋頁開著時不顯示（全屏面板本來就蓋住，且覆蓋頁自有原文／範圍標示）。
+ * S8：文案依 claim 切換——kClaimed 顯示「已帶入…」；kEnded／kEndedIdle
+ * 改顯示「對話已結束，按住說話將開始新對話」（不再宣稱帶入，明確告知
+ * 下一輪是新會話）；kGone（新對話已開始）隱藏。選改文案而非直接隱藏：
+ * 靜默消失使用者未必察覺上下文已不在，改文案把「下一句答非所問」的
+ * 原因先講清楚。
  */
-inline bool BridgeShowContextHint(bool reading_voice_session, bool overlay_open) {
-    return reading_voice_session && !overlay_open;
+inline bool BridgeShowContextHint(bool reading_voice_session, bool overlay_open, BridgeContextClaim claim) {
+    return reading_voice_session && !overlay_open && claim != BridgeContextClaim::kGone;
 }
 
 /**
