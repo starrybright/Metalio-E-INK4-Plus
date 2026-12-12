@@ -191,9 +191,11 @@ static lv_obj_t* SelectionButton(lv_obj_t* parent, const char* text, lv_event_cb
 
 /**
  * @brief R8＋R9：動作列位置與擴選鈕可用狀態，隨選區變化更新。
- * R8：選區終點落在頁面下三分之一時動作列改到頂部，不遮底部選區；
- * 其餘維持底部（Abel 定案 A 的到底＋安全邊距）。規則只看終點位置，
- * 同一選區位置不忽上忽下。
+ * R8：選區終點落在畫面下三分之一時動作列改到頂部，不遮底部選區；
+ * 其餘維持底部（Abel 定案 A 的到底＋安全邊距）。判斷用終點實際
+ * 座標（SelectionEndInBottomThird），不用 item 序號比例：橫排短頁
+ * 比例會誤判，直排 item 序是欄位進度而非字元 y，比例兩方向都反
+ * （Abel 89.40 實機回報：上方選取跑頂、下方選取留底遮字）。
  * R9：已達句／段界時對應擴選鈕變灰禁用，標籤與行為一致、不再無聲無變化。
  */
 static void UpdateBarPlacementAndExpandState() {
@@ -205,26 +207,17 @@ static void UpdateBarPlacementAndExpandState() {
     if (page == nullptr) {
         return;
     }
-    size_t text_items = 0, end_item = 0;
-    for (size_t idx = 0; idx < page->items.size(); ++idx) {
-        const auto& item = page->items[idx];
-        if (item.kind != ContentKind::kText || item.text.empty() || item.source_block == UINT32_MAX) {
-            continue;
-        }
-        ++text_items;
-        const BookSourcePosition begin{item.source_chapter, item.source_block, item.source_begin};
-        if (SourceBefore(begin, s_range.end)) {
-            end_item = text_items;  // 1-based 文字行序
-        }
-    }
-    const bool at_top = text_items >= 3 && end_item * 3 > text_items * 2;
-    if (at_top != s_bar_at_top) {
-        s_bar_at_top = at_top;
-        if (at_top) {
-            lv_obj_align(s_bar, LV_ALIGN_TOP_MID, 0, UiSy(8));
-        } else {
-            lv_obj_align(s_bar, LV_ALIGN_BOTTOM_MID, 0, -UiSy(8));
-        }
+    const bool at_top = SelectionEndInBottomThird(
+        *page, BookFont(), st.reader.session->LineSpacingPercent(), st.reader.session->ParaGap(),
+        st.reader.text_col_w, st.reader.viewport_h, st.reader.session->Style(), s_range.end,
+        st.reader.session->VerticalWriting());
+    // 每次更新都重新對齊，不只在狀態改變時：位置永遠由目前選區決定，
+    // 不留舊狀態慢一步的空間（對齊冪等，成本可忽略）。
+    s_bar_at_top = at_top;
+    if (at_top) {
+        lv_obj_align(s_bar, LV_ALIGN_TOP_MID, 0, UiSy(8));
+    } else {
+        lv_obj_align(s_bar, LV_ALIGN_BOTTOM_MID, 0, -UiSy(8));
     }
     const auto sentence = SelectionExpandSentence(*page, s_range);
     const bool sentence_done = SourceEqual(sentence.start, s_range.start) && SourceEqual(sentence.end, s_range.end);

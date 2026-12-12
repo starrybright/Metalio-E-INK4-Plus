@@ -528,6 +528,75 @@ int main() {
         }
     }
 
+    // R8 修正：動作列移頂判斷用終點實際座標，不用 item 序號比例。
+    // vfont 行高 40、line_gap 36、頁高 1000：橫排 layout count=13，
+    // 行下緣依序約 76/153/230/307/384/461/538/615/692/.../1000，
+    // 下三分之一門檻為下緣 > 666（第 9 行起）。
+    {
+        auto BottomThird = [&](const Page& page, const BookSourcePosition& end, bool vertical) {
+            return SelectionEndInBottomThird(page, &vfont, 10, 56, kVW, kVH, vstyle, end, vertical);
+        };
+        // 橫排滿頁 13 行：上／中留底、下移頂。
+        Page full;
+        for (int i = 0; i < 13; ++i) {
+            full.items.push_back(MakeItem("正文內容文字", static_cast<uint32_t>(i), static_cast<uint32_t>(i * 30)));
+        }
+        Check("R8 horizontal top stays bottom", !BottomThird(full, {0, 0, 3}, false));
+        Check("R8 horizontal middle stays bottom", !BottomThird(full, {0, 6, 183}, false));
+        Check("R8 horizontal bottom third moves top", BottomThird(full, {0, 8, 243}, false));
+        Check("R8 horizontal last row moves top", BottomThird(full, {0, 12, 363}, false));
+        // 連續改選上→下、下→上：同一頁兩次判斷各自獨立，不慢一步。
+        Check("R8 horizontal reselect bottom then top",
+              BottomThird(full, {0, 12, 363}, false) && !BottomThird(full, {0, 0, 3}, false));
+        // 橫排短頁（章末 4 行，文字只佔上方）：最後一行仍在上半部，
+        // 舊比例判斷 4*3>4*2 會誤判移頂。
+        Page short_page;
+        for (int i = 0; i < 4; ++i) {
+            short_page.items.push_back(
+                MakeItem("正文內容文字", static_cast<uint32_t>(i), static_cast<uint32_t>(i * 30)));
+        }
+        Check("R8 horizontal short page last row stays bottom", !BottomThird(short_page, {0, 3, 93}, false));
+        // 章名兩行佔兩列：終點在章名第二行留底，終點在頁末移頂。
+        Page titled;
+        PageItem title = MakeItem("第一章\n章名標題", 0, 0);
+        title.chapter_title = true;
+        titled.items.push_back(title);
+        for (int i = 0; i < 11; ++i) {
+            titled.items.push_back(
+                MakeItem("正文內容文字", static_cast<uint32_t>(i + 1), static_cast<uint32_t>(60 + i * 30)));
+        }
+        Check("R8 horizontal title second line stays bottom", !BottomThird(titled, {0, 0, 13}, false));
+        Check("R8 horizontal titled page last row moves top", BottomThird(titled, {0, 11, 363}, false));
+
+        // 直排 7 欄、每欄 20 字（字步進 40）：判斷看終點字元 y，
+        // 與欄位序（左右）無關。舊比例判斷兩方向都反（Abel 實機回報）。
+        Page vcols;
+        std::string col_text;
+        for (int i = 0; i < 20; ++i) {
+            col_text += "字";
+        }
+        for (int i = 0; i < 7; ++i) {
+            vcols.items.push_back(MakeItem(col_text, static_cast<uint32_t>(i), static_cast<uint32_t>(i * 90)));
+        }
+        // 最後一欄（最左）上方 2 字：下緣 80，留底（舊判斷移頂）。
+        Check("R8 vertical last column top stays bottom", !BottomThird(vcols, {0, 6, 546}, true));
+        // 第一欄（最右）下方 18 字：下緣 720，移頂（舊判斷留底遮字）。
+        Check("R8 vertical first column bottom moves top", BottomThird(vcols, {0, 0, 54}, true));
+        // 中間欄中段 10 字：下緣 400，留底；同欄 18 字移頂。
+        Check("R8 vertical middle column middle stays bottom", !BottomThird(vcols, {0, 3, 300}, true));
+        Check("R8 vertical middle column bottom moves top", BottomThird(vcols, {0, 3, 324}, true));
+        // 連續改選下→上：各自獨立。
+        Check("R8 vertical reselect bottom then top",
+              BottomThird(vcols, {0, 0, 54}, true) && !BottomThird(vcols, {0, 6, 546}, true));
+        // 段首縮進 2 字（top=80）：14 字下緣 640 留底，15 字 680 移頂。
+        Page vindent;
+        PageItem indented = MakeItem(col_text, 0, 0);
+        indented.para_indent = true;
+        vindent.items.push_back(indented);
+        Check("R8 vertical indent 14 glyphs stays bottom", !BottomThird(vindent, {0, 0, 42}, true));
+        Check("R8 vertical indent 15 glyphs moves top", BottomThird(vindent, {0, 0, 45}, true));
+    }
+
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -67,5 +67,18 @@ std::string SelectionTextForRange(const Page& page, const BookSourcePosition& st
  */
 bool SelectionTapMovesStart(const Page& page, const SelectionRange& range, const SelectionHit& hit);
 
+/**
+ * @brief R8：選區終點是否落在畫面下三分之一（動作列移頂判斷）。
+ *
+ * 用實際座標重放版面推進：橫排看終點所在行的下緣 y；直排看終點
+ * 字元在欄內的下緣 y。不可用 item 序號比例代替——橫排短頁（章末
+ * 只有幾行）比例會把上方選取誤判為底部；直排 item 序是欄位進度
+ * （左右軸），與字元 y 無關，比例判斷在直排兩方向都會反。
+ * 座標相對正文列原點，與 SelectionHitTest 同一約定。
+ */
+bool SelectionEndInBottomThird(const Page& page, const lv_font_t* font, int spacing_percent,
+                               lv_coord_t para_gap, int page_w, int page_h, const TextStyle& style,
+                               const BookSourcePosition& range_end, bool vertical);
+
 /** @brief 取某 PageItem 与某源区间的相交字节段（供光栅画底线） */
 bool SelectionItemByteSpan(const PageItem& item, const BookSourceRange& range, size_t& out_begin, size_t& out_end);

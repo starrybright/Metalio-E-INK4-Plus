@@ -603,6 +603,127 @@ bool SelectionTapMovesStart(const Page& page, const SelectionRange& range, const
     return dist_start <= dist_end;
 }
 
+bool SelectionEndInBottomThird(const Page& page, const lv_font_t* font, int spacing_percent,
+                               lv_coord_t para_gap, int page_w, int page_h, const TextStyle& style,
+                               const BookSourcePosition& range_end, bool vertical) {
+    if (font == nullptr || page_w <= 0 || page_h <= 0) {
+        return false;
+    }
+    if (vertical) {
+        // 終點 item：最後一個開始位置在終點之前的文字 item（與舊比例
+        // 判斷的 end_item 同語意）；位置只看終點字元在欄內的 y。
+        const PageItem* end_item = nullptr;
+        for (const auto& item : page.items) {
+            if (item.kind != ContentKind::kText || item.text.empty() || item.source_block == UINT32_MAX) {
+                continue;
+            }
+            const BookSourcePosition begin{item.source_chapter, item.source_block, item.source_begin};
+            if (SourceBefore(begin, range_end)) {
+                end_item = &item;
+            }
+        }
+        if (end_item == nullptr) {
+            return false;
+        }
+        const int cell = font->line_height;
+        const int top = end_item->para_indent && !end_item->chapter_title
+                            ? std::min(style.indent_chars * cell, std::max(0, page_h - cell))
+                            : 0;
+        const size_t len = EffectiveTextLen(*end_item);
+        size_t end_byte = len;
+        if (range_end.chapter == end_item->source_chapter && range_end.block == end_item->source_block &&
+            range_end.offset > end_item->source_begin) {
+            end_byte = std::min(end_byte, static_cast<size_t>(range_end.offset - end_item->source_begin));
+        }
+        // 重放 HitLineV 的字元推進（col_x 取 0，y 與欄位 x 無關），
+        // 取終點前最後一個字元的下緣。
+        const auto spacing = MakeTextLineSpacing(font, end_item->text, page_h - top,
+                                                 style.justify && end_item->justify && !end_item->chapter_title,
+                                                 true, style.letter_gap);
+        int pen = 0, glyph_index = 0, bottom = top;
+        size_t i = 0;
+        while (i < len && i < end_byte) {
+            uint32_t cp = 0;
+            const size_t n = Utf8Next(reinterpret_cast<const uint8_t*>(end_item->text.data()) + i, len - i, &cp);
+            if (n == 0) {
+                break;
+            }
+            if (cp == '\n') {
+                pen += cell;
+                i += n;
+                continue;
+            }
+            if (cp == '\r') {
+                i += n;
+                continue;
+            }
+            const int slot = glyph_index++;
+            lv_font_glyph_dsc_t gdsc{};
+            const bool known = lv_font_get_glyph_dsc(font, &gdsc, cp, 0);
+            int cell_top, advance;
+            if (!known) {
+                advance = TextAdvanceWithGap(VerticalAdvance(cp, cell, 1), style.letter_gap);
+                cell_top = top + pen;
+            } else {
+                advance = TextAdvanceWithGap(
+                    VerticalAdvance(cp, cell, std::max(1, static_cast<int>(gdsc.adv_w))), style.letter_gap);
+                cell_top = top + pen + spacing.Offset(slot);
+            }
+            bottom = cell_top + advance;
+            pen += advance;
+            i += n;
+        }
+        return bottom * 3 > page_h * 2;
+    }
+
+    // 橫排：鏡像 SelectionHitTest 的行推進（含段距與章名多行），
+    // 取終點所在行的下緣 y；短頁文字只佔上方時下緣自然在上半部。
+    const auto layout = MakeTextLineLayout(font, page_h, spacing_percent, false, style.line_gap);
+    lv_coord_t row_y = 0;
+    int row = 0;
+    bool any = false, previous_title = false;
+    int end_bottom = -1;
+    for (const auto& item : page.items) {
+        if (item.kind != ContentKind::kText) {
+            row_y += item.image_h;
+            previous_title = false;
+            any = true;
+            continue;
+        }
+        if (item.text.empty()) {
+            continue;
+        }
+        if (item.para_gap_before && any) {
+            row_y = static_cast<lv_coord_t>(row_y + ReaderParagraphGap(para_gap, previous_title));
+        }
+        int lines = 1;
+        if (item.chapter_title) {
+            lines = 1 + static_cast<int>(std::count(item.text.begin(), item.text.end(), '\n'));
+        }
+        size_t line_off = 0;
+        for (int line = 0; line < lines; ++line) {
+            if (row >= layout.count || row_y + layout.CellHeight(row) > page_h) {
+                return end_bottom >= 0 && end_bottom * 3 > page_h * 2;
+            }
+            if (item.source_block != UINT32_MAX) {
+                const BookSourcePosition begin{item.source_chapter, item.source_block,
+                                               item.source_begin + static_cast<uint32_t>(line_off)};
+                if (SourceBefore(begin, range_end)) {
+                    end_bottom = row_y + layout.CellHeight(row);
+                }
+            }
+            row_y += layout.CellHeight(row++);
+            if (line + 1 < lines) {
+                const size_t nl = item.text.find('\n', line_off);
+                line_off = nl == std::string::npos ? item.text.size() : nl + 1;
+            }
+        }
+        any = true;
+        previous_title = item.chapter_title;
+    }
+    return end_bottom >= 0 && end_bottom * 3 > page_h * 2;
+}
+
 bool SelectionItemByteSpan(const PageItem& item, const BookSourceRange& range, size_t& out_begin, size_t& out_end) {
     if (item.kind != ContentKind::kText || item.text.empty() || item.source_block == UINT32_MAX) {
         return false;
