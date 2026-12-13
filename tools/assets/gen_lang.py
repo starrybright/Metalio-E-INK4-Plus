@@ -23,13 +23,13 @@ def read_catalog(source: Path, macro: str, columns: int) -> list[tuple[str, ...]
     return entries
 
 
-def web_strings(source: Path) -> dict[str, tuple[str, str]]:
-    entries = read_catalog(source, "LANG_WEB_STRING_LIST", 2)
-    entries.extend(entry for entry in read_catalog(source, "LANG_STRING_LIST", 2)
+def web_strings(source: Path) -> dict[str, tuple[str, str, str]]:
+    entries = read_catalog(source, "LANG_WEB_STRING_LIST", 3)
+    entries.extend(entry for entry in read_catalog(source, "LANG_STRING_LIST", 3)
                    if entry[0] in ("TRANSFER_WAITING", "TRANSFER_CANCELLING"))
     return {
-        "@@" + name + "@@": (ast.literal_eval(zh), ast.literal_eval(en))
-        for name, zh, en in entries
+        "@@" + name + "@@": (ast.literal_eval(zh), ast.literal_eval(en), ast.literal_eval(tw))
+        for name, zh, en, tw in entries
     }
 
 
