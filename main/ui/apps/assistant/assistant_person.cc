@@ -13,7 +13,7 @@
 #include "business/conversation/memory_service.h"
 #include "business/conversation/person_store.h"
 #include "ui/apps/assistant/assistant_flow.h"
-#include "ui/apps/book/reader/book_voice_bridge.h"  // S4：PIN 取消回書恢復選取標記
+#include "ui/apps/book/reader/book_voice_bridge.h"  // S4 回書標記；脈絡卡人員一致性
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/common/runtime/modal.h"
 #include "ui/common/runtime/screen_common_nav.h"
@@ -222,12 +222,18 @@ static void PickPersonVerified(const std::string& person_id) {
     if (s_entry_pending) {
         RestoreSnapshotFor(resolved);
         StartDeferredSession();
+        // 脈絡卡改版：入口選人若與閱讀脈絡歸屬不同人，橋接更新
+        // person_id 並重送脈絡（同人 no-op）。
+        BridgeOnPersonResolved(resolved);
         return;
     }
     if (s_session_started && resolved != before) {
         SaveCurrentSnapshot();
         RestoreSnapshotFor(resolved);
         ConversationController::GetInstance().SwitchPerson(person_id);
+        // 脈絡卡改版：工作中切換人員，脈絡改歸屬新人並重送，
+        // 卡片宣稱與實際注入對象一致。
+        BridgeOnPersonResolved(resolved);
         const auto core = PersonStore::GetInstance().Snapshot();
         char message[96];
         std::snprintf(message, sizeof(message), LangString_PERSON_SWITCHED_FMT,
@@ -770,6 +776,9 @@ void AssistantPerson_OnScreenLoaded(bool hold_through) {
     s_session_started = true;
     RestoreSnapshotFor(PersonStore::GetInstance().CurrentPersonId());
     ConversationController::GetInstance().StartSession(hold_through);
+    // 脈絡卡改版：無選人直接進入時也核對脈絡歸屬（預設人員可能與
+    // 閱讀當下不同），不一致才重送。
+    BridgeOnPersonResolved(PersonStore::GetInstance().CurrentPersonId());
 }
 
 void AssistantPerson_OnScreenUnloaded() {

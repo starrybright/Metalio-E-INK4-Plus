@@ -48,6 +48,9 @@ void OnTouchPttPressed() {
     if (!Assistant_State().active.load(std::memory_order_acquire)) {
         return;
     }
+    // 脈絡卡改版：按下即非同步重送閱讀脈絡（結束狀態才送，決策在
+    // 橋接內），與臂聽閾值並行，不卡錄音；非閱讀會話 no-op。
+    BridgeOnPttPressDown();
     Assistant_State().ptt.touch_ptt_finger_down = true;
     Assistant_CancelTouchPttArmTimer();
     Assistant_State().ptt.touch_ptt_arm_timer = lv_timer_create(ArmTouchPttFromTimer, kTouchPttLongPressMs, nullptr);
@@ -214,8 +217,8 @@ void AsyncSyncPttOverlay(void* /*arg*/) {
     Assistant_ApplyPttWave(Assistant_IsPttWaveWanted());
     // 裝置狀態每次翻轉（聆聽／播音／待命／連線中）都會經
     // UiPresentConversationState → SyncPttOverlay 走到本同步點；指示帶
-    // （指示行＋問候區塊顯隱＋〔看全文〕鈕）在此刷新。一般對話不立旗，
-    // 指示行與〔看全文〕鈕維持隱藏、問候區塊照常顯示。
+    // （脈絡卡／提示行＋問候顯隱＋〔看全文〕鈕）在此刷新。一般對話
+    // 不立旗，脈絡卡與〔看全文〕鈕維持隱藏、問候照常顯示。
     BridgeRefreshHintBand();
 }
 

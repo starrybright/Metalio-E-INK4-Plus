@@ -167,20 +167,28 @@ void Assistant_ShowIdleHint() {
     }
 }
 
-void Assistant_SetIdleFeaturesVisible(bool visible) {
-    lv_obj_t* features = Assistant_State().chrome.idle_features;
-    if (features == nullptr || !lv_obj_is_valid(features)) {
+static void SetIdlePartVisible(lv_obj_t* part, bool visible) {
+    if (part == nullptr || !lv_obj_is_valid(part)) {
         return;
     }
-    const bool hidden = lv_obj_has_flag(features, LV_OBJ_FLAG_HIDDEN);
+    const bool hidden = lv_obj_has_flag(part, LV_OBJ_FLAG_HIDDEN);
     if (visible && hidden) {
-        lv_obj_remove_flag(features, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(part, LV_OBJ_FLAG_HIDDEN);
     } else if (!visible && !hidden) {
-        lv_obj_add_flag(features, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(part, LV_OBJ_FLAG_HIDDEN);
     }
 }
 
-void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h, bool show_features) {
+void Assistant_SetIdleFeaturesVisible(bool visible) {
+    SetIdlePartVisible(Assistant_State().chrome.idle_features, visible);
+}
+
+void Assistant_SetIdleGreetingVisible(bool visible) {
+    SetIdlePartVisible(Assistant_State().chrome.idle_greeting, visible);
+}
+
+void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h, bool show_features,
+                             bool show_greeting) {
     const auto provider = ChatCloudActiveProvider();
     const bool baiwen = provider == ChatCloudProvider::Baiwen;
     lv_obj_update_layout(host);
@@ -204,7 +212,16 @@ void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h, bool show_featu
     // 換算宿主座標，人員列使宿主下移/壓縮時絕對位置不變。
     (void)person_strip_h;  // 宿主頂部由 LV_VER_RES − height 還原（= header_h + person_strip_h）
     auto y_ref = [](int value) { return AssistantIdleRuleScaleY(value, LV_VER_RES, kReferenceHeight); };
-    auto* talk = Label(host, LangString_ASSISTANT_HOLD_TO_TALK, 0, 0, LV_SIZE_CONTENT, regular);
+    // 脈絡卡改版：問候標題區＋右側直排「長按對話」整組包進容器，
+    // 閱讀語音問會話整組隱藏（脈絡卡置頂，問候是噪音）；一般對話
+    // 照常。容器全幅透明、子物件座標與原 host 座標相同，版面不變。
+    auto* greeting_box = PlainObject(host, width, height);
+    lv_obj_set_pos(greeting_box, 0, 0);
+    Assistant_State().chrome.idle_greeting = greeting_box;
+    if (!show_greeting) {
+        lv_obj_add_flag(greeting_box, LV_OBJ_FLAG_HIDDEN);
+    }
+    auto* talk = Label(greeting_box, LangString_ASSISTANT_HOLD_TO_TALK, 0, 0, LV_SIZE_CONTENT, regular);
     lv_obj_set_style_text_align(talk, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_update_layout(talk);
     // 量測最終 layout 尺寸後，以算術計算位置與中心。不可在 set_y 後讀
@@ -221,33 +238,31 @@ void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h, bool show_featu
     const int talk_left = long_line_x - 7 - talk_w;
     lv_obj_set_x(talk, talk_left);
     const int talk_center = AssistantIdleTalkCenterY(talk_y, talk_h);
-    Rule(host, long_line_x, AssistantIdleRuleTopY(talk_center, 32, LV_VER_RES, kReferenceHeight),
-         kRuleWidth, y_ref(64));
-    Rule(host, short_line_x, AssistantIdleRuleTopY(talk_center, 18, LV_VER_RES, kReferenceHeight),
-         kRuleWidth, y_ref(36));
+    Rule(greeting_box, long_line_x,
+         AssistantIdleRuleTopY(talk_center, 32, LV_VER_RES, kReferenceHeight), kRuleWidth, y_ref(64));
+    Rule(greeting_box, short_line_x,
+         AssistantIdleRuleTopY(talk_center, 18, LV_VER_RES, kReferenceHeight), kRuleWidth, y_ref(36));
     const int heading_width = std::max(1, talk_left - 2 * pad);
-    auto* name = Label(host, AssistantScreen::DisplayName(), pad, y(65), heading_width, bold);
+    auto* name = Label(greeting_box, AssistantScreen::DisplayName(), pad, y(65), heading_width, bold);
     lv_obj_update_layout(name);
-    auto* greeting = Label(host, LangString_ASSISTANT_HELLO_I_M_YOUR_AI_ASSISTANT, pad,
+    auto* greeting = Label(greeting_box, LangString_ASSISTANT_HELLO_I_M_YOUR_AI_ASSISTANT, pad,
                            lv_obj_get_y(name) + lv_obj_get_height(name) + gap, heading_width, bold);
     lv_obj_update_layout(greeting);
     const int prompt_top =
         std::max<int>(lv_obj_get_y(greeting) + lv_obj_get_height(greeting), talk_y + talk_h) + gap;
-    auto* prompt =
-        Label(host, LangString_ASSISTANT_HOW_CAN_I_HELP_YOU, pad, prompt_top, width - 2 * pad, regular);
+    auto* prompt = Label(greeting_box, LangString_ASSISTANT_HOW_CAN_I_HELP_YOU, pad, prompt_top,
+                         width - 2 * pad, regular);
     lv_obj_update_layout(prompt);
     const int first = baiwen ? 0 : 1;
     const int count = 4 - first;
     int top = lv_obj_get_y(prompt) + lv_obj_get_height(prompt) + gap;
     const int list_bottom = height - kFooterH - kPageIndicatorH - y(8);
     const int minimum_row = std::max(1, (list_bottom - top) / count);
-    // 功能區塊整組包進容器（Abel 2026-12-13 定案）：閱讀語音問會話時
-    // 指示行提示帶佔正文底部，區塊清單鋪滿至正文底緣會與
-    // 提示帶重疊（S9 viewport 內縮只作用於字幕分頁，未涵蓋問候清單）；
-    // 閱讀會話中三塊本就不需要呈現，整組隱藏，版面只留問候標題與
-    // 提示帶。一般對話照常顯示。顯隱由 BridgeRefreshHintBand 同步點
-    // 經 Assistant_SetIdleFeaturesVisible 刷新（結束文案期間維持隱藏、
-    // 回一般對話恢復），此處只立初始狀態避免進頁閃現。
+    // 功能區塊整組包進容器：閱讀語音問會話整組隱藏（脈絡卡改版，
+    // 與問候標題區同進退），版面只留人員條、脈絡卡與字幕區。
+    // 一般對話照常顯示。顯隱由 BridgeRefreshHintBand 同步點經
+    // Assistant_SetIdleFeaturesVisible 刷新，此處只立初始狀態避免
+    // 進頁閃現。
     auto* features = PlainObject(host, width, std::max(1, height - top));
     lv_obj_set_pos(features, 0, top);
     Assistant_State().chrome.idle_features = features;

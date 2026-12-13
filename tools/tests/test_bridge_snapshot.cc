@@ -270,41 +270,100 @@ int main() {
     Check("readaloud gate playing shows stop", BridgeShowReadAloudStopButton(true));
     Check("readaloud gate stopped hides again", !BridgeShowReadAloudStopButton(false));
 
-    // 帶入內容指示行顯示判斷（BridgeShowContextHint，Abel 2026-12-12 定案）。
-    // 閱讀語音問會話常駐顯示；一般對話不顯示；
-    // 覆蓋頁開著時不顯示（覆蓋頁自有原文／範圍標示）。
-    // S8：結束後改文案仍顯示（kEnded／kEndedIdle），新對話開始後隱藏。
-    Check("context hint reading session shows",
-          BridgeShowContextHint(true, false, BridgeContextClaim::kClaimed));
-    Check("context hint general conversation hidden",
-          !BridgeShowContextHint(false, false, BridgeContextClaim::kClaimed));
-    Check("context hint overlay open hides",
-          !BridgeShowContextHint(true, true, BridgeContextClaim::kClaimed));
-    Check("context hint general overlay hidden",
-          !BridgeShowContextHint(false, true, BridgeContextClaim::kClaimed));
-    Check("S8 context hint ended shows ended text",
-          BridgeShowContextHint(true, false, BridgeContextClaim::kEnded));
-    Check("S8 context hint ended-idle shows ended text",
-          BridgeShowContextHint(true, false, BridgeContextClaim::kEndedIdle));
-    Check("S8 context hint gone hides", !BridgeShowContextHint(true, false, BridgeContextClaim::kGone));
-    Check("S8 context hint ended overlay hides",
-          !BridgeShowContextHint(true, true, BridgeContextClaim::kEnded));
+    // 脈絡卡顯示判斷（BridgeShowContextCard，2026-12-13 mockup 定案）。
+    // 閱讀語音問會話常駐顯示（不看 claim：結束／喚醒／重送後新對話
+    // 卡片都在）；一般對話永遠不顯示；覆蓋頁開著時不顯示。
+    Check("context card reading session shows", BridgeShowContextCard(true, false));
+    Check("context card general conversation hidden", !BridgeShowContextCard(false, false));
+    Check("context card overlay open hides", !BridgeShowContextCard(true, true));
+    Check("context card general overlay hidden", !BridgeShowContextCard(false, true));
 
-    // 問候功能區塊顯示判斷（BridgeShowIdleFeatures，Abel 2026-12-13 定案）。
-    // 閱讀語音問會話隱藏三塊（提示帶佔正文底部、區塊鋪滿會重疊）；
-    // 結束改結束文案後維持隱藏；新對話開始（kGone）與一般對話恢復顯示。
-    Check("idle features general conversation shows",
-          BridgeShowIdleFeatures(false, BridgeContextClaim::kGone));
-    Check("idle features general claimed shows",
-          BridgeShowIdleFeatures(false, BridgeContextClaim::kClaimed));
-    Check("idle features reading session hides",
-          !BridgeShowIdleFeatures(true, BridgeContextClaim::kClaimed));
-    Check("idle features ended stays hidden",
-          !BridgeShowIdleFeatures(true, BridgeContextClaim::kEnded));
-    Check("idle features ended-idle stays hidden",
-          !BridgeShowIdleFeatures(true, BridgeContextClaim::kEndedIdle));
-    Check("idle features new conversation restores",
-          BridgeShowIdleFeatures(true, BridgeContextClaim::kGone));
+    // 問候顯示判斷（BridgeShowIdleGreeting／BridgeShowIdleFeatures，
+    // 脈絡卡改版）：閱讀會話全程隱藏問候標題區、直排長按與三功能
+    // 區塊；一般對話照常顯示。
+    Check("idle greeting general shows", BridgeShowIdleGreeting(false));
+    Check("idle greeting reading hides", !BridgeShowIdleGreeting(true));
+    Check("idle features general shows", BridgeShowIdleFeatures(false));
+    Check("idle features reading hides", !BridgeShowIdleFeatures(true));
+
+    // 脈絡卡下提示行（BridgeCardNoticeFor）：結束文案優先於重送失敗
+    // （下一次按住本來就會重試重送）；失敗且會話仍在顯示錯誤行；
+    // 宣稱成立且未失敗不顯示。
+    {
+        using Claim = BridgeContextClaim;
+        Check("card notice claimed none",
+              BridgeCardNoticeFor(Claim::kClaimed, false) == BridgeCardNotice::kNone);
+        Check("card notice ended", BridgeCardNoticeFor(Claim::kEnded, false) == BridgeCardNotice::kEnded);
+        Check("card notice ended-idle",
+              BridgeCardNoticeFor(Claim::kEndedIdle, false) == BridgeCardNotice::kEnded);
+        Check("card notice ended wins over failed",
+              BridgeCardNoticeFor(Claim::kEnded, true) == BridgeCardNotice::kEnded);
+        Check("card notice failed in live session",
+              BridgeCardNoticeFor(Claim::kClaimed, true) == BridgeCardNotice::kResendFailed);
+        Check("card notice failed in new session",
+              BridgeCardNoticeFor(Claim::kGone, true) == BridgeCardNotice::kResendFailed);
+        Check("card notice gone none",
+              BridgeCardNoticeFor(Claim::kGone, false) == BridgeCardNotice::kNone);
+    }
+
+    // 脈絡重送決策（BridgeShouldResendContext）：結束狀態按住必送；
+    // 失敗／人員不一致／可能過 TTL 只在首輪未開始時送（首輪已過
+    // 再送會洩漏到下一個會話首輪）；在途／覆蓋頁／無文字／一般
+    // 對話不送。
+    {
+        using Claim = BridgeContextClaim;
+        auto Resend = [](bool reading, bool overlay, Claim claim, bool failed, bool mismatch,
+                         bool stale, bool first_turn, bool in_flight, bool has_text) {
+            return BridgeShouldResendContext(reading, overlay, claim, failed, mismatch, stale,
+                                             first_turn, in_flight, has_text);
+        };
+        Check("resend ended press sends",
+              Resend(true, false, Claim::kEnded, false, false, false, false, false, true));
+        Check("resend ended-idle press sends",
+              Resend(true, false, Claim::kEndedIdle, false, false, false, true, false, true));
+        Check("resend claimed fresh no send",
+              !Resend(true, false, Claim::kClaimed, false, false, false, false, false, true));
+        Check("resend failed before first turn sends",
+              Resend(true, false, Claim::kClaimed, true, false, false, false, false, true));
+        Check("resend failed after first turn waits for end",
+              !Resend(true, false, Claim::kGone, true, false, false, true, false, true));
+        Check("resend person mismatch sends",
+              Resend(true, false, Claim::kClaimed, false, true, false, false, false, true));
+        Check("resend stale before first turn sends",
+              Resend(true, false, Claim::kClaimed, false, false, true, false, false, true));
+        Check("resend stale after first turn no leak",
+              !Resend(true, false, Claim::kClaimed, false, false, true, true, false, true));
+        Check("resend in flight no double send",
+              !Resend(true, false, Claim::kEnded, false, false, false, false, true, true));
+        Check("resend overlay open no send",
+              !Resend(true, true, Claim::kEnded, false, false, false, false, false, true));
+        Check("resend general conversation no send",
+              !Resend(false, false, Claim::kEnded, false, false, false, false, false, true));
+        Check("resend no context text no send",
+              !Resend(true, false, Claim::kEnded, false, false, false, false, false, false));
+    }
+
+    // 脈絡卡節錄（BridgeNormalizeCardExcerpt／BridgeCardExcerptMaxLines）：
+    // 空白壓縮、去頭尾、全形空白、UTF-8 安全截斷加刪節號、行數上限。
+    Check("excerpt max lines selection", BridgeCardExcerptMaxLines(true) == 5);
+    Check("excerpt max lines page", BridgeCardExcerptMaxLines(false) == 4);
+    Check("excerpt collapses whitespace",
+          BridgeNormalizeCardExcerpt("  第一行\n\n第二行\t 第三行  ") == "第一行 第二行 第三行");
+    Check("excerpt full-width space", BridgeNormalizeCardExcerpt("甲　乙") == "甲 乙");
+    Check("excerpt empty stays empty", BridgeNormalizeCardExcerpt(" \n\t ").empty());
+    Check("excerpt short unchanged", BridgeNormalizeCardExcerpt("短選取") == "短選取");
+    {
+        const std::string long_text(400, 'a');
+        const std::string cut = BridgeNormalizeCardExcerpt(long_text, 100);
+        Check("excerpt truncates with ellipsis",
+              cut.size() == 103 && cut.compare(cut.size() - 3, 3, "\xE2\x80\xA6") == 0);
+        // UTF-8 邊界：截斷點落在三位元組字中間時退回完整字。
+        std::string cjk;
+        for (int i = 0; i < 50; ++i) cjk += "字";
+        const std::string cjk_cut = BridgeNormalizeCardExcerpt(cjk, 100);
+        Check("excerpt utf8 boundary", cjk_cut.size() == 99 + 3);
+    }
+    Check("context max bytes matches send cap", kBridgeMaxContextBytes == 8000);
 
     // S8：帶入宣稱狀態機（BridgeContextClaimOnSessionEnded／OnDeviceState）。
     {
@@ -313,8 +372,12 @@ int main() {
               BridgeContextClaimOnSessionEnded(Claim::kClaimed) == Claim::kEnded);
         Check("S8 claim ended idempotent",
               BridgeContextClaimOnSessionEnded(Claim::kEnded) == Claim::kEnded);
-        Check("S8 claim gone stays gone",
-              BridgeContextClaimOnSessionEnded(Claim::kGone) == Claim::kGone);
+        // 脈絡卡改版：新對話（kGone）／喚醒未開口（kEndedIdle）再次
+        // 結束也要轉 kEnded，結束行再出現、下次按住再重送。
+        Check("S8 claim gone ends again",
+              BridgeContextClaimOnSessionEnded(Claim::kGone) == Claim::kEnded);
+        Check("S8 claim ended-idle ends again",
+              BridgeContextClaimOnSessionEnded(Claim::kEndedIdle) == Claim::kEnded);
         // goodbye 到達但舊答案還在播音：結束提示不立刻收掉。
         Check("S8 ended while speaking stays ended",
               BridgeContextClaimOnDeviceState(Claim::kEnded, false, true) == Claim::kEnded);
@@ -358,8 +421,9 @@ int main() {
               BridgeOverlayContentNotice(false, true) == BridgeOverlayNotice::kNewContent);
     }
 
-    // S9：提示帶設計高度＝鈕帶 60＋指示行 40（單行帶，PTT 提示行已移除）。
-    Check("S9 hint band design height", kBridgeHintBandDesignH == 100);
+    // S9＋脈絡卡改版：底部保留帶只剩〔看全文〕鈕帶 60（指示行已由
+    // 置頂脈絡卡取代）。
+    Check("S9 hint band design height", kBridgeHintBandDesignH == 60);
 
     // 〔看全文〕鈕顯示判斷（BridgeShowFullTextButton，Abel 2026-12-12 定案：
     // 限閱讀語音問會話）。一般對話即使有答案 turn 也不出現。

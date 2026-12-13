@@ -128,7 +128,7 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
         if (Assistant_State().chrome.content != nullptr && lv_obj_is_valid(Assistant_State().chrome.content)) {
             a2ui_set_host(Assistant_State().chrome.content);
         }
-        // 語音問一進對話介面就顯示帶入指示行，不等開口
+        // 語音問一進對話介面就顯示脈絡卡，不等開口
         // 說話的 PTT 同步點；SCREEN_LOADED 在首幀 commit 前觸發。
         // 一般對話旗標未立，刷新結果為隱藏。
         BridgeRefreshHintBand();
@@ -141,7 +141,7 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
         // 分人記憶：先解析人員（每次詢問時先選人），再啟動工作階段。
         AssistantPerson_OnScreenLoaded(hold_through);
         Assistant_ApplyPttWave(Assistant_IsPttWaveWanted());
-        BridgeRefreshHintBand();  // 人員解析／會話啟動後再刷一次指示行
+        BridgeRefreshHintBand();  // 人員解析／會話啟動後再刷一次脈絡卡
     } else if (code == LV_EVENT_SCREEN_UNLOADED) {
         ESP_LOGD(TAG, "leave -> schedule voice session stop (keep session RAM)");
         Assistant_State().active.store(false, std::memory_order_release);
@@ -172,6 +172,8 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
         Assistant_State().chrome.photo_action = nullptr;
         Assistant_State().chrome.photo_action_label = nullptr;
         Assistant_State().chrome.idle_hint = nullptr;
+        Assistant_State().chrome.idle_features = nullptr;
+        Assistant_State().chrome.idle_greeting = nullptr;
         Assistant_State().chrome.status_label = nullptr;
         Assistant_State().chrome.notification_label = nullptr;
         Assistant_State().ptt.ptt_wave = nullptr;
@@ -212,6 +214,15 @@ void Assistant_OpenAssistantAsync(void* /*arg*/) {
 bool Assistant_OnBootPressDown() {
     // 开听只走 LongPress / hold-through；按下不听，避免短按先闪「聆听中」
     ESP_LOGD(TAG, "boot press-down ignored for listen (click/long own the semantics)");
+    // 脈絡卡改版：按下即非同步重送閱讀脈絡（結束狀態才送，決策在
+    // 橋接內），與長按臂聽閾值並行，不卡錄音；非閱讀會話 no-op。
+    // BOOT 回呼不在 LVGL 執行緒（同 OnBootLongPress），經 ScreenLvAsync
+    // 投遞，佇列延遲遠小於 500ms 臂聽閾值。
+    ScreenLvAsync([](void*) {
+        if (ConversationPresentation::IsActive()) {
+            BridgeOnPttPressDown();
+        }
+    });
     return true;
 }
 
@@ -329,13 +340,16 @@ lv_obj_t* AssistantScreen::Create() {
     const lv_coord_t body_h = LV_VER_RES - header_h - person_strip_h - kFooterH - kPageIndicatorH;
     Assistant_State().layout.viewport_w = LV_HOR_RES - kContentPadX * 2;
     Assistant_State().layout.viewport_h = body_h - kContentPadY * 2;
-    // S9：閱讀語音問會話時正文 viewport 底部內縮提示帶高度（指示行＋
-    // 〔看全文〕鈕帶實際佔高，單行帶），分頁／跟隨尾端計算連動，
-    // 字幕尾行不被提示帶遮住；一般對話不內縮。旗標在進頁前由接手立好
-    // （BridgeCaptureFromReadingAi），Create 當下即知；會話結束提示收掉
-    // 後不即時還原（避免重分頁跳動），重進頁面依當時旗標重算。
+    // S9＋脈絡卡改版：閱讀語音問會話時正文 viewport 頂部扣脈絡卡區
+    // （卡片＋提示行，字幕在卡片下方分頁、卡片固定不捲走）、底部扣
+    // 〔看全文〕鈕帶，分頁／跟隨尾端計算連動，字幕尾行不被按鈕
+    // 遮住；一般對話不扣。旗標在進頁前由接手立好
+    // （BridgeCaptureFromReadingAi），Create 當下即知；會話結束卡片
+    // 仍在、高度不還原（避免重分頁跳動），離開重進依當時旗標重算。
+    const lv_coord_t card_zone_h =
+        BridgeIsReadingVoiceSession() ? BridgeContextCardZoneHeight() : 0;
     if (BridgeIsReadingVoiceSession()) {
-        Assistant_State().layout.viewport_h -= BridgeHintBandHeight();
+        Assistant_State().layout.viewport_h -= card_zone_h + BridgeHintBandHeight();
     }
     if (Assistant_State().layout.viewport_h < Assistant_FontLineHeight(ui_font)) {
         Assistant_State().layout.viewport_h = Assistant_FontLineHeight(ui_font);
@@ -355,7 +369,11 @@ lv_obj_t* AssistantScreen::Create() {
 
     lv_obj_t* content = lv_obj_create(container);
     lv_obj_set_width(content, LV_HOR_RES);
-    lv_obj_set_height(content, body_h);
+    lv_obj_set_height(content, body_h - card_zone_h);
+    if (card_zone_h > 0) {
+        // 脈絡卡區在正文上方：正文下移卡片區高度，字幕從卡片下方開始。
+        lv_obj_set_style_margin_top(content, card_zone_h, 0);
+    }
     lv_obj_set_style_radius(content, 0, 0);
     lv_obj_set_style_pad_hor(content, kContentPadX, 0);
     lv_obj_set_style_pad_ver(content, kContentPadY, 0);
@@ -372,10 +390,11 @@ lv_obj_t* AssistantScreen::Create() {
     lv_obj_set_pos(idle_hint, 0, header_h + person_strip_h);
     lv_obj_add_flag(idle_hint, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(idle_hint, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-    // 閱讀語音問會話隱藏問候功能區塊（Abel 2026-12-13 定案）：指示行
-    // 提示帶佔正文底部，區塊清單鋪滿至正文底緣會與
-    // 提示帶重疊；初始顯隱依橋接狀態，之後由 PTT 同步點刷新。
-    Assistant_BuildIdleHint(idle_hint, person_strip_h, BridgeIdleFeaturesVisible());
+    // 閱讀語音問會話隱藏問候標題區、直排「長按對話」與三功能區塊
+    // （脈絡卡改版）：脈絡卡置頂，問候是噪音；初始顯隱依橋接狀態，
+    // 之後由 PTT 同步點刷新。
+    Assistant_BuildIdleHint(idle_hint, person_strip_h, BridgeIdleFeaturesVisible(),
+                            BridgeIdleGreetingVisible());
     lv_obj_move_foreground(status.bar);
     lv_obj_move_foreground(status.overlay);
 
@@ -621,8 +640,8 @@ lv_obj_t* AssistantScreen::Create() {
             ConversationPresentation::SetStandby(true);
         } else if (event == UiPagePowerEvent::ResumeApplications) {
             ConversationPresentation::SetStandby(false);
-            // S8：喚醒是新會話，指示行依宣稱狀態刷新（結束文案或隱藏），
-            // 不等裝置狀態翻轉的 PTT 同步點，避免喚醒畫面殘留「已帶入」。
+            // S8＋脈絡卡：喚醒是新會話，卡片下提示行依宣稱狀態刷新
+            // （結束文案），不等裝置狀態翻轉的 PTT 同步點。
             BridgeRefreshHintBand();
         }
     }});
@@ -634,11 +653,10 @@ lv_obj_t* AssistantScreen::Create() {
     // 有答案 turn 時才顯示）。放最後建立並抬到最前景，避免被 page_hit／
     // PTT 熱區／綁定面板蓋住；正文底緣 = VER - FooterH - PageIndH。
     BridgeAttachFullTextButton(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
-    // 帶入內容指示行「已帶入選取／本頁文字：《書名》」（〔看全文〕鈕帶
-    // 頂緣之上 8px，全幅一行單行提示帶；初始隱藏，只在閱讀語音問會話
-    // 由 PTT 同步點刷新顯示，一般語音對話不出現。PTT 提示行已於
-    // 2026-12-13 定案移除——下方按鈕已寫「按住說話」）。
-    BridgeAttachContextHint(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
+    // 脈絡卡（人員條下方邊框卡片：標題＋節錄＋書名，卡片下提示行
+    // 顯示結束／重送失敗文案；初始隱藏，只在閱讀語音問會話由 PTT
+    // 同步點刷新顯示，一般語音對話不出現）。取代原底部指示行。
+    BridgeAttachContextCard(scr, header_h + person_strip_h);
     FirmwareMemoryCheckpoint("assistant-screen-ready");
     return scr;
 }

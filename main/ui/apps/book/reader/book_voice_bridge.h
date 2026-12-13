@@ -49,9 +49,14 @@
 struct BridgeContext {
     BookSourceRange sel_range;   // 拷貝（值型別，非指標）
     bool has_sel_range = false;
-    std::string scope_text;      // 拷貝：選取文字本身（存備註的 excerpt 用）
+    std::string scope_text;      // 拷貝：選取／整頁完整文字（存備註 excerpt、覆蓋頁原文用，無上限）
+    // 脈絡卡改版：重送 reading-context 用的有界副本。scope_text 未超
+    // 送出上限 8000 bytes 時留空、重送直接用 scope_text（RAM 增量 0）；
+    // 超限時存 UTF-8 邊界截斷的 8000 bytes 副本（與實際送出的那份
+    // 相同）。BridgeReset() 隨整份 BridgeContext 釋放。
+    std::string context_text;
     std::string book_title;
-    std::string person_id;
+    std::string person_id;  // 脈絡歸屬人員；切換人員時更新並重送（BridgeOnPersonResolved）
     std::string answer;          // 拷貝：答案快照（D5，點〔看全文〕時從 flow 取）
     std::string question;        // 拷貝：最近一則使用者 turn（stt），無則空（第 2 項）
     uint32_t session_generation = 0;  // 接手時的會話代次（防舊快照混入新會話）
@@ -60,13 +65,13 @@ struct BridgeContext {
     // 0 表示拿不到（控制器尚未記錄），狀態行顯示不帶估算的「對話進行中」。
     // BridgeReset() 歸零。
     int64_t last_activity_us = 0;
-    // 本輪是否為閱讀語音問會話（指示行／〔看全文〕鈕／問候區塊顯隱的
+    // 本輪是否為閱讀語音問會話（脈絡卡／〔看全文〕鈕／問候顯隱的
     // 出現條件，見 BridgeIsReadingVoiceSession）。只由
     // BridgeCaptureFromReadingAi() 在 S2 成功接手時立旗；BridgeReset()
-    // （UNLOADED／關覆蓋頁／待機）以全新 BridgeContext{} 覆寫歸零。
-    // 一般語音對話從不立旗，指示行不出現。
+    // （UNLOADED／關覆蓋頁）以全新 BridgeContext{} 覆寫歸零。
+    // 一般語音對話從不立旗，脈絡卡永遠不出現、問候照常顯示。
     // 注意：AI 鍵長按自閱讀頁直開對話（RequestOpenAssistantFromBook，不經
-    // S2、不送上下文）不立旗——該路徑不在 C 流程內，指示行不出現（已知邊界，
+    // S2、不送上下文）不立旗——該路徑不在 C 流程內，脈絡卡不出現（已知邊界，
     // 見實機重測卡 §12）。
     bool reading_voice_session = false;
     bool overlay_open = false;
@@ -100,49 +105,89 @@ void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, co
  */
 void BridgeSetReadAloudPlaying(bool playing);
 
-/** @brief 本輪是否為閱讀語音問會話（指示行等閱讀會話 UI 的出現條件） */
+/** @brief 本輪是否為閱讀語音問會話（脈絡卡等閱讀會話 UI 的出現條件） */
 bool BridgeIsReadingVoiceSession();
 
 /**
- * @brief 指示帶同步刷新：指示行文案／顯隱＋問候功能區塊顯隱＋
+ * @brief 指示帶同步刷新：脈絡卡／提示行文案與顯隱＋問候顯隱＋
  * 〔看全文〕鈕文案／顯隱一次同步。
  *
  * 呼叫點：對話畫面 PTT 同步（AsyncSyncPttOverlay，裝置狀態每次翻轉
  * 經 UiPresentConversationState → SyncPttOverlay 走到）、SCREEN_LOADED、
  * 〔回對話追問〕跳回（CloseOverlayPanelOnly）、待機喚醒、會話結束回呼。
- * 各物件無效（畫面已卸載）時為 no-op。一般對話旗標未立，指示行與
- * 〔看全文〕鈕維持隱藏、問候區塊照常顯示。
+ * 各物件無效（畫面已卸載）時為 no-op。一般對話旗標未立，脈絡卡與
+ * 〔看全文〕鈕維持隱藏、問候照常顯示。
  */
 void BridgeRefreshHintBand();
 
 /**
- * @brief 帶入內容指示行（Abel 2026-12-12 定案）：在對話畫面建立
- * 「已帶入選取文字：《書名》」／「已帶入本頁文字：《書名》」一行
- * （AssistantScreen::Create 末尾、〔看全文〕鈕之後呼叫）；會話結束
- * 改結束文案顯示於同一位置（S8）。單行提示帶（Abel 2026-12-13 定案
- * 移除 PTT 提示行，下方按鈕已寫「按住說話」）。
+ * @brief 脈絡卡（Abel 2026-12-13 mockup 定案）：在對話畫面人員條下方
+ * 建立邊框卡片＋卡片下方提示行（AssistantScreen::Create 末尾、
+ * 〔看全文〕鈕之後呼叫）。
  *
- * 位置：〔看全文〕鈕帶頂緣之上 8px（body_bottom 上 100～68px），
- * 全幅一行置中；底緣高於 PTT 熱區頂緣（VER - 68）約 92px，
- * 不蓋 PTT 熱區、不被它吃掉；
- * 不透明底色蓋住身後一行字幕文字。初始隱藏；由 BridgeRefreshContextHint()
- * 依 BridgeShowContextHint() 顯示／隱藏。防重：已建立即返回。不攔截觸控
- * （CLICKABLE 已清），點按落到下方的 page_hit 翻頁層。
+ * 卡片內容：標題「已帶入選取文字」／「已帶入本頁文字」（依
+ * has_sel_range）、節錄（選取原文上限 5 行／整頁開頭上限 4 行，
+ * 正規化後標籤 LONG_DOT 截斷加刪節號）、書名小字靠右下（過長
+ * 像素截斷）。提示行固定預留在卡片下方一行：會話結束顯示
+ * 「對話已結束，按住說話將開始新對話」，重送失敗顯示
+ * 「脈絡帶入失敗，本次不含書中文字」，其餘隱藏（BridgeCardNotice）。
+ * 位置：x 左右各 UiSx(16)，頂緣在 body_top（狀態列＋人員條下緣）
+ * 下 UiSy(8)；卡片固定不捲走，字幕區在卡片區下方（Create 以
+ * BridgeContextCardZoneHeight 內縮 viewport 並下移正文）。
+ * 初始隱藏；由 BridgeRefreshContextCard() 依 BridgeShowContextCard()
+ * 顯示／隱藏。防重：已建立即返回。不攔截觸控（CLICKABLE 已清），
+ * 點按落到下方的 page_hit 翻頁層。
  */
-void BridgeAttachContextHint(lv_obj_t* scr, lv_coord_t body_bottom);
+void BridgeAttachContextCard(lv_obj_t* scr, lv_coord_t body_top);
 
 /**
- * @brief 依目前狀態顯示／隱藏帶入內容指示行，並更新文字（書名過長截斷）。
+ * @brief 依目前狀態顯示／隱藏脈絡卡與提示行，並更新提示文字。
  *
- * 只在閱讀語音問會話顯示（聆聽／播音／待命皆常駐）；一般對話不顯示；
- * 離開經 BridgeReset() 歸零旗標與快取指標，不殘留。S8：文案依帶入宣稱
- * 狀態切換——會話活著顯示「已帶入…」，結束／待機喚醒後改「對話已結束，
- * 按住說話將開始新對話」，新對話開始後隱藏（狀態機見
- * book_voice_bridge_snapshot.h BridgeContextClaim）。呼叫點：
- * BridgeRefreshHintBand() 內一併刷新（PTT 同步點＋〔回對話
- * 追問〕跳回＋待機喚醒皆涵蓋）。指示行物件無效（畫面已卸載）時為 no-op。
+ * 只在閱讀語音問會話顯示（聆聽／播音／待命／結束皆常駐，不看
+ * claim）；一般對話不顯示；離開經 BridgeReset() 歸零旗標與快取
+ * 指標，不殘留。提示行依 BridgeCardNoticeFor 切換結束文案／
+ * 重送失敗文案／隱藏。呼叫點：BridgeRefreshHintBand() 內一併刷新
+ * （PTT 同步點＋〔回對話追問〕跳回＋待機喚醒皆涵蓋）。物件無效
+ * （畫面已卸載）時為 no-op，但宣稱狀態機照樣推進。
  */
-void BridgeRefreshContextHint();
+void BridgeRefreshContextCard();
+
+/**
+ * @brief 脈絡卡區高度（卡片頂間距＋卡片＋提示行＋下間距）。
+ *
+ * 對話畫面 Create 時若為閱讀語音問會話，正文 viewport_h 扣除此
+ * 高度且正文下移同高，字幕在卡片下方分頁／跟隨尾端，卡片固定
+ * 不被字幕捲走；一般對話回 0。卡片高度依節錄實際行數（上限
+ * 選取 5 行／整頁 4 行）與書名列有無計算，與
+ * BridgeAttachContextCard 同一組數字（共用 CardHeight 計算），
+ * 提示行高度固定預留，結束／失敗文案出現時版面不跳動。
+ */
+lv_coord_t BridgeContextCardZoneHeight();
+
+/**
+ * @brief PTT 按下通知（觸控 PRESSED／BOOT 按下，對話畫面呼叫）。
+ *
+ * 結束狀態（或重送失敗／人員不一致／脈絡可能過 TTL 且首輪未開始）
+ * 時，先非同步重送 reading-context（完整文字＋書名＋person_id，
+ * 既有 ReadingAiContextSubmit 雙標頭端點），錄音照常進行不等待：
+ * 重送與臂聽閾值＋說話＋ASR 並行，伺服器在新會話首輪注入前就位。
+ * 重送失敗由卡片下方錯誤行明示，不假裝有脈絡。決策本體為純函式
+ * BridgeShouldResendContext；非閱讀會話 no-op。只在 LVGL 執行緒呼叫
+ * （觸控事件直呼；BOOT 按下經 ScreenLvAsync 投遞）。
+ */
+void BridgeOnPttPressDown();
+
+/**
+ * @brief 人員解析／切換通知（對話畫面人員流程呼叫）。
+ *
+ * 閱讀語音問會話中人員與脈絡歸屬不一致時（入口選人選了別人、
+ * 工作中切換人員），更新 BridgeContext::person_id 為目前人員並
+ * 立即非同步重送脈絡：伺服器脈絡鍵是 <MAC>|<person_id>，不重送
+ * 新人員的首輪注入不到、卡片宣稱與實際歸屬不一致。切換本身已
+ * 重建會話、首輪未開始，重送在按下說話前就位；失敗顯示卡片下
+ * 錯誤行，下一次按住再試。同人或非閱讀會話 no-op。
+ */
+void BridgeOnPersonResolved(const std::string& person_id);
 
 /** @brief 第 5 項：讀取朗讀播放狀態閘門（見 BridgeSetReadAloudPlaying） */
 bool BridgeReadAloudPlaying();
@@ -165,7 +210,7 @@ void BridgeReset();
  * 在接手（BridgeCaptureFromReadingAi）時即註冊、BridgeReset() 才註銷，
  * 不再只限覆蓋頁開著期間。收到時：覆蓋頁開著且尚未轉 S6 → 轉 S6
  * （狀態行「對話已結束」、〔回對話追問〕變灰、看門計時器停）；閱讀
- * 會話帶入宣稱仍成立 → 轉結束提示（指示行改結束文案）；
+ * 會話帶入宣稱仍成立 → 轉結束提示（卡片下提示行改結束文案）；
  * 兩者皆已處理 → 什麼都不做（冪等）。原因僅記 log。
  */
 void BridgeOnSessionEnded(SessionEndedReason reason);
@@ -208,7 +253,7 @@ void BridgeMarkReturnToBook();
  * @brief 待機前關覆蓋頁（§7 R6）：停看門計時器 → 刪面板 → BridgeReset()，
  * 不導覽（待機收尾本身會 StopSession()；喚醒是新會話，不恢復覆蓋頁）。
  * S8：覆蓋頁未開時不再是 no-op——閱讀會話帶入宣稱轉結束提示，喚醒後
- * 指示行顯示「對話已結束…」而非「已帶入」（喚醒的新會話不含選取上下文）。
+ * 提示行顯示「對話已結束…」（喚醒的新會話脈絡待按住重送）。
  */
 void BridgeCloseOverlayForStandby();
 
@@ -235,23 +280,27 @@ void BridgeAttachFullTextButton(lv_obj_t* scr, lv_coord_t body_bottom);
 void BridgeRefreshFullTextButton();
 
 /**
- * @brief S9：提示帶實際高度（指示行頂緣距正文底緣，UiSy 逐項縮放求和）。
+ * @brief S9＋脈絡卡改版：正文底部保留帶實際高度（〔看全文〕鈕帶，
+ * 設計高 60，UiSy 縮放）。
  *
- * 對話畫面 Create 時若為閱讀語音問會話，正文 viewport_h 扣除此高度，
- * 分頁／跟隨尾端計算連動，字幕尾行不被指示行＋〔看全文〕鈕帶
- * （單行帶設計高 100）遮住；一般對話不扣。會話結束提示收掉後不即時還原高度（避免
- * 重分頁跳動），離開對話畫面重進即依當時旗標重算。
+ * 對話畫面 Create 時若為閱讀語音問會話，正文 viewport_h 扣除此
+ * 高度（頂部另扣 BridgeContextCardZoneHeight），字幕尾行不被
+ * 〔看全文〕鈕遮住；一般對話不扣。原底部指示行已由置頂脈絡卡
+ * 取代，不再佔底部高度。
  */
 lv_coord_t BridgeHintBandHeight();
 
 /**
- * @brief 問候畫面功能區塊目前是否應顯示（Abel 2026-12-13 定案）。
+ * @brief 問候畫面目前是否應顯示（脈絡卡改版）。
  *
- * 依 BridgeShowIdleFeatures()：閱讀語音問會話（指示行提示帶佔正文
- * 底部）隱藏旅遊助手／探索世界／陪伴聊天三塊，避免與提示帶重疊；會話結束改結束文案後仍隱藏；新對話開始或離開閱讀
- * 會話回一般對話後恢復。對話畫面 Create 建問候畫面時取初始值，
- * 之後由 BridgeRefreshHintBand() 同步點刷新顯隱。
+ * 依 BridgeShowIdleGreeting／BridgeShowIdleFeatures：閱讀語音問
+ * 會話全程隱藏問候標題區、右側直排「長按對話」與三功能區塊
+ * （旅遊助手／探索世界／陪伴聊天），畫面只留人員條、脈絡卡、
+ * 字幕區與按住說話鈕；離開閱讀會話重進一般對話後恢復。
+ * 對話畫面 Create 建問候畫面時取初始值，之後由
+ * BridgeRefreshHintBand() 同步點刷新顯隱。
  */
+bool BridgeIdleGreetingVisible();
 bool BridgeIdleFeaturesVisible();
 
 /**

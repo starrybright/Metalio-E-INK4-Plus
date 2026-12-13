@@ -102,19 +102,22 @@ inline std::string BridgeSessionStatusText(bool alive, int64_t last_activity_us,
  * 文字問答案頁（book_reading_ai.cc ApplyAskResult）同閘門。
  */
 /**
- * @brief S8：帶入內容宣稱狀態（指示行查會話存活）。
+ * @brief S8：帶入內容宣稱狀態（脈絡卡下提示行查會話存活）。
  *
- * 純函式狀態機，主機可測。問題（第二輪 review §7）：指示行只看閱讀會話
+ * 純函式狀態機，主機可測。問題（第二輪 review §7）：只看閱讀會話
  * 旗標，會話逾時／拜拜／斷線／待機喚醒後仍宣稱「已帶入」，按住說話開的
  * 其實是新會話、上下文已消耗或過期。
- *  - kClaimed：接手後、會話尚未結束，指示行顯示「已帶入…」。
- *  - kEnded：收到會話結束通知（看守二回呼）或待機暫停，指示行改顯示
- *    「對話已結束，按住說話將開始新對話」（不再暗示延續舊會話）。
+ *  - kClaimed：接手後（或重送成功後）、會話尚未結束，脈絡已帶入，
+ *    卡片下不掛提示行。
+ *  - kEnded：收到會話結束通知（看守二回呼）或待機暫停，卡片下改顯示
+ *    「對話已結束，按住說話將開始新對話」（不再暗示延續舊會話）；
+ *    下一次按住先重送脈絡再開新會話首輪。
  *  - kEndedIdle：結束後已觀察到裝置回待命。與 kEnded 分開是為了分辨
  *    「goodbye 到達但舊答案還在播音」與「使用者已按住開始新對話」：
  *    前者裝置仍 Speaking，不可把結束提示立刻收掉。
- *  - kGone：結束後使用者已開始新對話（裝置聆聽／播音），指示行隱藏，
- *    回到一般對話樣貌，不再宣稱帶入、也不再掛結束文案。
+ *  - kGone：結束後使用者已開始新對話（裝置聆聽／播音），結束文案
+ *    收掉；脈絡卡仍在（重送成功時 claim 已回 kClaimed，kGone 只剩
+ *    重送失敗／未及重送的過渡態，失敗另有錯誤行明示）。
  * 轉移只由事件驅動（結束回呼／待機／裝置狀態翻轉時的刷新），不輪詢
  * SessionStateForBridge()：連線預開期間通道未開，該查詢會回 kEnded，
  * 輪詢會在進頁初期誤判結束（見 conversation_controller.cc 註解）。
@@ -122,7 +125,12 @@ inline std::string BridgeSessionStatusText(bool alive, int64_t last_activity_us,
 enum class BridgeContextClaim : uint8_t { kClaimed, kEnded, kEndedIdle, kGone };
 
 inline BridgeContextClaim BridgeContextClaimOnSessionEnded(BridgeContextClaim claim) {
-    return claim == BridgeContextClaim::kClaimed ? BridgeContextClaim::kEnded : claim;
+    // 脈絡卡改版：kGone（結束後已開始新對話、脈絡已重送或重送失敗）與
+    // kEndedIdle（喚醒後新會話未開口即逾時）再次結束時也要回到 kEnded，
+    // 卡片下結束行才會再出現、下一次按住才會再重送。呼叫端只在閱讀
+    // 語音問會話呼叫（BridgeOnSessionEnded／待機守門），一般對話的
+    // kGone 初始態不會被誤轉。
+    return BridgeContextClaim::kEnded;
 }
 
 inline BridgeContextClaim BridgeContextClaimOnDeviceState(BridgeContextClaim claim, bool is_idle,
@@ -187,55 +195,157 @@ inline BridgeOverlayNotice BridgeOverlayContentNotice(bool streaming_likely,
     return BridgeOverlayNotice::kNone;
 }
 
-// S9：提示帶設計高度（397 邏輯座標）：〔看全文〕鈕帶 60（鈕高 52＋上距 8）
-// ＋ 指示行 40（行高 32＋間距 8）＝ 100，即指示行頂緣距正文底緣的距離
-// （單行帶：Abel 2026-12-13 定案移除 PTT 提示行，下方按鈕已寫
-// 「按住說話」）。閱讀會話時正文 viewport 底部內縮此高度，字幕尾行
-// 不被指示行＋按鈕帶遮住；韌體端以 UiSy 逐項縮放求和
-// （BridgeHintBandHeight），與各物件實際位置同一組數字。
-constexpr int kBridgeHintBandDesignH = (52 + 8) + (32 + 8);
+// S9＋脈絡卡改版：正文底部保留帶設計高度（397 邏輯座標）只剩
+// 〔看全文〕鈕帶 60（鈕高 52＋下距 8）。原底部帶入指示行已由置頂
+// 脈絡卡取代，不再佔底部；閱讀會話時正文 viewport 底部內縮此高度，
+// 字幕尾行不被〔看全文〕鈕遮住，頂部另扣脈絡卡區
+// （BridgeContextCardZoneHeight）。韌體端以 UiSy 縮放
+// （BridgeHintBandHeight），與按鈕實際位置同一組數字。
+constexpr int kBridgeHintBandDesignH = 52 + 8;
 
 /**
- * @brief 帶入內容指示行顯示判斷（Abel 2026-12-12 定案）。
+ * @brief 脈絡卡顯示判斷（Abel 2026-12-13 mockup 定案「依建議進行」）。
  *
- * 純函式，主機可測。語音問跳到對話畫面後，畫面原本與一般語音對話無異，
- * 看不出選取／本頁文字已帶入；指示行（「已帶入選取文字：《書名》」／
- * 「已帶入本頁文字：《書名》」）只掛在閱讀語音問會話上：
- *  - reading_voice_session 立旗才顯示，一般語音對話不顯示。
- *  - 不看裝置狀態：聆聽／播音／待命皆常駐，讓使用者
- *    隨時確認本輪帶了什麼進來；離開經 BridgeReset() 歸零旗標，
- *    不殘留到下次一般對話。
- *  - 覆蓋頁開著時不顯示（全屏面板本來就蓋住，且覆蓋頁自有原文／範圍標示）。
- * S8：文案依 claim 切換——kClaimed 顯示「已帶入…」；kEnded／kEndedIdle
- * 改顯示「對話已結束，按住說話將開始新對話」（不再宣稱帶入，明確告知
- * 下一輪是新會話）；kGone（新對話已開始）隱藏。選改文案而非直接隱藏：
- * 靜默消失使用者未必察覺上下文已不在，改文案把「下一句答非所問」的
- * 原因先講清楚。
+ * 純函式，主機可測。閱讀語音問會話在人員條下方常駐邊框卡片：標題
+ * 「已帶入選取文字」／「已帶入本頁文字」＋節錄＋書名小字，取代原
+ * 底部指示行（只有書名、看不出帶了什麼）。
+ *  - reading_voice_session 立旗才顯示，一般語音對話永遠不顯示。
+ *  - 不看 claim：會話結束、待機喚醒、結束後重送開始新對話，卡片
+ *    都留在原位（固定不捲走，字幕區在卡片下方）；結束狀態改由
+ *    卡片下方一行結束文案表達（BridgeCardNotice），不收卡片，
+ *    版面不跳動。
+ *  - 覆蓋頁開著時不顯示（全屏面板蓋住，且覆蓋頁自有原文／範圍
+ *    標示）；〔回對話追問〕跳回時刷新即恢復。
+ *  - 離開經 BridgeReset() 歸零旗標，不殘留到下次一般對話；新一輪
+ *    閱讀語音問接手覆蓋舊卡片內容。
  */
-inline bool BridgeShowContextHint(bool reading_voice_session, bool overlay_open, BridgeContextClaim claim) {
-    return reading_voice_session && !overlay_open && claim != BridgeContextClaim::kGone;
+inline bool BridgeShowContextCard(bool reading_voice_session, bool overlay_open) {
+    return reading_voice_session && !overlay_open;
 }
 
 /**
- * @brief 問候畫面功能區塊（旅遊助手／探索世界／陪伴聊天）顯示判斷
- * （Abel 2026-12-13 定案）。
+ * @brief 問候畫面（問候標題區＋右側直排「長按對話」＋功能區塊）
+ * 顯示判斷（脈絡卡改版，取代 2026-12-13 只隱藏三功能區塊的定案）。
  *
- * 純函式，主機可測。閱讀語音問會話跳到對話介面時，指示行所在提示帶
- * （正文底緣上 100px 設計高）與問候清單最後一區塊重疊（S9 viewport
- * 內縮只作用於字幕分頁，問候清單鋪滿至正文底緣）。
- * 修法不是遮蓋：閱讀會話中問候功能區塊本就不需要呈現，直接隱藏，
- * 畫面只留人員條、問候標題、指示行、按住說話鈕與字幕區。
- *  - 一般對話（未立旗）照常顯示三塊。
- *  - 閱讀會話進行中（kClaimed）與結束改結束文案後（kEnded／kEndedIdle）
- *    皆隱藏：結束文案仍佔指示行位置，版面保持一致不跳動。
- *  - 新對話開始（kGone，指示行已收掉、回到一般對話樣貌）或離開閱讀
- *    會話（BridgeReset 歸零旗標）後恢復顯示。
- * 覆蓋頁開著時不另判斷：全屏面板蓋住問候畫面，隱藏狀態維持即可，
- * 〔回對話追問〕跳回時仍與會話狀態一致。
+ * 純函式，主機可測。閱讀語音問會話中問候標題（服務商名／「你好，
+ * 我是你的智慧助手」／「有什麼可以幫你？」）、右側直排「長按對話」
+ * 與三功能區塊（旅遊助手／探索世界／陪伴聊天）都是噪音，且與置頂
+ * 脈絡卡搶版面，整組隱藏；畫面只留人員條、脈絡卡、字幕區、
+ * 〔看全文〕鈕與按住說話鈕。
+ *  - 一般對話（未立旗）照常顯示。
+ *  - 閱讀會話全程隱藏（不看 claim：結束、喚醒、重送後的新對話
+ *    都仍是閱讀會話，卡片還在，問候不回來）。
+ *  - 離開閱讀會話（BridgeReset 歸零旗標）重進一般對話後恢復。
+ * 覆蓋頁開著時不另判斷：全屏面板蓋住問候畫面，隱藏狀態維持即可。
  */
-inline bool BridgeShowIdleFeatures(bool reading_voice_session, BridgeContextClaim claim) {
-    return !reading_voice_session || claim == BridgeContextClaim::kGone;
+inline bool BridgeShowIdleGreeting(bool reading_voice_session) {
+    return !reading_voice_session;
 }
+
+inline bool BridgeShowIdleFeatures(bool reading_voice_session) {
+    return !reading_voice_session;
+}
+
+/**
+ * @brief 脈絡卡下方提示行種類（脈絡卡改版）。
+ *
+ * 純函式，主機可測。提示行位置固定預留在卡片下方（版面不跳動），
+ * 只切換文字／顯隱：
+ *  - kEnded：會話已結束（S8 語意保留），顯示「對話已結束，按住
+ *    說話將開始新對話」；下一次按住說話會先重送脈絡再開新會話。
+ *    優先序最高：重送曾失敗、會話又結束時，下一次按住本來就會
+ *    重試重送，結束文案才是當下要講的事。
+ *  - kResendFailed：脈絡重送失敗且會話仍在（或新會話已開始），
+ *    顯示「脈絡帶入失敗，本次不含書中文字」，不假裝有脈絡；
+ *    使用者仍可繼續無脈絡對話或離開，下一次按住（會話結束後）
+ *    會再試重送。
+ *  - kNone：脈絡已帶入且會話進行中，不顯示。
+ */
+enum class BridgeCardNotice : uint8_t { kNone, kEnded, kResendFailed };
+
+inline BridgeCardNotice BridgeCardNoticeFor(BridgeContextClaim claim, bool resend_failed) {
+    if (claim == BridgeContextClaim::kEnded || claim == BridgeContextClaim::kEndedIdle) {
+        return BridgeCardNotice::kEnded;
+    }
+    if (resend_failed) {
+        return BridgeCardNotice::kResendFailed;
+    }
+    return BridgeCardNotice::kNone;
+}
+
+/**
+ * @brief 脈絡重送決策（脈絡卡改版）：結束狀態按住說話先重新 POST
+ * reading-context，成功後新會話首輪才有脈絡。
+ *
+ * 純函式，主機可測。伺服器脈絡 TTL 300 秒、consume-once、鍵
+ * <MAC>|<person_id>，只在新會話第一輪 chat() 注入；會話閒置約
+ * 150 秒結束後，原脈絡已被消耗或過期，按住說話開的新會話沒有
+ * 脈絡，必須重送完整文字＋書名＋person_id。
+ * 觸發時機是 PTT 按下（觸控 PRESSED／BOOT 按下），不是臂聽完成：
+ * 重送是非同步 HTTP，與臂聽閾值（500ms）＋說話＋ASR 並行，不卡
+ * 錄音路徑；脈絡在首輪送出前（伺服器處理第一輪時）已就位。
+ * 決策：
+ *  - 非閱讀會話、覆蓋頁開著、無脈絡文字、已有重送在途 → 不送。
+ *  - claim 已結束（kEnded／kEndedIdle）→ 送（下一次開口是新會話
+ *    首輪，注入點在前方）。
+ *  - 重送曾失敗／人員已切換（person_id 不一致）／脈絡已放太久
+ *    可能過 TTL（context_stale）→ 只在本會話首輪尚未開始時送：
+ *    首輪已過的會話再送，脈絡只會擱置到下一個會話（可能是不相干
+ *    的一般對話）首輪被注入，是洩漏不是修復；等本會話結束、
+ *    claim 轉 kEnded 後，下一次按住自然重送。
+ */
+inline bool BridgeShouldResendContext(bool reading_voice_session, bool overlay_open,
+                                      BridgeContextClaim claim, bool resend_failed,
+                                      bool person_mismatch, bool context_stale,
+                                      bool first_turn_started, bool resend_in_flight,
+                                      bool has_context_text) {
+    if (!reading_voice_session || overlay_open || !has_context_text || resend_in_flight) {
+        return false;
+    }
+    if (claim == BridgeContextClaim::kEnded || claim == BridgeContextClaim::kEndedIdle) {
+        return true;
+    }
+    if (first_turn_started) {
+        return false;
+    }
+    return resend_failed || person_mismatch || context_stale;
+}
+
+// 脈絡完整文字保存上限：與 reading_ai.cc 送出上限 kMaxSelectedBytes
+// 同為 8000 bytes——保存的正是實際送出的那份（UTF-8 邊界截斷），
+// 重送不增不減。BridgeContext::scope_text 本來就存完整選取／整頁
+// 文字（無上限，備註摘錄與覆蓋頁原文用）；scope_text 未超限時
+// 重送直接用它、不另存一份（RAM 增量 0），超限時才另存截斷副本
+// context_text（≤8000 bytes，BridgeReset 釋放）。
+constexpr size_t kBridgeMaxContextBytes = 8000;
+// 伺服器脈絡 TTL 300 秒；放超過 240 秒未開口視為可能過期，按下時
+// 重送（留 60 秒餘裕給傳輸與首輪處理）。只在首輪未開始時適用
+// （BridgeShouldResendContext 的 context_stale）。
+constexpr int64_t kBridgeContextStaleSec = 240;
+// 脈絡卡節錄文字上限：卡片最多 5 行，470 內寬約 24 個全形字／行，
+// 5 行約 120 字（360 bytes）；拉丁字母約 50 字／行，5 行約 250
+// bytes。900 bytes 足夠填滿卡片，超出部分標籤以刪節號截斷，
+// 不把 8000 bytes 全塞進 LVGL 標籤排版。
+constexpr size_t kBridgeCardExcerptMaxBytes = 900;
+
+/** @brief 脈絡卡節錄行數上限：選取原文 5 行、整頁開頭節錄 4 行。 */
+inline int BridgeCardExcerptMaxLines(bool has_sel_range) {
+    return has_sel_range ? 5 : 4;
+}
+
+/**
+ * @brief 脈絡卡節錄正規化（純函式，主機可測）。
+ *
+ * 選取／整頁原文含換行與段落空白，直接塞進卡片會浪費行數且版面
+ * 不齊；節錄把連續空白（空白、tab、CR、LF、全形空白 U+3000）
+ * 壓成單一空白並去頭尾，再以 UTF-8 邊界截斷到 max_bytes，截斷時
+ * 末尾加刪節號「…」（U+2026，字型包已覆蓋；監視符號
+ * ✓✗✕►♡♪♫ 不用）。行數截斷由標籤高度＋LONG_DOT 負責，
+ * 本函式只保證文字有界、單段、UTF-8 完整。
+ */
+inline std::string BridgeNormalizeCardExcerpt(const std::string& text,
+                                              size_t max_bytes = kBridgeCardExcerptMaxBytes);
+
 
 /**
  * @brief 〔看全文〕鈕顯示判斷（Abel 2026-12-12 定案：限閱讀語音問會話）。
@@ -292,6 +402,48 @@ inline std::string BridgeTruncateUtf8(const std::string& text, size_t max_bytes)
         --end;
     }
     return text.substr(0, end);
+}
+
+// BridgeNormalizeCardExcerpt 實作（宣告見上方脈絡卡段；放在
+// BridgeTruncateUtf8 之後才能用它截斷）。
+inline std::string BridgeNormalizeCardExcerpt(const std::string& text, size_t max_bytes) {
+    std::string out;
+    out.reserve(std::min(text.size(), max_bytes));
+    bool pending_space = false;
+    size_t i = 0;
+    while (i < text.size()) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        // 全形空白 U+3000（E3 80 80）與 ASCII 空白同等對待。
+        const bool full_width_space = c == 0xE3 && i + 2 < text.size() &&
+                                      static_cast<unsigned char>(text[i + 1]) == 0x80 &&
+                                      static_cast<unsigned char>(text[i + 2]) == 0x80;
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || full_width_space) {
+            pending_space = !out.empty();
+            i += full_width_space ? 3 : 1;
+            continue;
+        }
+        if (pending_space) {
+            out += ' ';
+            pending_space = false;
+        }
+        // 逐 byte 拷貝多位元組字元（不解碼，UTF-8 邊界由截斷保證）。
+        out += text[i];
+        ++i;
+        if (out.size() > max_bytes) {
+            break;
+        }
+    }
+    if (out.size() <= max_bytes) {
+        return out;
+    }
+    // 截斷加刪節號：先退到 max_bytes 內再接「…」（3 bytes），
+    // 總長不超過 max_bytes + 3；尾端若落在空白上先去掉。
+    std::string cut = BridgeTruncateUtf8(out, max_bytes);
+    while (!cut.empty() && cut.back() == ' ') {
+        cut.pop_back();
+    }
+    cut += "\xE2\x80\xA6";  // …
+    return cut;
 }
 
 namespace bridge_snapshot_detail {

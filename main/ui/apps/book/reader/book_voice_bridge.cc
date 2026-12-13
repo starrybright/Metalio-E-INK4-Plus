@@ -9,6 +9,7 @@
 #include "assets/lang_reader.h"
 #include "business/conversation/conversation_controller.h"
 #include "business/conversation/conversation_presentation.h"
+#include "business/conversation/reading_ai.h"  // 脈絡重送（ReadingAiContextSubmit）
 #include "sysmgmt/system_state.h"
 #include "ui/apps/assistant/assistant_flow.h"
 #include "ui/apps/assistant/assistant_screen.h"
@@ -81,8 +82,19 @@ static std::string s_saved_answer_text;            // R6：已存成備註的答
 static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
 static bool s_session_ended = false;                 // 看守二：本覆蓋頁實例是否已轉 S6（冪等旗標）
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
-static lv_obj_t* s_context_hint_label = nullptr;     // 帶入內容指示行（隨畫面生死）
+static lv_obj_t* s_context_card = nullptr;           // 脈絡卡（隨畫面生死）
+static lv_obj_t* s_context_notice_label = nullptr;   // 脈絡卡下方提示行（隨畫面生死）
 static BridgeContextClaim s_context_claim = BridgeContextClaim::kGone;  // S8：帶入宣稱狀態
+// 脈絡卡改版：重送狀態。s_resend_request 在途時 poll timer 每 200ms
+// 查完成（比照 book_reading_ai 的 OnAskPoll）；s_resend_person_id 是
+// 在途重送的歸屬人員，完成時與目前 person_id 比對（切換人員競態）。
+static ReadingAiRequest s_resend_request;
+static lv_timer_t* s_resend_timer = nullptr;
+static std::string s_resend_person_id;
+static bool s_resend_failed = false;      // 上次重送失敗（卡片下錯誤行）
+static bool s_person_mismatch = false;    // 人員已切換、脈絡尚未重送到新人
+static bool s_first_turn_started = false; // 本會話首輪已開始（脈絡注入點已過）
+static int64_t s_context_posted_us = 0;   // 脈絡最後成功送出時間（TTL 估算）
 static int64_t s_last_assistant_append_us = 0;       // S10：最後 assistant 追加時間（串流判斷）
 static bool s_overlay_new_content = false;           // S10：覆蓋頁快照後有新追加
 
@@ -205,7 +217,7 @@ static void StartWatchdog() {
 // ConversationController::NotifySessionEnded），可直接碰 LVGL 物件與橋接字串。
 // 轉 S6 的條件（純函式 BridgeSessionEndedShouldTransition，主機可測）：
 // 覆蓋頁開著且本實例尚未轉 S6。S8 起另有帶入宣稱轉換：閱讀會話且宣稱
-// 仍成立（kClaimed）→ 轉結束提示（指示行改結束文案），
+// 仍成立 → 轉結束提示（卡片下提示行改結束文案），
 // 覆蓋頁沒開也要處理——回呼因此在接手時即註冊（見
 // BridgeCaptureFromReadingAi），不再只限覆蓋頁期間。兩者皆已處理
 // （同一會話結束重複投遞：網路錯誤＋通道關閉、goodbye＋通道關閉、
@@ -217,8 +229,10 @@ static void StartWatchdog() {
 // 內容時結束後仍須標示）。原因僅記 log（映射表見 conversation_controller.h）。
 void BridgeOnSessionEnded(SessionEndedReason reason) {
     const bool overlay_transition = BridgeSessionEndedShouldTransition(BridgeOverlayIsOpen(), s_session_ended);
+    // 脈絡卡改版：kClaimed／kGone／kEndedIdle 結束都轉 kEnded（結束行
+    // 再出現、下次按住再重送）；已是 kEnded 的重複投遞不轉（冪等）。
     const bool claim_transition =
-        s_ctx.reading_voice_session && s_context_claim == BridgeContextClaim::kClaimed;
+        s_ctx.reading_voice_session && s_context_claim != BridgeContextClaim::kEnded;
     if (!overlay_transition && !claim_transition) {
         return;
     }
@@ -241,6 +255,7 @@ void BridgeOnSessionEnded(SessionEndedReason reason) {
              overlay_transition ? 1 : 0, claim_transition ? 1 : 0);
     if (claim_transition) {
         s_context_claim = BridgeContextClaimOnSessionEnded(s_context_claim);
+        s_first_turn_started = false;  // 下一個會話首輪尚未開始，脈絡可重送注入
     }
     if (overlay_transition) {
         s_session_ended = true;
@@ -252,8 +267,8 @@ void BridgeOnSessionEnded(SessionEndedReason reason) {
         SetAskAgainEnabled(false);
         StopWatchdog();
     }
-    // S8：指示行改結束文案（覆蓋頁開著時指示行本就隱藏，刷新為
-    // no-op 顯示面，但裝置狀態轉移照跑）。
+    // S8＋脈絡卡：卡片下提示行改結束文案（覆蓋頁開著時卡片本就隱藏，
+    // 刷新為 no-op 顯示面，但裝置狀態轉移照跑）。
     BridgeRefreshHintBand();
 }
 
@@ -282,7 +297,7 @@ static void AttachOverlayDeleteGuard() {
 static void CloseOverlayPanelOnly() {
     StopWatchdog();
     // S8：回呼不再隨覆蓋頁關閉註銷——〔回對話追問〕跳回後會話結束仍須
-    // 通知指示行改文案。註銷點只剩 BridgeReset()（離書／關覆蓋頁回書／
+    // 通知提示行改文案。註銷點只剩 BridgeReset()（離書／關覆蓋頁回書／
     // 待機覆蓋頁／UNLOADED）。投遞在途的回呼到達時覆蓋頁已關，
     // BridgeOnSessionEnded() 只轉帶入宣稱、不碰已刪面板。
     s_session_ended = false;
@@ -299,7 +314,7 @@ static void CloseOverlayPanelOnly() {
     s_overlay_next_btn = nullptr;
     s_overlay_save_btn = nullptr;
     s_overlay_progress_label = nullptr;
-    // 覆蓋頁關了（〔回對話追問〕跳回同一會話），指示行依目前狀態重新出現。
+    // 覆蓋頁關了（〔回對話追問〕跳回同一會話），脈絡卡依目前狀態重新出現。
     BridgeRefreshHintBand();
 }
 
@@ -314,9 +329,15 @@ void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, co
         next.sel_range = range;
         next.has_sel_range = has_range && SourceBefore(range.start, range.end);
         next.scope_text = scope_text;
+        // 脈絡卡改版：重送用的有界副本。scope_text 未超送出上限
+        // 8000 bytes 時不另存（重送直接用 scope_text，RAM 增量 0）；
+        // 超限才存截斷副本（與實際送出的那份相同）。
+        if (scope_text.size() > kBridgeMaxContextBytes) {
+            next.context_text = BridgeTruncateUtf8(scope_text, kBridgeMaxContextBytes);
+        }
         next.book_title = book_title;
         next.person_id = person_id;
-        // 立旗——本輪是閱讀語音問會話，指示行在對話畫面常駐出現；
+        // 立旗——本輪是閱讀語音問會話，脈絡卡在對話畫面常駐出現；
         // 一般語音對話不經此接手，旗標維持 false。
         next.reading_voice_session = true;
         s_ctx = std::move(next);
@@ -324,7 +345,21 @@ void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, co
         s_context_claim = BridgeContextClaim::kClaimed;
         s_last_assistant_append_us = 0;
         s_overlay_new_content = false;
-        // S8：接手即註冊會話結束回呼（覆蓋頁沒開時結束也要改指示行）；
+        // 脈絡卡改版：新一輪覆蓋舊卡片與重送狀態；脈絡剛成功送出
+        // （ApplyAskResult 成功分支才接手），TTL 自此刻起算。在途的
+        // 舊重送直接丟棄（結果無人接收，伺服器端至多留一份舊脈絡
+        // 待 TTL 過期，新脈絡隨後送出覆蓋同鍵）。
+        if (s_resend_timer != nullptr) {
+            lv_timer_delete(s_resend_timer);
+            s_resend_timer = nullptr;
+        }
+        s_resend_request.reset();
+        s_resend_person_id.clear();
+        s_resend_failed = false;
+        s_person_mismatch = false;
+        s_first_turn_started = false;
+        s_context_posted_us = esp_timer_get_time();
+        // S8：接手即註冊會話結束回呼（覆蓋頁沒開時結束也要改提示行）；
         // BridgeReset() 註銷。此刻無進行中會話（人在閱讀頁），無舊會話
         // 結束投遞誤傷新宣稱的窗口。
         RegisterSessionEndedCallback();
@@ -347,8 +382,12 @@ bool BridgeIsReadingVoiceSession() {
     return s_ctx.reading_voice_session;
 }
 
+bool BridgeIdleGreetingVisible() {
+    return BridgeShowIdleGreeting(s_ctx.reading_voice_session);
+}
+
 bool BridgeIdleFeaturesVisible() {
-    return BridgeShowIdleFeatures(s_ctx.reading_voice_session, s_context_claim);
+    return BridgeShowIdleFeatures(s_ctx.reading_voice_session);
 }
 
 void BridgeReset() {
@@ -366,16 +405,28 @@ void BridgeReset() {
     s_context_claim = BridgeContextClaim::kGone;  // S8：宣稱不跨會話殘留
     s_last_assistant_append_us = 0;
     s_overlay_new_content = false;
+    // 脈絡卡改版：重送狀態一併歸零；在途重送丟棄（結果無人接收）。
+    if (s_resend_timer != nullptr) {
+        lv_timer_delete(s_resend_timer);
+        s_resend_timer = nullptr;
+    }
+    s_resend_request.reset();
+    s_resend_person_id.clear();
+    s_resend_failed = false;
+    s_person_mismatch = false;
+    s_first_turn_started = false;
+    s_context_posted_us = 0;
     // S8：物件隨對話畫面生死、不刪物件；但待機覆蓋頁路徑畫面不死，
-    // 只歸空指標會讓指示行／〔看全文〕鈕在喚醒後殘留顯示
+    // 只歸空指標會讓脈絡卡／〔看全文〕鈕在喚醒後殘留顯示
     // （且指標已空、刷新救不回來）。歸空前先隱藏，物件有效才碰。
-    for (lv_obj_t* obj : {s_fulltext_btn, s_context_hint_label}) {
+    for (lv_obj_t* obj : {s_fulltext_btn, s_context_card, s_context_notice_label}) {
         if (obj != nullptr && lv_obj_is_valid(obj)) {
             lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
         }
     }
     s_fulltext_btn = nullptr;
-    s_context_hint_label = nullptr;
+    s_context_card = nullptr;
+    s_context_notice_label = nullptr;
 }
 
 bool BridgeOverlayIsOpen() {
@@ -700,12 +751,14 @@ void BridgeCloseOverlayForStandby() {
         BridgeReset();
         return;
     }
-    // S8：覆蓋頁未開時待機不清橋接，但喚醒是新會話、選取上下文已不在：
-    // 帶入宣稱轉結束提示，喚醒刷新（ResumeApplications＋裝置狀態翻轉）
-    // 時指示行顯示結束文案，不再宣稱「已帶入」。待機收尾 StopSession
-    // 的結束回呼隨後到達亦是同一轉換，冪等。
+    // S8＋脈絡卡：覆蓋頁未開時待機不清橋接（卡片與完整文字保留），
+    // 但喚醒是新會話、原脈絡已被消耗或過期：帶入宣稱轉結束提示，
+    // 喚醒刷新時卡片下提示行顯示結束文案，按住說話先重送脈絡再開
+    // 新會話首輪。待機收尾 StopSession 的結束回呼隨後到達亦是同一
+    // 轉換，冪等。
     if (s_ctx.reading_voice_session) {
         s_context_claim = BridgeContextClaimOnSessionEnded(s_context_claim);
+        s_first_turn_started = false;
     }
 }
 
@@ -793,11 +846,10 @@ void BridgeRefreshFullTextButton() {
 }
 
 lv_coord_t BridgeHintBandHeight() {
-    // S9：與 BridgeAttachContextHint 的 y 偏移同一組數字（指示行頂緣距
-    // 正文底緣），逐項 UiSy 縮放求和，內縮量與物件實際佔高一致。
-    // 單行帶（Abel 2026-12-13 定案移除 PTT 提示行）：〔看全文〕鈕帶
-    // 60＋間距 8＋指示行 32，設計高 100。
-    return UiSy(68) + UiSy(32);
+    // S9＋脈絡卡改版：底部保留帶只剩〔看全文〕鈕帶（鈕高 52＋下距 8，
+    // 設計高 60，UiSy 縮放），與 BridgeAttachFullTextButton 的 y 偏移
+    // 同一組數字。原底部指示行已由置頂脈絡卡取代。
+    return UiSy(52) + UiSy(8);
 }
 
 void BridgeNotifyAssistantAppend() {
@@ -814,100 +866,322 @@ void BridgeNotifyAssistantAppend() {
     BridgeRefreshFullTextButton();
 }
 
-// 帶入內容指示行（Abel 2026-12-12 定案）：「已帶入選取文字：《書名》」／
-// 「已帶入本頁文字：《書名》」；會話結束改結束文案顯示於同一位置（S8）。
-// 版面（單行提示帶，Abel 2026-12-13 定案移除 PTT 提示行——下方按鈕已寫
-// 「按住說話」，提示行多餘）：指示行高 32px、底緣在〔看全文〕鈕帶頂緣
-// （body_bottom - 60）之上 8px（y = body_bottom - 100），全幅置中；
-// 不透明底色蓋住身後一行字幕文字；不攔截觸控（CLICKABLE 已清），點按
-// 落到下方 page_hit 翻頁層。底部區由下而上：PTT 熱區（底 64px）→
-// 〔看全文〕鈕帶（body_bottom 上 8～60px）→ 指示行，互不重疊。
-void BridgeAttachContextHint(lv_obj_t* scr, lv_coord_t body_bottom) {
+// ── 脈絡卡（Abel 2026-12-13 mockup 定案「依建議進行」）────────────
+// 人員條下方邊框卡片：標題「已帶入選取文字」／「已帶入本頁文字」＋
+// 節錄（選取上限 5 行／整頁開頭上限 4 行）＋書名小字靠右下，取代
+// 原底部指示行（只有書名）。卡片固定不捲走：對話畫面 Create 以
+// BridgeContextCardZoneHeight() 內縮字幕 viewport 並下移正文，
+// 字幕在卡片下方分頁。卡片下方提示行固定預留一行：會話結束顯示
+// 結束文案、重送失敗顯示錯誤行、其餘隱藏，版面不跳動。
+// 版面數字（397 設計座標，UiSx/UiSy 縮放）：左右邊距 16、卡片內距
+// 左右 12／上下 10、列間距 6、卡片頂距人員條 8、提示行距卡片 6、
+// 提示行下距字幕區 8。標題 Emphasis 字體、節錄與書名與提示行
+// Caption 字體（25px，兩板型相同）；行高取字體實際 line_height。
+
+static lv_coord_t CardInnerWidth() {
+    return LV_HOR_RES - UiSx(32) - UiSx(24);
+}
+
+static std::string CardExcerptText() {
+    return BridgeNormalizeCardExcerpt(s_ctx.scope_text);
+}
+
+// 節錄實際行數：以 Caption 字體在卡片內寬量測正規化節錄的換行
+// 高度，夾在 1..上限（選取 5／整頁 4）。量測與標籤排版同一字體
+// 同一寬度，行數即標籤實際佔高；超出上限的部分標籤 LONG_DOT
+// 截斷加刪節號。
+static int CardExcerptLines() {
+    const lv_font_t* font = UiFont(UiFontRole::Caption);
+    const int max_lines = BridgeCardExcerptMaxLines(s_ctx.has_sel_range);
+    if (font == nullptr || font->line_height <= 0) {
+        return max_lines;
+    }
+    const std::string excerpt = CardExcerptText();
+    if (excerpt.empty()) {
+        return 1;
+    }
+    lv_point_t size{};
+    lv_text_get_size(&size, excerpt.c_str(), font, 0, 0, CardInnerWidth(), LV_TEXT_FLAG_NONE);
+    int lines = (size.y + font->line_height - 1) / font->line_height;
+    if (lines < 1) {
+        lines = 1;
+    }
+    if (lines > max_lines) {
+        lines = max_lines;
+    }
+    return lines;
+}
+
+static lv_coord_t CardHeight() {
+    const lv_font_t* title_font = UiFont(UiFontRole::Emphasis);
+    const lv_font_t* caption_font = UiFont(UiFontRole::Caption);
+    const lv_coord_t title_h = title_font != nullptr ? title_font->line_height : UiSy(32);
+    const lv_coord_t caption_h = caption_font != nullptr ? caption_font->line_height : UiSy(32);
+    lv_coord_t height = UiSy(10) + title_h + UiSy(6) + CardExcerptLines() * caption_h;
+    if (!s_ctx.book_title.empty()) {
+        height += UiSy(6) + caption_h;  // 書名列
+    }
+    height += UiSy(10);
+    return height;
+}
+
+lv_coord_t BridgeContextCardZoneHeight() {
+    if (!s_ctx.reading_voice_session) {
+        return 0;
+    }
+    const lv_font_t* caption_font = UiFont(UiFontRole::Caption);
+    const lv_coord_t notice_h = caption_font != nullptr ? caption_font->line_height : UiSy(32);
+    // 頂間距 8＋卡片＋提示行間距 6＋提示行＋下間距 8；提示行固定
+    // 預留，結束／失敗文案出現時字幕不跳位。
+    return UiSy(8) + CardHeight() + UiSy(6) + notice_h + UiSy(8);
+}
+
+void BridgeAttachContextCard(lv_obj_t* scr, lv_coord_t body_top) {
     if (scr == nullptr || !lv_obj_is_valid(scr)) {
         return;
     }
-    if (s_context_hint_label != nullptr && lv_obj_is_valid(s_context_hint_label)) {
+    if (s_context_card != nullptr && lv_obj_is_valid(s_context_card)) {
         return;
     }
-    auto* hint = lv_label_create(scr);
-    lv_obj_set_size(hint, LV_HOR_RES, UiSy(32));
-    lv_obj_set_pos(hint, 0, body_bottom - UiSy(68) - UiSy(32));
-    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(hint, UiFont(), 0);
-    lv_obj_set_style_text_color(hint, UiColorForeground(), 0);
-    lv_obj_set_style_bg_color(hint, UiColorBackground(), 0);
-    lv_obj_set_style_bg_opa(hint, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(hint, 0, 0);
-    lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
-    lv_label_set_text(hint, "");
-    lv_obj_clear_flag(hint, LV_OBJ_FLAG_CLICKABLE);  // 不攔截觸控，點按落到 page_hit
-    lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);  // 初始隱藏；由刷新函式決定
-    s_context_hint_label = hint;
+    const lv_font_t* title_font = UiFont(UiFontRole::Emphasis);
+    const lv_font_t* caption_font = UiFont(UiFontRole::Caption);
+    const lv_coord_t caption_h = caption_font != nullptr ? caption_font->line_height : UiSy(32);
+    const lv_coord_t card_top = body_top + UiSy(8);
+    const lv_coord_t card_h = CardHeight();
+
+    auto* card = lv_obj_create(scr);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, LV_HOR_RES - UiSx(32), card_h);
+    lv_obj_set_pos(card, UiSx(16), card_top);
+    lv_obj_set_style_bg_color(card, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, UiSx(8), 0);
+    lv_obj_set_style_border_color(card, UiColorForeground(), 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_shadow_width(card, 0, 0);
+    lv_obj_set_style_pad_hor(card, UiSx(12), 0);
+    lv_obj_set_style_pad_ver(card, UiSy(10), 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(card, UiSy(6), 0);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);   // 不攔截觸控，點按落到 page_hit
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    auto* title = lv_label_create(card);
+    lv_label_set_text(title, s_ctx.has_sel_range ? LangString_BOOK_AI_CONTEXT_SELECTION
+                                                 : LangString_BOOK_AI_CONTEXT_PAGE);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(title, lv_pct(100));
+    lv_obj_set_height(title, title_font != nullptr ? title_font->line_height : UiSy(32));
+    lv_obj_set_style_text_font(title, title_font, 0);
+    lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    lv_obj_clear_flag(title, LV_OBJ_FLAG_CLICKABLE);
+
+    auto* excerpt = lv_label_create(card);
+    lv_label_set_text(excerpt, CardExcerptText().c_str());
+    lv_label_set_long_mode(excerpt, LV_LABEL_LONG_DOT);  // 超上限行數截斷加刪節號
+    lv_obj_set_width(excerpt, lv_pct(100));
+    lv_obj_set_height(excerpt, CardExcerptLines() * caption_h);
+    lv_obj_set_style_text_font(excerpt, caption_font, 0);
+    lv_obj_set_style_text_color(excerpt, UiColorForeground(), 0);
+    lv_obj_clear_flag(excerpt, LV_OBJ_FLAG_CLICKABLE);
+
+    if (!s_ctx.book_title.empty()) {
+        auto* book = lv_label_create(card);
+        const std::string shown =
+            ScreenEllipsizeText("《" + s_ctx.book_title + "》", caption_font, CardInnerWidth());
+        lv_label_set_text(book, shown.c_str());
+        lv_label_set_long_mode(book, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(book, lv_pct(100));
+        lv_obj_set_height(book, caption_h);
+        lv_obj_set_style_text_align(book, LV_TEXT_ALIGN_RIGHT, 0);  // 書名小字靠右下
+        lv_obj_set_style_text_font(book, caption_font, 0);
+        lv_obj_set_style_text_color(book, UiColorForeground(), 0);
+        lv_obj_clear_flag(book, LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_obj_add_flag(card, LV_OBJ_FLAG_HIDDEN);  // 初始隱藏；由刷新函式決定
+    s_context_card = card;
+
+    auto* notice = lv_label_create(scr);
+    lv_obj_set_size(notice, LV_HOR_RES - UiSx(32), caption_h);
+    lv_obj_set_pos(notice, UiSx(16), card_top + card_h + UiSy(6));
+    lv_obj_set_style_text_align(notice, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_font(notice, caption_font, 0);
+    lv_obj_set_style_text_color(notice, UiColorForeground(), 0);
+    lv_obj_set_style_bg_color(notice, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(notice, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(notice, 0, 0);
+    lv_label_set_long_mode(notice, LV_LABEL_LONG_DOT);
+    lv_label_set_text(notice, "");
+    lv_obj_clear_flag(notice, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(notice, LV_OBJ_FLAG_HIDDEN);
+    s_context_notice_label = notice;
 }
 
-// 指示行文字：選取／備註問用「選取文字」、整頁問用「本頁文字」
-// （has_sel_range 為準，與覆蓋頁原文區塊／存成備註同一守門）；書名取
-// BridgeContext::book_title（接手時深拷貝），過長以像素寬度截斷加「…」
-// （ScreenEllipsizeText，UTF-8 安全，比照「你的問題」行）；書名為空時
-// 用不帶書名的字串，不顯示空《》。
-static std::string ContextHintText() {
-    if (s_ctx.book_title.empty()) {
-        return s_ctx.has_sel_range ? LangString_BOOK_AI_CONTEXT_SELECTION : LangString_BOOK_AI_CONTEXT_PAGE;
-    }
-    const char* fmt = s_ctx.has_sel_range ? LangString_BOOK_AI_CONTEXT_SELECTION_FMT
-                                          : LangString_BOOK_AI_CONTEXT_PAGE_FMT;
-    const lv_font_t* font = UiFont();
-    const lv_coord_t content_w = LV_HOR_RES - UiSx(16);
-    char buf[512];
-    std::snprintf(buf, sizeof(buf), fmt, s_ctx.book_title.c_str());
-    if (ScreenMeasureTextWidth(font, buf) <= content_w) {
-        return buf;
-    }
-    char empty_buf[128];
-    std::snprintf(empty_buf, sizeof(empty_buf), fmt, "");
-    const lv_coord_t budget = std::max<lv_coord_t>(0, content_w - ScreenMeasureTextWidth(font, empty_buf));
-    const std::string title = ScreenEllipsizeText(s_ctx.book_title, font, budget);
-    std::snprintf(buf, sizeof(buf), fmt, title.c_str());
-    return buf;
-}
-
-void BridgeRefreshContextHint() {
+void BridgeRefreshContextCard() {
     // S8：裝置狀態轉移先跑（結束後回待命→kEndedIdle；再聆聽／播音→
     // kGone 收掉結束文案），物件無效時狀態機照樣推進。
     const auto device = SystemState::GetInstance().Device();
-    s_context_claim = BridgeContextClaimOnDeviceState(
-        s_context_claim, device == kDeviceStateIdle,
-        device == kDeviceStateListening || device == kDeviceStateSpeaking);
-    if (s_context_hint_label == nullptr || !lv_obj_is_valid(s_context_hint_label)) {
+    const bool listening_or_speaking =
+        device == kDeviceStateListening || device == kDeviceStateSpeaking;
+    s_context_claim = BridgeContextClaimOnDeviceState(s_context_claim, device == kDeviceStateIdle,
+                                                      listening_or_speaking);
+    if (s_ctx.reading_voice_session && listening_or_speaking) {
+        // 本會話首輪已開始：脈絡注入點（首輪 chat）已過或正在過，
+        // 之後不再為失敗／不一致／過期重送（見 BridgeShouldResendContext）。
+        s_first_turn_started = true;
+    }
+    if (s_context_card == nullptr || !lv_obj_is_valid(s_context_card)) {
         return;
     }
     const bool show = ConversationPresentation::IsActive() &&
-                      BridgeShowContextHint(BridgeIsReadingVoiceSession(), BridgeOverlayIsOpen(),
-                                            s_context_claim);
+                      BridgeShowContextCard(BridgeIsReadingVoiceSession(), BridgeOverlayIsOpen());
     if (!show) {
-        lv_obj_add_flag(s_context_hint_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_context_card, LV_OBJ_FLAG_HIDDEN);
+        if (s_context_notice_label != nullptr && lv_obj_is_valid(s_context_notice_label)) {
+            lv_obj_add_flag(s_context_notice_label, LV_OBJ_FLAG_HIDDEN);
+        }
         return;
     }
-    // 文字沒變不重設，避免狀態翻轉時電子紙局部刷新（R15 同款）。
-    // S8：宣稱成立顯示「已帶入…」；結束後改結束文案，不再宣稱帶入。
-    const std::string text = s_context_claim == BridgeContextClaim::kClaimed
-                                 ? ContextHintText()
-                                 : std::string(LangString_BOOK_AI_CONTEXT_ENDED_HINT);
-    if (text != lv_label_get_text(s_context_hint_label)) {
-        lv_label_set_text(s_context_hint_label, text.c_str());
+    lv_obj_remove_flag(s_context_card, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_context_card);
+    if (s_context_notice_label == nullptr || !lv_obj_is_valid(s_context_notice_label)) {
+        return;
     }
-    lv_obj_remove_flag(s_context_hint_label, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(s_context_hint_label);
+    const BridgeCardNotice notice = BridgeCardNoticeFor(s_context_claim, s_resend_failed);
+    if (notice == BridgeCardNotice::kNone) {
+        lv_obj_add_flag(s_context_notice_label, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    const char* text = notice == BridgeCardNotice::kEnded
+                           ? LangString_BOOK_AI_CONTEXT_ENDED_HINT
+                           : LangString_BOOK_AI_CONTEXT_RESEND_FAILED;
+    // 文字沒變不重設，避免狀態翻轉時電子紙局部刷新（R15 同款）。
+    if (std::strcmp(lv_label_get_text(s_context_notice_label), text) != 0) {
+        lv_label_set_text(s_context_notice_label, text);
+    }
+    lv_obj_remove_flag(s_context_notice_label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_context_notice_label);
+}
+
+// ── 脈絡重送 ──────────────────────────────────────────────────────
+// 結束狀態按住說話：先重新 POST reading-context（完整文字＋書名＋
+// person_id，既有 ReadingAiContextSubmit，Device-Id/Client-Id 雙標頭）
+// 再由新會話首輪注入。重送在 PTT 按下當下非同步送出（觸控 PRESSED／
+// BOOT 按下，早於 500ms 臂聽閾值），錄音照常開始不等待：POST 與
+// 臂聽＋說話＋ASR（約 1.7–1.9 秒）並行，正常情況下在伺服器處理
+// 首輪前就位。殘餘競態：極短話語＋POST 特別慢時，首輪可能在脈絡
+// 就位前被處理；脈絡隨後就位會留待下一個會話首輪（TTL 300 秒內）
+// 或過期，不假裝已注入——失敗時卡片下錯誤行明示。決策本體為純
+// 函式 BridgeShouldResendContext。
+
+static const std::string& ContextTextForResend() {
+    // scope_text 未超上限時 context_text 留空、直接用 scope_text。
+    return s_ctx.context_text.empty() ? s_ctx.scope_text : s_ctx.context_text;
+}
+
+static void MaybeResendContext(const char* why);
+
+static void OnResendPoll(lv_timer_t* timer) {
+    if (!s_resend_request || !s_resend_request->completed.load(std::memory_order_acquire)) {
+        return;
+    }
+    const bool ok = s_resend_request->ok;
+    const std::string sent_person = s_resend_person_id;
+    s_resend_request.reset();
+    s_resend_person_id.clear();
+    if (timer != nullptr) {
+        lv_timer_delete(timer);
+    }
+    if (s_resend_timer == timer) {
+        s_resend_timer = nullptr;
+    }
+    if (!s_ctx.reading_voice_session) {
+        return;  // 已離開閱讀會話（BridgeReset 已清狀態），結果丟棄
+    }
+    if (ok && sent_person == s_ctx.person_id) {
+        // 脈絡已就位待首輪注入：宣稱恢復、失敗／不一致清除、TTL 重算。
+        s_context_claim = BridgeContextClaim::kClaimed;
+        s_resend_failed = false;
+        s_person_mismatch = false;
+        s_context_posted_us = esp_timer_get_time();
+        ESP_LOGI(kBridgeLogTag, "context resend ok");
+    } else if (ok) {
+        // 在途期間又切換人員：這份脈絡歸屬舊人員，對新人無效，
+        // 立即為目前人員再送（不一致旗標仍立著）。
+        ESP_LOGI(kBridgeLogTag, "context resend ok for previous person, resending for current");
+        MaybeResendContext("person-switch-again");
+    } else {
+        // 明確失敗：卡片下錯誤行明示，不假裝有脈絡；使用者仍可繼續
+        // 無脈絡對話或離開，下一次按住（會話結束後）再試。
+        s_resend_failed = true;
+        ESP_LOGW(kBridgeLogTag, "context resend failed");
+    }
+    BridgeRefreshHintBand();
+}
+
+static void MaybeResendContext(const char* why) {
+    const int64_t now_us = esp_timer_get_time();
+    const bool stale = s_context_posted_us > 0 &&
+                       now_us - s_context_posted_us > kBridgeContextStaleSec * 1000000LL;
+    if (!BridgeShouldResendContext(s_ctx.reading_voice_session, BridgeOverlayIsOpen(),
+                                   s_context_claim, s_resend_failed, s_person_mismatch, stale,
+                                   s_first_turn_started, s_resend_request != nullptr,
+                                   !ContextTextForResend().empty())) {
+        return;
+    }
+    ReadingAiRequest request =
+        ReadingAiContextSubmit(ContextTextForResend(), s_ctx.book_title, s_ctx.person_id);
+    if (!request) {
+        // 未設定／忙碌／參數無效：同重送失敗明示，不靜默假裝有脈絡。
+        s_resend_failed = true;
+        ESP_LOGW(kBridgeLogTag, "context resend submit failed (%s)", why);
+        BridgeRefreshHintBand();
+        return;
+    }
+    s_resend_request = std::move(request);
+    s_resend_person_id = s_ctx.person_id;
+    s_resend_timer = lv_timer_create(OnResendPoll, 200, nullptr);
+    if (s_resend_timer == nullptr) {
+        // 無 poll timer 就收不到結果：丟棄請求並明示失敗（POST 本身
+        // 可能仍在伺服器端就位，宣稱不因此恢復，下次按住再送覆蓋）。
+        s_resend_request.reset();
+        s_resend_person_id.clear();
+        s_resend_failed = true;
+        ESP_LOGW(kBridgeLogTag, "context resend poll timer create failed");
+        BridgeRefreshHintBand();
+        return;
+    }
+    ESP_LOGI(kBridgeLogTag, "context resend submitted (%s)", why);
+}
+
+void BridgeOnPttPressDown() {
+    MaybeResendContext("ptt-press");
+}
+
+void BridgeOnPersonResolved(const std::string& person_id) {
+    if (!s_ctx.reading_voice_session || person_id == s_ctx.person_id) {
+        return;
+    }
+    // 人員不一致：脈絡鍵含 person_id，舊脈絡注入不到新人員首輪。
+    // 更新歸屬並立即重送（切換已重建會話、首輪未開始；入口選人
+    // 同理，會話剛啟動）。失敗顯示錯誤行，下一次按住再試。
+    ESP_LOGI(kBridgeLogTag, "person changed during reading session, resending context");
+    s_ctx.person_id = person_id;
+    s_person_mismatch = true;
+    s_first_turn_started = false;
+    MaybeResendContext("person-switch");
+    BridgeRefreshHintBand();
 }
 
 void BridgeRefreshHintBand() {
     // 指示帶共用刷新時機（PTT 同步點＋〔回對話追問〕跳回＋待機喚醒）；
-    // 先刷指示行（宣稱狀態機在該刷新內推進）。
-    BridgeRefreshContextHint();
-    // 問候功能區塊顯隱與指示帶同一同步點（Abel 2026-12-13 定案）：
-    // 閱讀會話隱藏三塊、結束文案期間維持隱藏、新對話／回一般對話恢復。
-    // 放在指示行刷新之後：宣稱狀態機（kEndedIdle→kGone）在該刷新內
-    // 推進，區塊恢復與指示行收掉同一次同步完成，不晚一拍。
+    // 先刷脈絡卡（宣稱狀態機在該刷新內推進）。
+    BridgeRefreshContextCard();
+    // 問候顯隱與脈絡卡同一同步點：閱讀會話全程隱藏問候標題區、
+    // 右側直排「長按對話」與三功能區塊，離開閱讀會話回一般對話
+    // 才恢復（旗標在 BridgeReset 歸零，刷新點在 UNLOADED 後不再
+    // 觸發；重進 Create 以 BridgeIdle*Visible 取初始值）。
+    Assistant_SetIdleGreetingVisible(BridgeIdleGreetingVisible());
     Assistant_SetIdleFeaturesVisible(BridgeIdleFeaturesVisible());
     // S10：裝置狀態翻轉（播音結束等）同步〔看全文〕／〔看目前內容〕文案。
     BridgeRefreshFullTextButton();
