@@ -6,6 +6,9 @@ struct EpdChangeAnalysis {
     int changed;              // 变化像素数
     bool binary;              // 前后帧均为黑白，供动画路径判断
     bool writes_gray;         // 至少一个变化像素的目标值为中间灰阶
+    // 变化像素的物理坐标包围盒（含端点，x 以字节对齐、至多外扩 1px）；
+    // 无变化时 min > max。供状态列局部更新判定使用。
+    int min_x, min_y, max_x, max_y;
 };
 static inline __attribute__((always_inline)) uint32_t EpdNonzeroNibbles(uint32_t value) {
     return (value | (value >> 1) | (value >> 2) | (value >> 3)) & 0x11111111u;
@@ -15,40 +18,109 @@ static inline __attribute__((always_inline)) uint32_t EpdGrayNibbles(uint32_t va
 }
 // 每四字节包含八个像素，每个变化的半字节只计数一次。
 // 尚未确定灰度状态时，相同的数据字仍需检查是否含灰度。
+// width/height 为面板物理像素尺寸，行宽 width/2 字节。
 [[maybe_unused]] static __attribute__((noinline, optimize("O3"))) EpdChangeAnalysis
-EpdAnalyzeChanges(const uint8_t* old, const uint8_t* target, size_t bytes) {
-    EpdChangeAnalysis result{0, true, false};
-    size_t i = 0;
-    if (((reinterpret_cast<uintptr_t>(old) | reinterpret_cast<uintptr_t>(target)) & 3) == 0) {
-        typedef uint32_t AliasWord __attribute__((may_alias));
-        const auto* a = reinterpret_cast<const AliasWord*>(old);
-        const auto* b = reinterpret_cast<const AliasWord*>(target);
-        for (; i + 4 <= bytes; i += 4) {
-            const uint32_t av = a[i / 4], bv = b[i / 4], delta = av ^ bv;
-            if (!delta && (!result.binary || av == 0 || av == 0xffffffffu)) {
-                continue;
+EpdAnalyzeChanges(const uint8_t* old, const uint8_t* target, int width, int height) {
+    EpdChangeAnalysis result{0, true, false, width, height, -1, -1};
+    const int row_bytes = width / 2;
+    const bool aligned = row_bytes % 4 == 0 &&
+                         ((reinterpret_cast<uintptr_t>(old) | reinterpret_cast<uintptr_t>(target)) & 3) == 0;
+    typedef uint32_t AliasWord __attribute__((may_alias));
+    for (int y = 0; y < height; ++y) {
+        const uint8_t* old_row = old + static_cast<size_t>(y) * row_bytes;
+        const uint8_t* target_row = target + static_cast<size_t>(y) * row_bytes;
+        int x_byte = 0;
+        if (aligned) {
+            const auto* a = reinterpret_cast<const AliasWord*>(old_row);
+            const auto* b = reinterpret_cast<const AliasWord*>(target_row);
+            for (; x_byte + 4 <= row_bytes; x_byte += 4) {
+                const uint32_t av = a[x_byte / 4], bv = b[x_byte / 4], delta = av ^ bv;
+                if (!delta && (!result.binary || av == 0 || av == 0xffffffffu)) {
+                    continue;
+                }
+                const uint32_t changed = EpdNonzeroNibbles(delta);
+                result.changed += (changed * 0x11111111u) >> 28;
+                if (result.binary || !result.writes_gray) {
+                    const uint32_t target_gray = EpdGrayNibbles(bv);
+                    result.binary = result.binary && (target_gray | EpdGrayNibbles(av)) == 0;
+                    result.writes_gray |= (target_gray & changed) != 0;
+                }
+                if (delta) {
+                    // 包围盒以字节为粒度：首/末变化字节各含 2px。
+                    int first = x_byte, last = x_byte + 3;
+                    while (!((delta >> (8 * (first - x_byte))) & 0xffu)) {
+                        ++first;
+                    }
+                    while (!((delta >> (8 * (last - x_byte))) & 0xffu)) {
+                        --last;
+                    }
+                    if (first * 2 < result.min_x) {
+                        result.min_x = first * 2;
+                    }
+                    if (last * 2 + 1 > result.max_x) {
+                        result.max_x = last * 2 + 1;
+                    }
+                    if (y < result.min_y) {
+                        result.min_y = y;
+                    }
+                    result.max_y = y;
+                }
             }
+        }
+        // 未对齐输入及行尾不足四字节的数据按相同规则逐字节处理。
+        for (; x_byte < row_bytes; ++x_byte) {
+            const unsigned av = old_row[x_byte], bv = target_row[x_byte], delta = av ^ bv;
             const uint32_t changed = EpdNonzeroNibbles(delta);
-            result.changed += (changed * 0x11111111u) >> 28;
+            result.changed += bool(delta & 15) + bool(delta & 240);
             if (result.binary || !result.writes_gray) {
                 const uint32_t target_gray = EpdGrayNibbles(bv);
                 result.binary = result.binary && (target_gray | EpdGrayNibbles(av)) == 0;
                 result.writes_gray |= (target_gray & changed) != 0;
             }
-        }
-    }
-    // 未对齐输入及末尾不足四字节的数据按相同规则逐字节处理。
-    for (; i < bytes; ++i) {
-        const unsigned av = old[i], bv = target[i], delta = av ^ bv;
-        const uint32_t changed = EpdNonzeroNibbles(delta);
-        result.changed += bool(delta & 15) + bool(delta & 240);
-        if (result.binary || !result.writes_gray) {
-            const uint32_t target_gray = EpdGrayNibbles(bv);
-            result.binary = result.binary && (target_gray | EpdGrayNibbles(av)) == 0;
-            result.writes_gray |= (target_gray & changed) != 0;
+            if (delta) {
+                if (x_byte * 2 < result.min_x) {
+                    result.min_x = x_byte * 2;
+                }
+                if (x_byte * 2 + 1 > result.max_x) {
+                    result.max_x = x_byte * 2 + 1;
+                }
+                if (y < result.min_y) {
+                    result.min_y = y;
+                }
+                result.max_y = y;
+            }
         }
     }
     return result;
+}
+
+// 頂部狀態列（含其下方人員條）佔邏輯高度的條寬，以 397 參考高 800px 的
+// 96px 為基準按內容高縮放（同 UiSy 比例）：397 為 96px、470 為 144px。
+// 397 狀態列約 48px＋人員條 40px＝88px；470 狀態列約 64-72px＋人員條
+// 61px＝125-133px，皆在條寬內並留邊距吸收面板 inset 與 UI 平移（±20px
+// 平移超出時判定自然落回整頁推黑，屬安全方向）。取偶數配合位元組粒度包圍盒。
+static inline int EpdTopStripPx(int content_h) {
+    return ((content_h * 96 + 400) / 800) & ~1;
+}
+
+// 變化是否全落在邏輯頂部條（狀態列＋人員條）內。orient 與
+// display_orient.h 一致：0 竖屏、1 左横、2 右横、3 倒置竖屏；
+// 邏輯頂邊在物理面板上依序對應左、上下、右四邊。
+static inline bool EpdChangesWithinTopStrip(const EpdChangeAnalysis& analysis, int panel_w, int panel_h, int orient,
+                                            int strip_px) {
+    if (analysis.changed <= 0 || strip_px <= 0) {
+        return false;
+    }
+    switch (orient) {
+        case 1:  // 左横：邏輯頂邊為物理上邊
+            return analysis.max_y < strip_px;
+        case 2:  // 右横：邏輯頂邊為物理下邊
+            return analysis.min_y >= panel_h - strip_px;
+        case 3:  // 倒置竖屏：邏輯頂邊為物理右邊
+            return analysis.min_x >= panel_w - strip_px;
+        default:  // 竖屏：邏輯頂邊為物理左邊
+            return analysis.max_x < strip_px;
+    }
 }
 
 // 推白只反转分带顺序，不旋转目标像素；方向值与 display_orient.h 一致。

@@ -48,6 +48,9 @@ struct EpdRefreshGrayRefresh {
     bool reuse_change_analysis = false;  // 复用物理基准未变化时已有的模式判断
     bool* deferred_by_navigation = nullptr; // 仅普通补充帧可在更新物理基准前撤回
     uint32_t navigation_at_dequeue = 0; // 检查已被目标页提交清除的导航请求
+    // 變化全在頂部狀態列（含人員條）內：省略整頁推黑，靠 dirty 行列
+    // 遮罩局部更新，避免時鐘每分鐘跳字整頁脈衝。由 Worker 依包圍盒判定。
+    bool top_strip_only = false;
 };
 
 static uint8_t *render_fb, *pending_fb, *effect_fb;
@@ -251,7 +254,7 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
     // 未执行中间刷新时沿用 Worker 的分析；动画推进物理基准后重新检查。
     // DU 可从灰阶推至黑白，只有写入中间灰阶才需要 GL16。
     if (!gray.reuse_change_analysis && pattern < 0 && !cleanup && page == EpdRefreshPageDraw::None && mode == MODE_DU &&
-        EpdAnalyzeChanges(hl->back_fb, hl->front_fb, fb_bytes).writes_gray) {
+        EpdAnalyzeChanges(hl->back_fb, hl->front_fb, epd_width(), epd_height()).writes_gray) {
         mode = MODE_GL16;
     }
     const bool complete_waveform = full || state_unknown || (clean && mode == MODE_GC16);
@@ -365,7 +368,12 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
             }
         } else if (!cleanup && pattern < 0 && (mode == MODE_DU || mode == MODE_GL16)) {
             // 普通 DU/GL 同次刷新覆盖整页纯黑目标，避免差分行列筛选漏掉补黑。
-            result = epd_hl_update_screen(hl, static_cast<EpdDrawMode>(mode | MODE_EQUALIZE_BLACK), 25);
+            // 例外：變化全在頂部狀態列（含人員條）內時省略整頁推黑——
+            // 不帶 MODE_EQUALIZE_BLACK 時驅動以 dirty 行列遮罩只驅動變化
+            // 區域，時鐘跳字/Wi-Fi 圖示不再整頁脈衝；狀態列外黑字靠
+            // 週期 GC16 與下一個一般幀的推黑維持（partials 累計不變）。
+            result = epd_hl_update_screen(
+                hl, static_cast<EpdDrawMode>(mode | (gray.top_strip_only ? 0 : MODE_EQUALIZE_BLACK)), 25);
         } else if (full || mode == MODE_GC16 || pattern >= 0) {
             // Diagnostic patterns intentionally exercise their requested
             // waveform, including equal-value conditioning, like full draws.
@@ -680,7 +688,7 @@ static void Worker(void*) {
             const bool clean_reveal = (full_gc || startup_frame) &&
                                       screen_effect.load() == static_cast<int>(EpdEffect::Wipe);
             const auto preparation = clean_reveal ? FullRefreshBeforeFrame(hl) : EPD_DRAW_SUCCESS;
-            const auto analysis = EpdAnalyzeChanges(hl->back_fb, hl->front_fb, fb_bytes);
+            const auto analysis = EpdAnalyzeChanges(hl->back_fb, hl->front_fb, epd_width(), epd_height());
             const int changed = analysis.changed;
             const bool binary_pages = analysis.binary;
             const int partials_before = partials.load();
@@ -737,13 +745,23 @@ static void Worker(void*) {
             const bool can_defer = details && !screen_change && !full && !full_gc && !startup_frame && !light &&
                                    !turn && !scrolling && !scroll_settle && !equalize_black && !state_unknown &&
                                    !panel_powered && pattern < 0;
+            // 頂部狀態列專屬幀（時鐘跳字、Wi-Fi/電量圖示、人員條）省略
+            // 整頁推黑；切頁、翻頁、串流、捲動與明確推黑請求維持原行為，
+            // 範圍外任一像素變化亦然（包圍盒判定）。promote 的 GC16 與
+            // 升級卡片延後邏輯不受影響，partials 累計照舊。
+            const bool top_strip_only =
+                !promote && !combined && !clean_reveal && !screen_change && !full_gc && !startup_frame && !turn &&
+                !stream && !scrolling && !scroll_settle && !equalize_black && pattern < 0 &&
+                EpdChangesWithinTopStrip(analysis, epd_width(), epd_height(), orient,
+                                         EpdTopStripPx(DISPLAY_CONTENT_H));
             const auto result = preparation != EPD_DRAW_SUCCESS
                                     ? preparation
                                     : (!combined && (changed || promote || reset_gray || screen_change || turn ||
                                                      scroll_settle || equalize_black)
                                            ? Draw(hl, mode, promote, reset_gray, false, EpdRefreshPageDraw::None,
                                                   orient, {reader_aa, updates.load() == draws_before,
-                                                           can_defer ? &deferred : nullptr, navigation_at_dequeue})
+                                                           can_defer ? &deferred : nullptr, navigation_at_dequeue,
+                                                           top_strip_only})
                                            : EPD_DRAW_SUCCESS);
             if (deferred) {
                 // 保留序号与目标缓冲供切页提交覆盖；导航若被撤销则仍可处理旧页补充帧。
@@ -759,10 +777,12 @@ static void Worker(void*) {
             if (updates.load() != draws_before || result != EPD_DRAW_SUCCESS) {
                 ESP_LOGD(TAG,
                          "route seq=%u merged=%u screen=%d full_gc=%d turn=%d stream=%d scroll=%d settle=%d "
-                         "changed=%d binary=%d writes_gray=%d promote=%d combined=%d equalize=%d partials=%d",
+                         "changed=%d binary=%d writes_gray=%d promote=%d combined=%d equalize=%d top_strip=%d "
+                         "bbox=%d,%d-%d,%d partials=%d",
                          (unsigned)sequence, (unsigned)(sequence - consumed - 1), screen_change, full_gc, turn, stream,
                          scrolling, scroll_settle, changed, binary_pages, analysis.writes_gray, promote, combined,
-                         equalize_black, partials_before);
+                         equalize_black, top_strip_only, analysis.min_x, analysis.min_y, analysis.max_x,
+                         analysis.max_y, partials_before);
             }
             const int actual_mode = updates.load() != draws_before ? last_mode.load() : 0;
             if (result == EPD_DRAW_SUCCESS) {

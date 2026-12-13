@@ -1,20 +1,31 @@
 #include <font_awesome.h>
 #include "network_status.h"
+#include "network_signal.h"
 #include "assets/lang_config.h"
 
 const char* UiNetworkIcon(const NetworkStatus& status) {
+    // Wi-Fi 等級遲滯狀態：狀態列圖示為全域單一顯示，僅 UI 任務呼叫。
+    // 非 Ready（斷線/掃描/連線中/配網）或切換介質時重置，重連即時顯示。
+    static WifiSignalHysteresis wifi_hysteresis;
     if (status.kind == NetworkKind::Wifi) {
         if (status.phase == NetworkPhase::Provisioning) {
+            WifiSignalHysteresisReset(wifi_hysteresis);
             return FONT_AWESOME_WIFI;
         }
         if (status.phase != NetworkPhase::Ready) {
+            WifiSignalHysteresisReset(wifi_hysteresis);
             return FONT_AWESOME_PLANE;
         }
-        if (status.signal >= -60) {
-            return FONT_AWESOME_WIFI;
+        switch (WifiSignalLevelStep(wifi_hysteresis, status.signal)) {
+            case WifiSignalLevel::Strong:
+                return FONT_AWESOME_WIFI;
+            case WifiSignalLevel::Fair:
+                return FONT_AWESOME_WIFI_FAIR;
+            default:
+                return FONT_AWESOME_WIFI_WEAK;
         }
-        return status.signal >= -70 ? FONT_AWESOME_WIFI_FAIR : FONT_AWESOME_WIFI_WEAK;
     }
+    WifiSignalHysteresisReset(wifi_hysteresis);
     if (status.phase != NetworkPhase::Ready) {
         return FONT_AWESOME_PLANE;
     }
