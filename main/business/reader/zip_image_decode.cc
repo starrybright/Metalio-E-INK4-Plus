@@ -2,6 +2,7 @@
 #include <cstring>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <memory>
 #include "zip_image_decode.h"
 #include "infra/image/image_stream.h"
 
@@ -24,21 +25,34 @@ static bool AbortRequested(const std::atomic<bool>* abort) {
     return abort != nullptr && abort->load(std::memory_order_relaxed);
 }
 
+// TJpgDec 輸入緩衝固定 512B，逐次 fread 會把 SD 讀取切成 sector 粒度；
+// 這層以 16KB 大塊補充、逐小塊供應，CRC 仍在 EntryStreamRead 內對大塊計算。
+struct BufferedZipInput {
+    ZipReader* zip = nullptr;
+    uint8_t buffer[16 * 1024];
+    size_t pos = 0;
+    size_t len = 0;
+};
+
 static size_t ReadZipImage(void* context, uint8_t* bytes, size_t count) {
-    auto& zip = *static_cast<ZipReader*>(context);
-    if (bytes) {
-        return zip.EntryStreamRead(bytes, count);
-    }
-    uint8_t discard[64];
-    size_t consumed = 0;
-    while (consumed < count) {
-        const size_t got = zip.EntryStreamRead(discard, std::min(count - consumed, sizeof(discard)));
-        if (!got) {
-            break;
+    auto& input = *static_cast<BufferedZipInput*>(context);
+    size_t done = 0;
+    while (done < count) {
+        if (input.pos >= input.len) {
+            input.len = input.zip->EntryStreamRead(input.buffer, sizeof(input.buffer));
+            input.pos = 0;
+            if (input.len == 0) {
+                break;
+            }
         }
-        consumed += got;
+        const size_t take = std::min(count - done, input.len - input.pos);
+        if (bytes) {
+            std::memcpy(bytes + done, input.buffer + input.pos, take);
+        }
+        input.pos += take;
+        done += take;
     }
-    return consumed;
+    return done;
 }
 
 static bool ZipImageCancelled(void* context) {
@@ -149,8 +163,10 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
     }
 
     bool ok = false;
+    auto buffered = std::make_unique<BufferedZipInput>();
+    buffered->zip = &zip;
     if (head[0] == 0xFF && head[1] == 0xD8) {
-        ok = DecodeJpegStreamToL8({&zip, ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
+        ok = DecodeJpegStreamToL8({buffered.get(), ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
                                   const_cast<std::atomic<bool>*>(abort), error);
         if (!ok && !AbortRequested(abort)) {
             // 缓冲回退是更强的解码器（渐进式 JPEG 等）；其分类覆盖流式
@@ -164,7 +180,7 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
             }
         }
     } else if (std::memcmp(head, "\x89PNG\r\n\x1a\n", 8) == 0) {
-        ok = DecodePngStreamToL8({&zip, ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
+        ok = DecodePngStreamToL8({buffered.get(), ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
                                  const_cast<std::atomic<bool>*>(abort), error);
     } else {
         ESP_LOGW(TAG, "operation=decode_zip result=unsupported");

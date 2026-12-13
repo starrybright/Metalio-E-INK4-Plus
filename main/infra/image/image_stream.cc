@@ -132,6 +132,22 @@ static UINT JpegOutFunc(JDEC* jd, void* bitmap, JRECT* rect) {
     }
     const BYTE* src = static_cast<const BYTE*>(bitmap);
     const int rw = rect->right - rect->left + 1;
+    // 最常見的正規化頁（1368 寬、1/2 縮放）dec==out 恆等映射：
+    // 逐列直接轉灰階，免每 MCU 約 6-10 次 int64 除法（每頁約 52k MCU）。
+    // 灰階 JPEG 的 RGB 三分量相等，取 R 即恆等於加權結果。
+    if (!ctx->file && ctx->dec_w == ctx->out_w && ctx->dec_h == ctx->out_h) {
+        for (int y = rect->top; y <= rect->bottom; ++y) {
+            const BYTE* row = src + size_t(y - rect->top) * rw * 3;
+            uint8_t* target = ctx->out->pixels.data() + size_t(y) * ctx->out_w + rect->left;
+            for (int x = 0; x < rw; ++x) {
+                const BYTE* pixel = row + size_t(x) * 3;
+                target[x] = (pixel[0] == pixel[1] && pixel[1] == pixel[2])
+                                ? pixel[0]
+                                : static_cast<uint8_t>((pixel[0] * 30 + pixel[1] * 59 + pixel[2] * 11) / 100);
+            }
+        }
+        return 1;
+    }
     if (ctx->file) {
         const int top = (int64_t(rect->top) * ctx->out_h + ctx->dec_h - 1) / ctx->dec_h;
         const int bottom =
@@ -151,15 +167,15 @@ static UINT JpegOutFunc(JDEC* jd, void* bitmap, JRECT* rect) {
         return 1;
     }
     // 保留源像素正向映射的最终覆盖结果，只采样每个目标位置的最后一个源像素。
-    const int top = int64_t(rect->top) * ctx->out_h / ctx->dec_h;
-    const int bottom = (int64_t(rect->bottom) + 1) * ctx->out_h / ctx->dec_h;
-    const int left = int64_t(rect->left) * ctx->out_w / ctx->dec_w;
-    const int right = (int64_t(rect->right) + 1) * ctx->out_w / ctx->dec_w;
+    const int top = rect->top * ctx->out_h / ctx->dec_h;
+    const int bottom = (rect->bottom + 1) * ctx->out_h / ctx->dec_h;
+    const int left = rect->left * ctx->out_w / ctx->dec_w;
+    const int right = (rect->right + 1) * ctx->out_w / ctx->dec_w;
     const int x_step = ctx->dec_w / ctx->out_w;
     const int x_remainder_step = ctx->dec_w % ctx->out_w;
-    const int64_t first_x = (int64_t(left) + 1) * ctx->dec_w - 1;
+    const int first_x = (left + 1) * ctx->dec_w - 1;
     for (int y = top; y < bottom; ++y) {
-        const int sy = ((int64_t(y) + 1) * ctx->dec_h - 1) / ctx->out_h - rect->top;
+        const int sy = ((y + 1) * ctx->dec_h - 1) / ctx->out_h - rect->top;
         int sx = first_x / ctx->out_w - rect->left;
         int remainder = first_x % ctx->out_w;
         const BYTE* row = src + size_t(sy) * rw * 3;
@@ -179,7 +195,7 @@ static UINT JpegOutFunc(JDEC* jd, void* bitmap, JRECT* rect) {
 }
 
 static bool DecodeJpegInput(ImageStreamJpegCtx& ctx, int max_w, int max_h, RasterImage& out) {
-    constexpr size_t kPool = 32768;
+    constexpr size_t kPool = 16384; // 實際用量約 2-4KB，16KB 仍有 4 倍餘裕且較易落內部 RAM
     constexpr size_t kInternalPoolThreshold = kPool + kPool / 2; // 申请前内部空闲量须超过工作区的 1.5 倍
     constexpr size_t kMemoryReserve = kFirmwarePsramReserveBytes;  // 文件解码保留的 PSRAM
     constexpr size_t kOutputLimit = 8 * 1024 * 1024;    // 文件解码的工作区与结果上限
@@ -291,8 +307,8 @@ static bool DecodeJpegInput(ImageStreamJpegCtx& ctx, int max_w, int max_h, Raste
         return false;
     }
 
-    ESP_LOGI(TAG, "decode=stream jpeg %dx%d scale=1/%d -> %dx%d", ctx.src_w, ctx.src_h, 1 << scale, ctx.out_w,
-             ctx.out_h);
+    ESP_LOGI(TAG, "decode=stream jpeg %dx%d scale=1/%d -> %dx%d pool=%s", ctx.src_w, ctx.src_h, 1 << scale,
+             ctx.out_w, ctx.out_h, esp_ptr_external_ram(pool) ? "psram" : "internal");
     jr = jd_decomp(&jdec, JpegOutFunc, static_cast<BYTE>(scale));
     heap_caps_free(pool);
     if (jr != JDR_OK) {

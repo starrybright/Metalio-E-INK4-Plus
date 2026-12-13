@@ -172,6 +172,7 @@ struct BookUiState {
         };
 
         std::vector<PageImagePending> page_image_pending;
+        std::string page_image_displayed_href;  // 已上屏的整頁圖；選單開關據此免重載
         // 底栏总页旁：编排中 / 完成
         lv_timer_t* layout_hint_timer = nullptr;
         int64_t layout_hint_done_until_us = 0;

@@ -244,6 +244,7 @@ static void AsyncPageImageDone(void* user_data) {
             ESP_LOGD(TAG, "operation=page_image stage=cache_copy result=no_memory");
         }
     }
+    st.reader.page_image_displayed_href = msg->href;
     AttachPageImageToSlot(msg->slot, msg->image.release(), true);
     UiPageLifecycle::MarkDetails(msg->slot);
 }
@@ -349,6 +350,11 @@ static void PageImageWorker(void* arg) {
                 done->apply = [](ScreenUiCompletion* completion) { AsyncPageImageDone(completion); };
                 ScreenCompleteWork(done.release());
             }
+            if (!ctx->prefetch && !ctx->anchor_href.empty() && ctx->frame_w > 0 && ctx->frame_h > 0) {
+                // Prefetch permission was snapshotted at worker start; a
+                // memory demand active then must not forfeit the whole run.
+                ctx->prefetch = FirmwarePrefetchAllowed();
+            }
             if (ctx->prefetch) {
                 ctx->session->PreparePageImagePrefetch(ctx->anchor_href);
             }
@@ -371,7 +377,6 @@ static void PageImageWorker(void* arg) {
                 if (exhausted[side]) {
                     side = 1 - side;
                 }
-                ++step;
                 FirmwarePrefetchScope prefetch(frame + kFirmwarePsramReserveBytes);
                 if (!prefetch.Valid()) {
                     break;
@@ -389,6 +394,7 @@ static void PageImageWorker(void* arg) {
                 if (!ctx->session->CanPrefetchPageImage()) {
                     break;
                 }
+                ++step;  // cache hits do not consume the forward-first window
                 RasterImage image;
                 bool decoded = false;
                 const int64_t decode_start = esp_timer_get_time();

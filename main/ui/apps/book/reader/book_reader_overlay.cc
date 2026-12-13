@@ -16,10 +16,29 @@
 #include "ui/apps/book/reader/book_toc_footer.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/reader/book_reader_body.h"
+#include "ui/apps/book/reader/book_page_image.h"
 #include "ui/apps/book/settings/book_settings_sheet.h"
 #include "ui/common/drawing/adapter/epd_refresh.h"
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
+
+// 整頁圖當前頁是否已上屏（選單開關免重載的判準）
+static bool CurrentPageImageDisplayed() {
+    auto& st = Book_State();
+    if (!st.reader.session || st.reader.page_image_displayed_href.empty()) {
+        return false;
+    }
+    const auto* page = st.reader.session->CurrentPageData();
+    if (page == nullptr) {
+        return false;
+    }
+    for (const auto& item : page->items) {
+        if (item.kind == ContentKind::kImage) {
+            return item.image_href == st.reader.page_image_displayed_href;
+        }
+    }
+    return false;
+}
 
 void SetReadStatusVisible(bool visible) {
     auto& st = Book_State();
@@ -118,9 +137,15 @@ void HideReadChrome() {
             lv_obj_clean(st.settings.settings_sheet);
         st.settings.reader_sheet_cover.Reset();
         ApplyReaderPageGeometry(ReaderGeomMode::kImmersive);
-        // 打开漫画设置时已取消图片解码，关闭后恢复当前页及预取。
-        if (ReaderPageImagesHint()) {
+        if (ReaderPageImagesHint() && !CurrentPageImageDisplayed()) {
+            // Current page was still loading when the sheet opened and its
+            // decode was cancelled: rebuild to requeue it.
             RenderReaderPage();
+        } else if (ReaderPageImagesHint()) {
+            // Page already on screen: hiding the sheet only repaints the
+            // sheet area via the content-change diff. No re-render, no
+            // re-decode; just make sure prefetch is running again.
+            StartPageImageWorker();
         }
     }
 }
@@ -196,7 +221,10 @@ void ShowReadSettingsSheet(bool default_duration) {
         !st.reader.session->IsOpen()) {
         return;
     }
-    if (ReaderPageImagesHint()) {
+    if (ReaderPageImagesHint() && !CurrentPageImageDisplayed()) {
+        // Only cancel when the current page is still loading. If it is
+        // already on screen, the sheet is a pure overlay: keep the frame
+        // and let prefetch continue behind it.
         CancelPageImageLoad();
     }
     if (default_duration) {

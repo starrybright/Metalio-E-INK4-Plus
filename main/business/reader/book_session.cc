@@ -3506,11 +3506,9 @@ bool BookSession::HasCachedPageImage(const std::string& href, int max_w, int max
     ReclaimPageImagesLocked();
     auto entry = std::find_if(cached_page_images_.begin(), cached_page_images_.end(),
                               [&](const auto& e) { return e.href == href && e.max_w == max_w && e.max_h == max_h; });
-    if (entry == cached_page_images_.end()) {
-        return false;
-    }
-    std::rotate(entry, entry + 1, cached_page_images_.end());
-    return true;
+    // Peek only: rotating on a prefetch scan made +2/+3 newest and the
+    // next trim evicted the page about to be read.
+    return entry != cached_page_images_.end();
 }
 
 bool BookSession::CanPrefetchPageImage() const {
@@ -3532,12 +3530,23 @@ void BookSession::PreparePageImagePrefetch(const std::string& anchor) {
     page_image_anchor_ = anchor;
     size_t used = PageImageCacheBytesLocked();
     const size_t budget = PageImageCacheBudgetLocked(used);
-    const size_t working = size_t(std::max<int>(0, physical_w_)) * std::max<int>(0, physical_h_) * 2;
+    // Reserve one working frame, not two: at a ~4-page budget the old
+    // budget-2*frame target evicted the next page on every turn, so the
+    // prefetch lead never accumulated. Never evict the anchor page.
+    const size_t working = size_t(std::max<int>(0, physical_w_)) * std::max<int>(0, physical_h_);
     const size_t target = budget > working ? budget - working : 0;
-    while (used > target && !cached_page_images_.empty()) {
-        used -= cached_page_images_.front().image.pixels.capacity();
-        cached_page_images_.erase(cached_page_images_.begin());
+    while (used > target) {
+        auto victim = std::find_if(cached_page_images_.begin(), cached_page_images_.end(),
+                                   [&](const auto& e) { return e.href != page_image_anchor_; });
+        if (victim == cached_page_images_.end()) {
+            break;
+        }
+        used -= victim->image.pixels.capacity();
+        cached_page_images_.erase(victim);
     }
+    ESP_LOGI(TAG, "operation=page_image stage=cache_trim used=%u budget=%u entries=%u",
+             static_cast<unsigned>(used), static_cast<unsigned>(budget),
+             static_cast<unsigned>(cached_page_images_.size()));
 }
 
 void BookSession::ClearPageImageCache() {
@@ -3572,9 +3581,14 @@ void BookSession::SetCachedPageImage(const std::string& href, int max_w, int max
     if (img.pixels.capacity() > budget) {
         return;
     }
-    while (!cached_page_images_.empty() && (used > budget || !page_images_mode_)) {
-        used -= cached_page_images_.front().image.pixels.capacity();
-        cached_page_images_.erase(cached_page_images_.begin());
+    while (used > budget || !page_images_mode_) {
+        auto victim = std::find_if(cached_page_images_.begin(), cached_page_images_.end(),
+                                   [&](const auto& e) { return e.href != page_image_anchor_; });
+        if (victim == cached_page_images_.end()) {
+            break;
+        }
+        used -= victim->image.pixels.capacity();
+        cached_page_images_.erase(victim);
     }
     cached_page_images_.push_back({href, max_w, max_h, std::move(img)});
     if (reclaim_generation != FirmwareMemoryReclaimGeneration()) {

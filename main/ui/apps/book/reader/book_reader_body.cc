@@ -438,6 +438,7 @@ void RenderReaderPage() {
     } release_font;
 
     CancelPageImageLoad();
+    st.reader.page_image_displayed_href.clear();
     const Page* page = st.reader.session->CurrentPageData();
     const bool reuse_raster =
         page && !page_images && BookReaderPrefsBackground() == 0 && PageIsTextOnly(*page) &&
@@ -534,6 +535,9 @@ void RenderReaderPage() {
         if (st.reader.session->TryCopyCachedPageImage(item.image_href, item.image_w, img_h, cached) &&
             !cached.empty()) {
             auto* heap_img = new RasterImage(std::move(cached));
+            if (page_images) {
+                st.reader.page_image_displayed_href = item.image_href;
+            }
             AttachPageImageToSlot(slot, heap_img, true);
         } else {
             lv_obj_t* label = lv_label_create(slot);
