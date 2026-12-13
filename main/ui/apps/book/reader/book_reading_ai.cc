@@ -358,6 +358,10 @@ static lv_obj_t* AiButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, 
     lv_obj_set_style_opa(button, LV_OPA_50, LV_STATE_DISABLED);
     auto* label = lv_label_create(button);
     lv_label_set_text(label, text);
+    // 標籤明設 UI 字型（台北黑體 Body）：只設按鈕本體會被 read_scr
+    // 繼承來的閱讀字型蓋過，快捷鈕曾呈現宋體、與其他 UI 不一致。
+    lv_obj_set_style_text_font(label, UiFont(), 0);
+    lv_obj_set_style_text_color(label, UiColorForeground(), 0);
     lv_obj_center(label);
     // 尺寸確定後依實際字型適配標籤（放得下維持原字級，過寬縮至
     // caption），底部列標籤不再被按鈕邊框硬裁切。
@@ -747,6 +751,7 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     lv_obj_set_pos(panel, 0, 0);
     lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_font(panel, UiFont(), 0);  // 阻斷 read_scr 閱讀字型繼承
     lv_obj_set_style_pad_all(panel, UiSx(16), 0);
     lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(panel, UiSy(10), 0);
@@ -1233,9 +1238,11 @@ void BookReadingAiOpen() {
         if (session.TryCopyCachedPageImage(image_item->image_href, image_item->image_w,
                                            image_item->image_h, cached) &&
             !cached.empty()) {
-            // 高度上限對齊問題頁 flex 剩餘高（鍵盤上方扣標題／快捷／
-            // 輸入框／動作列後約 UiSy(165)），縮圖不溢出蓋住狀態列。
-            ScaleRasterToFit(cached, UiSx(320), UiSy(165), page_thumb);
+            // 先縮到版面可容納的上限（直向頁約 187×333）；實際掛載時
+            // 再依 thumb_slot 量到的寬高 fit 一次，槽位比預估矮也不裁切
+            // （舊版只縮到 UiSy(165)=250px 高就置中掛載，flex 槽位實際
+            // 僅約 140px，上下被裁、只剩中段一小條）。
+            ScaleRasterToFit(cached, UiSx(360), UiSy(220), page_thumb);
         }
     } else {
         // 第 6 項 B：選單入口直接問整頁（「問這段」已移除，問整段改靠
@@ -1324,48 +1331,53 @@ static void OpenPanel() {
     lv_obj_set_pos(panel, 0, 0);
     lv_obj_set_style_bg_color(panel, UiColorBackground(), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_font(panel, UiFont(), 0);  // 阻斷 read_scr 閱讀字型繼承
     lv_obj_set_style_pad_all(panel, UiSx(16), 0);
     lv_obj_set_style_pad_bottom(panel, UiSy(8), 0);  // 動作列貼齊鍵盤頂
     lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(panel, UiSy(10), 0);
-    auto* title = lv_label_create(panel);
-    lv_label_set_text(title, LangString_BOOK_AI_ASK);
-    lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
-    lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    // 頁面圖模式列距收緊，把高度讓給縮圖槽位。
+    lv_obj_set_style_pad_row(panel, s_page_mode ? UiSy(6) : UiSy(10), 0);
+    // 頁面圖模式不另建標題行（「問這頁 · 書名（第 N 頁）」已標明），
+    // 高度讓給縮圖；文字模式維持原標題。
+    if (!s_page_mode) {
+        auto* title = lv_label_create(panel);
+        lv_label_set_text(title, LangString_BOOK_AI_ASK);
+        lv_obj_set_style_text_font(title, UiFont(UiFontRole::TitleEmphasis), 0);
+        lv_obj_set_style_text_color(title, UiColorForeground(), 0);
+    }
     // 第 4 項：選區問答的問題頁顯示選取原文（標題下方、快捷問句列上方；
     // 整頁問答 s_has_sel_range 為 false，不顯示）。S13：摘錄 flex 吃
     // 剩餘高度（超長區塊內捲），整頁問答以 spacer 佔同位置釘底。
+    lv_obj_t* thumb_slot = nullptr;  // 頁面圖縮圖槽位（版面定版後才掛圖，見下方）
     if (!s_has_sel_range) {
-        auto* scope_label = lv_label_create(panel);  // R17：整頁問答範圍標示
-        lv_label_set_text(scope_label, LangString_BOOK_AI_ASK_PAGE);
-        lv_obj_set_style_text_font(scope_label, UiFont(UiFontRole::Emphasis), 0);
-        lv_obj_set_style_text_color(scope_label, UiColorForeground(), 0);
         if (s_page_mode) {
             // 頁面圖模式摘錄區改頁面縮圖＋書名＋第 N 頁：確認問的是
-            // 這一頁。縮圖吃 flex 剩餘高度置中，鍵盤上方版面不漂移。
+            // 這一頁。範圍標示與書名合併一行（舊版三行標題吃掉縮圖
+            // 高度）；縮圖吃 flex 剩餘高度，掛載時依槽位實際尺寸 fit。
             char page_text[32];
             std::snprintf(page_text, sizeof(page_text), LangString_BOOK_PAGE_FMT,
                           s_page_ref.page_number);
             auto* book_label = lv_label_create(panel);
-            lv_label_set_text(book_label, (s_book_title + "（" + page_text + "）").c_str());
+            lv_label_set_text(book_label,
+                              (std::string(LangString_BOOK_AI_ASK_PAGE) + " · " + s_book_title +
+                               "（" + page_text + "）")
+                                  .c_str());
             lv_label_set_long_mode(book_label, LV_LABEL_LONG_WRAP);
             lv_obj_set_width(book_label, lv_pct(100));
-            lv_obj_set_style_text_font(book_label, UiFont(), 0);
+            lv_obj_set_style_text_font(book_label, UiFont(UiFontRole::Emphasis), 0);
             lv_obj_set_style_text_color(book_label, UiColorForeground(), 0);
-            auto* thumb_slot = lv_obj_create(panel);
+            thumb_slot = lv_obj_create(panel);
             lv_obj_remove_style_all(thumb_slot);
             lv_obj_set_width(thumb_slot, lv_pct(100));
             lv_obj_set_height(thumb_slot, 0);
             lv_obj_set_flex_grow(thumb_slot, 1);
             lv_obj_clear_flag(thumb_slot, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_clear_flag(thumb_slot, LV_OBJ_FLAG_SCROLLABLE);
-            if (!s_page_thumb.empty()) {
-                // 每次建面板複製一份縮圖交給 slot（DELETE 時釋放），
-                // 靜態縮圖保留供答案頁回問題頁重建。
-                auto* heap_thumb = new RasterImage(s_page_thumb);
-                AttachPageImageToSlot(thumb_slot, heap_thumb, true);
-            }
         } else {
+            auto* scope_label = lv_label_create(panel);  // R17：整頁問答範圍標示
+            lv_label_set_text(scope_label, LangString_BOOK_AI_ASK_PAGE);
+            lv_obj_set_style_text_font(scope_label, UiFont(UiFontRole::Emphasis), 0);
+            lv_obj_set_style_text_color(scope_label, UiColorForeground(), 0);
             auto* spacer = lv_obj_create(panel);
             lv_obj_remove_style_all(spacer);
             lv_obj_set_width(spacer, lv_pct(100));
@@ -1381,7 +1393,8 @@ static void OpenPanel() {
     auto* status_row = lv_obj_create(panel);
     lv_obj_remove_style_all(status_row);
     lv_obj_set_width(status_row, lv_pct(100));
-    lv_obj_set_height(status_row, UiSy(48));
+    // 頁面圖模式狀態列收矮（單行文案），高度讓給縮圖槽位。
+    lv_obj_set_height(status_row, s_page_mode ? UiSy(34) : UiSy(48));
     lv_obj_set_flex_flow(status_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(status_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(status_row, UiSx(8), 0);
@@ -1408,7 +1421,7 @@ static void OpenPanel() {
         }
     });
     s_resend_btn = resend;
-    lv_obj_set_height(resend, UiSy(48));
+    lv_obj_set_height(resend, s_page_mode ? UiSy(34) : UiSy(48));
     // 寬度依文案量測（英文較長），下限 UiSx(150) 保持好按。
     lv_obj_set_width(resend, std::max<lv_coord_t>(
                                  UiSx(150), ScreenMeasureTextWidth(UiFont(), LangString_BOOK_AI_RESEND) +
@@ -1424,11 +1437,11 @@ static void OpenPanel() {
     s_quick_row = quick_row;
     lv_obj_remove_style_all(quick_row);
     lv_obj_set_width(quick_row, lv_pct(100));
-    lv_obj_set_height(quick_row, UiSy(52));
+    lv_obj_set_height(quick_row, s_page_mode ? UiSy(44) : UiSy(52));
     lv_obj_set_flex_flow(quick_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(quick_row, UiSx(8), 0);
     // 快捷列：文字模式解釋／翻譯（點了選目標語言）／摘要（Abel 定案 A）；
-    // 頁面圖模式改這頁在講什麼／翻譯這頁文字／解釋這格漫畫，直接送出。
+    // 頁面圖模式對應解釋這頁／翻譯這頁／摘要這頁（同文字版動詞＋這頁），直接送出。
     const auto submit_label = [](lv_event_t* event) {
         auto* label = lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(event)), 0);
         if (label != nullptr) {
@@ -1436,18 +1449,23 @@ static void OpenPanel() {
         }
     };
     auto* explain = AiButton(quick_row,
-                             s_page_mode ? LangString_BOOK_AI_PAGE_WHAT : LangString_BOOK_AI_EXPLAIN,
+                             s_page_mode ? LangString_BOOK_AI_PAGE_EXPLAIN : LangString_BOOK_AI_EXPLAIN,
                              submit_label);
     auto* translate =
         s_page_mode ? AiButton(quick_row, LangString_BOOK_AI_PAGE_TRANSLATE, submit_label)
                     : AiButton(quick_row, LangString_BOOK_AI_TRANSLATE,
                                [](lv_event_t*) { ShowTranslateLangCard(); });
     auto* summary = AiButton(quick_row,
-                             s_page_mode ? LangString_BOOK_AI_PAGE_PANEL : LangString_BOOK_AI_SUMMARY,
+                             s_page_mode ? LangString_BOOK_AI_PAGE_SUMMARY : LangString_BOOK_AI_SUMMARY,
                              submit_label);
     lv_obj_set_flex_grow(explain, 1);
     lv_obj_set_flex_grow(translate, 1);
     lv_obj_set_flex_grow(summary, 1);
+    if (s_page_mode) {  // 按鈕高同步列高，否則溢出列外
+        lv_obj_set_height(explain, UiSy(44));
+        lv_obj_set_height(translate, UiSy(44));
+        lv_obj_set_height(summary, UiSy(44));
+    }
     s_busy_btns[0] = explain;
     s_busy_btns[1] = translate;
     s_busy_btns[2] = summary;
@@ -1455,7 +1473,8 @@ static void OpenPanel() {
     auto* textarea = lv_textarea_create(panel);
     s_textarea = textarea;
     lv_obj_set_width(textarea, lv_pct(100));
-    lv_obj_set_height(textarea, UiSy(96));  // S13：讓摘錄區有約 4 行可見高
+    // S13：文字模式讓摘錄區有約 4 行可見高；頁面圖模式收矮讓縮圖放大。
+    lv_obj_set_height(textarea, s_page_mode ? UiSy(56) : UiSy(96));
     lv_textarea_set_max_length(textarea, 200);
     lv_textarea_set_placeholder_text(textarea, LangString_BOOK_AI_CUSTOM_QUESTION);
     if (!s_custom_question.empty()) {
@@ -1473,7 +1492,7 @@ static void OpenPanel() {
     auto* action_row = lv_obj_create(panel);
     lv_obj_remove_style_all(action_row);
     lv_obj_set_width(action_row, lv_pct(100));
-    lv_obj_set_height(action_row, UiSy(52));
+    lv_obj_set_height(action_row, s_page_mode ? UiSy(44) : UiSy(52));
     lv_obj_set_flex_flow(action_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(action_row, UiSx(8), 0);
     auto* send = AiButton(action_row, LangString_BOOK_AI_SEND, [](lv_event_t*) { OnCustomQuestion(); });
@@ -1485,6 +1504,10 @@ static void OpenPanel() {
     auto* close = AiButton(action_row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { ClosePanel(); });
     s_close_btn = close;
     lv_obj_set_flex_grow(send, 1);
+    if (s_page_mode) {
+        lv_obj_set_height(send, UiSy(44));
+        lv_obj_set_height(close, UiSy(44));
+    }
     if (voice != nullptr) {
         lv_obj_set_flex_grow(voice, 1);
     }
@@ -1493,6 +1516,24 @@ static void OpenPanel() {
     s_busy_btns[4] = voice;
     if (s_busy) {
         SetBusy(true, LangString_BOOK_AI_ASKING);  // 回問題頁時若仍忙碌保持禁用
+    }
+
+    // 頁面縮圖最後掛載：先強制排版量出 flex 槽位實際寬高，再把縮圖
+    // fit 進槽位（完整顯示、不裁切、置中）。舊版以預估高度縮圖後直接
+    // 置中，槽位比圖矮時上下被裁（Abel 實機：只剩中段一小條）。
+    if (thumb_slot != nullptr && !s_page_thumb.empty()) {
+        lv_obj_update_layout(panel);
+        const lv_coord_t slot_w = lv_obj_get_content_width(thumb_slot);
+        const lv_coord_t slot_h = lv_obj_get_content_height(thumb_slot);
+        RasterImage fitted;
+        if (slot_w > 0 && slot_h > 0 &&
+            ScaleRasterToFit(s_page_thumb, slot_w, slot_h, fitted) && !fitted.empty()) {
+            ESP_LOGI(TAG, "page thumb slot=%dx%d image=%dx%d", slot_w, slot_h, fitted.width,
+                     fitted.height);
+            // 每次建面板複製一份交給 slot（DELETE 時釋放），靜態縮圖
+            // 保留供答案頁回問題頁重建。
+            AttachPageImageToSlot(thumb_slot, new RasterImage(std::move(fitted)), true);
+        }
     }
 
     // 第 7 項：鍵盤改掛無 padding 全屏層（比照書架遮罩），不再掛在

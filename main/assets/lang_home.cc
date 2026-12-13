@@ -296,9 +296,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_SERVER_ERROR, "伺服器回应异常，请稍后再试", "Server error. Try again later.", "伺服器回應異常，請稍後再試") \
     X(BOOK_AI_PAGE_PROGRESS_FMT, "约 %d/%d 页", "Page %d of %d", "約 %d/%d 頁") \
     X(BOOK_AI_TEXT_TRUNCATED, "文字过长，只送出前段", "Text too long; only the first part was sent", "文字過長，只送出前段") \
-    X(BOOK_AI_PAGE_WHAT, "这页在讲什么", "What is this page about?", "這頁在講什麼") \
-    X(BOOK_AI_PAGE_TRANSLATE, "翻译这页文字", "Translate this page", "翻譯這頁文字") \
-    X(BOOK_AI_PAGE_PANEL, "解释这格漫画", "Explain this panel", "解釋這格漫畫") \
+    X(BOOK_AI_PAGE_EXPLAIN, "解释这页", "Explain this page", "解釋這頁") \
+    X(BOOK_AI_PAGE_TRANSLATE, "翻译这页", "Translate this page", "翻譯這頁") \
+    X(BOOK_AI_PAGE_SUMMARY, "摘要这页", "Summarize this page", "摘要這頁") \
     X(BOOK_AI_TIMEOUT, "连接超时，请再试一次", "Timed out. Please try again.", "連線逾時，請再試一次") \
     X(BOOK_AI_PAGE_FORMAT_UNSUPPORTED, "此页格式不支持问 AI，请经 Drive 转换后再问", "This page format can't be asked about. Convert via Drive first.", "此頁格式不支援問 AI，請經 Drive 轉換後再問") \
     X(BOOK_AI_PAGE_TOO_LARGE, "这页图片太大，请经 Drive 转换后再问", "This page image is too large. Convert via Drive first.", "這頁圖片太大，請經 Drive 轉換後再問") \
