@@ -666,9 +666,15 @@ static void Worker(void*) {
             const int partials_before = partials.load();
             // 推白模式先清理再显现；直接模式将开关机及待机目标一次上屏。
             // 小范围状态更新同样累计局刷次数，避免长期刷新却无法触发清屏。
+            // 升級卡片（確認框／進度頁）顯示期間延後週期清殘影全刷，避免剛好
+            // 落在開啟或交接那一幀把部分更新變成整面閃爍；計數保留不歸零，
+            // 卡片結束（取消／失敗退回）後下一個有變化的 commit 立即補清。
+            // 延後有界：確認框有逾時、進度頁以升級結束或失敗收尾；強制全刷
+            // （full／profile_full／state_unknown）不受此延後影響。
+            const bool ota_card_active = OtaConfirmDialog::IsActive() || OtaUpgradeScreen::IsActive();
             bool promote = !clean_reveal && (profile_full || full || state_unknown ||
                                              (pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
-                                              partials.load() >= full_refresh_count.load()));
+                                              partials.load() >= full_refresh_count.load() && !ota_card_active));
             const auto page_effect = static_cast<EpdEffect>(
                 screen_change ? screen_effect.load() : (pattern < 0 ? reader_effect.load() : effect.load()));
             const bool direct_screen = screen_change && page_effect == EpdEffect::None;

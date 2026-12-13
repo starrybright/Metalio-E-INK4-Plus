@@ -107,7 +107,10 @@ static bool LvAsyncCallLocked(lv_async_cb_t cb, void* user_data) {
     return ok;
 }
 
-static void TeardownUi() {
+// full_refresh=true 用於關閉回底層頁面（整張 backdrop 消失、差異範圍大，
+// 全刷清殘影）；交接拆除與開啟前清理傳 false，backdrop 與底層不變，
+// 只讓差分更新動中間卡片範圍（部分更新試點）。
+static void TeardownUi(bool full_refresh = true) {
     if (s_power_held) {
         PowerPolicy::GetInstance().Release(PowerNeed::OtaDownload);
         s_power_held = false;
@@ -118,8 +121,10 @@ static void TeardownUi() {
     s_ui_alive.store(false, std::memory_order_release);
     if (root != nullptr && lv_obj_is_valid(root)) {
         lv_obj_delete(root);
-        if (auto* adapter = LVAdapterDisplay::Instance()) {
-            adapter->RequestFullOnNextCommit();
+        if (full_refresh) {
+            if (auto* adapter = LVAdapterDisplay::Instance()) {
+                adapter->RequestFullOnNextCommit();
+            }
         }
     }
 }
@@ -205,7 +210,8 @@ static lv_obj_t* MakeButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb
 }
 
 void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mode mode, int auto_seconds = 0) {
-    TeardownUi();
+    // 開啟前清理殘留 root 不強制全刷，避免全刷混入開啟那一幀。
+    TeardownUi(false);
 
     if (StandbyPresentation::IsActive()) {
         StandbyPresentation::ExitEpdSleep();
@@ -305,9 +311,8 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
 
     lv_obj_update_layout(root);
     lv_obj_center(card);
-    if (auto* adapter = LVAdapterDisplay::Instance()) {
-        adapter->RequestFullOnNextCommit();
-    }
+    // 開啟不強制全刷（部分更新試點）：全屏 invalidate 確保舊畫面範圍都被
+    // 重繪進 framebuffer，面板端差分只驅動變了的像素（backdrop＋卡片）。
     lv_obj_invalidate(root);
     PowerPolicy::GetInstance().Acquire(PowerNeed::OtaDownload);
     s_power_held = true;
@@ -505,7 +510,9 @@ void OtaConfirmDialog::CompleteHandoff() {
     // 兩者在同一 LVGL callback 內交接，下一次 flush 只會畫進度頁。
     // 世代推進使任何遲到的確認框建頁失效。
     s_gen.fetch_add(1, std::memory_order_acq_rel);
-    TeardownUi();
+    // 交接拆除不強制全刷（部分更新試點）：兩框共用同一 backdrop，
+    // 差分只動中間卡片範圍；舊卡片範圍由 delete 的 invalidate 涵蓋。
+    TeardownUi(false);
     s_input_locked.store(false, std::memory_order_release);
     ESP_LOGI(TAG, "upgrade handoff complete: progress screen in foreground");
 }
