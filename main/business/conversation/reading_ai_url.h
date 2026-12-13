@@ -35,3 +35,13 @@ inline std::string ReadingAiTextUrl(const std::string& base) {
 inline std::string ReadingAiContextUrl(const std::string& base) {
     return base.empty() ? base : base + "/reading-context";
 }
+
+/**
+ * @brief 頁面圖整頁問答位址（POST multipart question+file）；基底為空時回傳空字串。
+ *
+ * 與相機 vision 同一端點（/mcp/vision/explain），但位址由自架基底
+ * 推導，不依賴語音會話下發的 vision 設定——閱讀選單入口不在會話內。
+ */
+inline std::string ReadingAiVisionUrl(const std::string& base) {
+    return base.empty() ? base : base + "/vision/explain";
+}

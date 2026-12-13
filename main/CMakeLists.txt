@@ -475,6 +475,7 @@ idf_component_register(
         "infra/image/jpeg/jpeg_memory.cc"
 
         "business/conversation/vision/camera_vision.cc"
+        "business/conversation/vision/vision_http.cc"
 
         "ui/apps/checklist/checklist_screen.cc"
         "boards/common/audio/audio_codec.cc"

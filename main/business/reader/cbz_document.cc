@@ -75,3 +75,18 @@ bool CbzDocument::DecodeCoverImageToL8(int max_w, int max_h, RasterImage& out,
     }
     return DecodeItemImageToL8(pages_.front().c_str(), max_w, max_h, out, abort);
 }
+
+bool CbzDocument::LoadEntryBytes(const char* href, std::vector<uint8_t>& out, size_t max_bytes) {
+    out.clear();
+    if (href == nullptr || href[0] == '\0') {
+        return false;
+    }
+    return zip_.ReadEntry(href, out, max_bytes);
+}
+
+bool CbzDocument::GetEntrySize(const char* href, size_t* size) {
+    if (href == nullptr || href[0] == '\0' || size == nullptr) {
+        return false;
+    }
+    return zip_.GetUncompressedSize(href, size);
+}

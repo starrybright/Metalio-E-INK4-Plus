@@ -41,6 +41,9 @@ public:
     bool StreamChapterBlocks(int page_index, const ContentBlockSink& sink);
     bool DecodeItemImageToL8(const char* href, int max_w, int max_h, RasterImage& out,
                              const std::atomic<bool>* abort = nullptr, ImageDecodeError* error = nullptr);
+    // 整頁問 AI：讀當前頁條目原始 bytes（不解碼）；max_bytes 為讀入上限。
+    bool LoadEntryBytes(const char* href, std::vector<uint8_t>& out, size_t max_bytes);
+    bool GetEntrySize(const char* href, size_t* size);
     bool DecodeCoverImageToL8(int max_w, int max_h, RasterImage& out,
                               const std::atomic<bool>* abort = nullptr);
     BookReadError Error() const {

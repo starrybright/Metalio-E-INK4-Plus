@@ -2387,8 +2387,10 @@ static void BuildSheetDuration(lv_obj_t* body) {
     if (!ready) {
         lv_obj_add_state(slider, LV_STATE_DISABLED);
     }
-    // 問 AI：整頁／整段問答入口（P1）。頁面圖無文字層，隱藏入口。
-    if (!comic) {
+    // 問 AI：整頁／整段問答入口（P1）。頁面圖模式改整頁圖問答
+    // （當前頁圖片直送 vision 端點），入口同樣顯示；選取／備註
+    // 入口在頁面圖模式維持隱藏。
+    {
         auto* ask_ai = SheetButton(body, LangString_BOOK_AI_ASK, width, ReadingAskAiRowHeight(), OnAskAi, 0, false,
                                    UiSx(8));
         lv_obj_set_style_text_font(lv_obj_get_child(ask_ai, 0), Book_ItemFont(), 0);
@@ -2693,9 +2695,8 @@ void ResizeReadingBottomSheet() {
     const bool full = st.settings.reader_tab == 0 || st.settings.reader_tab == 2;
     const int header_h = ReadingSheetTabHeaderHeight();
     const int nav_h = ReadingSheetNavReserve();
-    const bool comic = st.reader.session && st.reader.session->IsPageImagesMode();
     int desired = compact ? ReadingSummaryHeight() + ReadingProgressControlsHeight() +
-                                (comic ? 0 : ReadingAskAiRowHeight()) +
+                                ReadingAskAiRowHeight() +
                                 2 * ReadingSheetBodyPadding() + nav_h + 2 * kReadingCardBorderWidth
                   : full  ? LV_VER_RES
                   : st.settings.reader_tab == 3

@@ -6,6 +6,7 @@
 #include <vector>
 #include <esp_log.h>
 #include <lvgl.h>
+#include "assets/lang_config.h"  // LangString_BOOK_PAGE_LOAD_FAILED
 #include "assets/lang_reader.h"
 #include "business/conversation/conversation_presentation.h"
 #include "business/conversation/person_store.h"
@@ -17,7 +18,9 @@
 #include "ui/apps/book/book_font_runtime.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
+#include "infra/image/image_decode.h"  // ScaleRasterToFit（頁面縮圖）
 #include "ui/apps/book/reader/book_note_editor.h"
+#include "ui/apps/book/reader/book_page_image.h"  // AttachPageImageToSlot（頁面縮圖）
 #include "ui/apps/book/reader/book_reader_overlay.h"
 #include "ui/apps/book/reader/book_selection_ui.h"  // S4：關面板恢復選取
 #include "ui/apps/book/reader/book_voice_bridge.h"
@@ -65,6 +68,16 @@ static lv_obj_t* s_close_btn = nullptr;     // 問題頁〔關閉〕鈕（語音
 static bool s_voice_handoff_pending = false;  // 語音交接中：保留傳輸中面板等對話介面
 static lv_timer_t* s_voice_handoff_timer = nullptr;  // 交接看門（導覽被取消時解鎖）
 static int s_voice_handoff_ticks = 0;
+static bool s_page_mode = false;  // 頁面圖整頁問（當前頁圖片直送 vision，無文字層）
+static ReadingAiPageRef s_page_ref;  // 頁面圖參照（書路徑／格式／條目／全書頁序）
+static RasterImage s_page_thumb;  // 問題頁頁面縮圖（L8 快取幀縮小，面板重建時複製）
+
+static void ResetPageMode() {
+    s_page_mode = false;
+    s_page_ref = ReadingAiPageRef{};
+    s_page_thumb.Reset();
+    std::vector<uint8_t>().swap(s_page_thumb.pixels);
+}
 
 static void OpenPanel();
 static void SubmitTextAsk(const std::string& question);  // S12：重送鈕回呼用
@@ -131,6 +144,7 @@ static void ClosePanel(bool restore_selection = true, bool force_handoff = false
     s_custom_question.clear();
     s_last_question.clear();
     s_saved_answer.clear();
+    ResetPageMode();
     if (restore_selection) {
         // S4：同書同頁才恢復選取（編輯器入口／整頁問無暫存，no-op；
         // 編輯器還在下方時暫存不存在，不會在編輯器上冒出選取列）。
@@ -267,6 +281,7 @@ static void ClearStalePanel() {
         s_last_answer.clear();
         s_on_answer_page = false;
         s_custom_question.clear();
+        ResetPageMode();
     } else if (s_panel == nullptr && s_keyboard_layer != nullptr) {
         // 第 7 項：面板已不在、鍵盤層孤兒（例如上輪異常路徑），一併清掉。
         DeleteKeyboardLayer();
@@ -553,6 +568,14 @@ static const char* ErrorText(ReadingAiError error) {
             return LangString_BOOK_AI_NO_ANSWER;
         case ReadingAiError::kServer:
             return LangString_BOOK_AI_SERVER_ERROR;  // R14：不誤導使用者查自己的網路
+        case ReadingAiError::kTimeout:
+            return LangString_BOOK_AI_TIMEOUT;
+        case ReadingAiError::kPageUnsupported:
+            return LangString_BOOK_AI_PAGE_FORMAT_UNSUPPORTED;
+        case ReadingAiError::kPageTooLarge:
+            return LangString_BOOK_AI_PAGE_TOO_LARGE;
+        case ReadingAiError::kPageLoadFailed:
+            return LangString_BOOK_PAGE_LOAD_FAILED;
         case ReadingAiError::kNetwork:
         case ReadingAiError::kNone:
         default:
@@ -737,6 +760,19 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
         lv_label_set_text(scope_label, LangString_BOOK_AI_ASK_PAGE);
         lv_obj_set_style_text_font(scope_label, UiFont(UiFontRole::Emphasis), 0);
         lv_obj_set_style_text_color(scope_label, UiColorForeground(), 0);
+        if (s_page_mode) {
+            // 頁面圖答案頁標明書名與頁碼（問題頁縮圖不在答案頁重複）。
+            char page_text[32];
+            std::snprintf(page_text, sizeof(page_text), LangString_BOOK_PAGE_FMT,
+                          s_page_ref.page_number);
+            auto* book_label = lv_label_create(panel);
+            lv_label_set_text(book_label,
+                              (s_book_title + "（" + page_text + "）").c_str());
+            lv_label_set_long_mode(book_label, LV_LABEL_LONG_WRAP);
+            lv_obj_set_width(book_label, lv_pct(100));
+            lv_obj_set_style_text_font(book_label, UiFont(), 0);
+            lv_obj_set_style_text_color(book_label, UiColorForeground(), 0);
+        }
     }
     // R5：答案頁回顯問題（比照語音覆蓋頁「你的問題」單行截斷），
     // 連問兩題分得清哪個答案對哪個問題（翻譯含目標語言）。
@@ -1085,7 +1121,7 @@ static void SubmitTextAsk(const std::string& question) {
         ScreenShowToast(LangString_BOOK_AI_ASKING_WAIT);  // R4：重按有回應，不無聲忽略
         return;
     }
-    if (s_scope_text.empty()) {
+    if (!s_page_mode && s_scope_text.empty()) {
         return;
     }
     s_last_question = question;  // R5：答案頁回顯用
@@ -1094,17 +1130,23 @@ static void SubmitTextAsk(const std::string& question) {
         ShowAskError(LangString_BOOK_AI_NOT_CONFIGURED);
         return;
     }
-    auto request = ReadingAiAskSubmit(question, s_scope_text, s_book_title, s_person_id);
+    // 頁面圖模式：當前頁圖片直送 vision 端點（背景讀條目＋上傳，
+    // 逾時 60 秒）；文字模式照舊走 text explain。
+    auto request = s_page_mode ? ReadingAiPageAskSubmit(question, s_page_ref, s_book_title, s_person_id)
+                               : ReadingAiAskSubmit(question, s_scope_text, s_book_title, s_person_id);
     if (!SubmitJob(std::move(request), false)) {
         return;
     }
-    if (s_scope_text.size() > 8000) {
+    if (!s_page_mode && s_scope_text.size() > 8000) {
         ScreenShowToast(LangString_BOOK_AI_TEXT_TRUNCATED);  // R18：截斷要告知
     }
     SetBusy(true, LangString_BOOK_AI_ASKING);
 }
 
 static void SubmitVoiceAsk() {
+    if (s_page_mode) {
+        return;  // 頁面圖模式第一版不做語音問（按鈕已隱藏，此為縱深防禦）
+    }
     if (s_busy) {
         ScreenShowToast(LangString_BOOK_AI_ASKING_WAIT);
         return;
@@ -1153,26 +1195,64 @@ void BookReadingAiOpen() {
         !lv_obj_is_valid(st.reader.read_scr)) {
         return;
     }
-    const Page* page = st.reader.session->CurrentPageData();
+    auto& session = *st.reader.session;
+    const Page* page = session.CurrentPageData();
     if (page == nullptr) {
-        ScreenShowToast(LangString_BOOK_AI_NO_TEXT);
+        ScreenShowToast(session.IsPageImagesMode() ? LangString_BOOK_PAGE_LOAD_FAILED
+                                                   : LangString_BOOK_AI_NO_TEXT);
         return;
     }
-    // 第 6 項 B：選單入口直接問整頁（「問這段」已移除，問整段改靠
-    // 長按選取擴到整段）。
+    // 頁面圖模式（CBZ／整頁圖 EPUB）：無文字層，改整頁圖問答——
+    // 記下當前頁圖片條目參照，送出時背景讀原始條目直送 vision。
+    const bool page_mode = session.IsPageImagesMode();
+    ReadingAiPageRef page_ref;
+    RasterImage page_thumb;
     std::string page_text;
-    for (const auto& item : page->items) {
-        if (item.kind != ContentKind::kText || item.text.empty()) {
-            continue;
+    if (page_mode) {
+        const PageItem* image_item = nullptr;
+        for (const auto& item : page->items) {
+            if (item.kind == ContentKind::kImage && !item.image_href.empty()) {
+                image_item = &item;
+                break;
+            }
         }
-        if (!page_text.empty()) {
-            page_text += "\n";
+        if (image_item == nullptr) {
+            ScreenShowToast(LangString_BOOK_AI_PAGE_FORMAT_UNSUPPORTED);
+            return;
         }
-        page_text += item.text;
-    }
-    if (page_text.empty()) {
-        ScreenShowToast(LangString_BOOK_AI_NO_TEXT);
-        return;
+        page_ref.book_path = session.Info().path;
+        page_ref.format = static_cast<int>(session.Info().format);
+        page_ref.href = image_item->image_href;
+        page_ref.page_number =
+            BookComputeFooterPages(true, session.ChapterIndex(), session.ChapterCount(),
+                                   session.CurrentPage(), session.PageCount())
+                .current;
+        // 問題頁縮圖：L8 快取幀（當前頁已解碼顯示）縮小複製；
+        // 快取未命中就不顯示縮圖，不為縮圖再解碼一次。
+        RasterImage cached;
+        if (session.TryCopyCachedPageImage(image_item->image_href, image_item->image_w,
+                                           image_item->image_h, cached) &&
+            !cached.empty()) {
+            // 高度上限對齊問題頁 flex 剩餘高（鍵盤上方扣標題／快捷／
+            // 輸入框／動作列後約 UiSy(165)），縮圖不溢出蓋住狀態列。
+            ScaleRasterToFit(cached, UiSx(320), UiSy(165), page_thumb);
+        }
+    } else {
+        // 第 6 項 B：選單入口直接問整頁（「問這段」已移除，問整段改靠
+        // 長按選取擴到整段）。
+        for (const auto& item : page->items) {
+            if (item.kind != ContentKind::kText || item.text.empty()) {
+                continue;
+            }
+            if (!page_text.empty()) {
+                page_text += "\n";
+            }
+            page_text += item.text;
+        }
+        if (page_text.empty()) {
+            ScreenShowToast(LangString_BOOK_AI_NO_TEXT);
+            return;
+        }
     }
     HideReadChrome();
     s_busy = false;
@@ -1188,8 +1268,12 @@ void BookReadingAiOpen() {
     // 刪樹、下一輪整頁問可能誤帶殘留選取而誤顯示原文行。
     s_has_sel_range = false;
     s_sel_range = BookSourceRange{};
+    ResetPageMode();
+    s_page_mode = page_mode;
+    s_page_ref = std::move(page_ref);
+    s_page_thumb = std::move(page_thumb);
     s_scope_text = page_text;
-    s_book_title = st.reader.session->Info().title;
+    s_book_title = session.Title().empty() ? session.Info().title : session.Title();
     s_person_id = PersonStore::GetInstance().CurrentPersonId();
     OpenPanel();
 }
@@ -1215,6 +1299,7 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
     s_retry.Clear();  // S12：新一輪問答，上一題重送狀態不殘留
     s_last_error = nullptr;
     s_custom_question.clear();  // 新一輪問答，自訂問題不帶上一輪殘留
+    ResetPageMode();  // 選區問答為文字模式，不帶頁面圖殘留
     s_scope_text = text;
     s_book_title = st.reader.session->Info().title;
     s_person_id = PersonStore::GetInstance().CurrentPersonId();
@@ -1255,12 +1340,39 @@ static void OpenPanel() {
         lv_label_set_text(scope_label, LangString_BOOK_AI_ASK_PAGE);
         lv_obj_set_style_text_font(scope_label, UiFont(UiFontRole::Emphasis), 0);
         lv_obj_set_style_text_color(scope_label, UiColorForeground(), 0);
-        auto* spacer = lv_obj_create(panel);
-        lv_obj_remove_style_all(spacer);
-        lv_obj_set_width(spacer, lv_pct(100));
-        lv_obj_set_height(spacer, 0);
-        lv_obj_set_flex_grow(spacer, 1);
-        lv_obj_clear_flag(spacer, LV_OBJ_FLAG_SCROLLABLE);
+        if (s_page_mode) {
+            // 頁面圖模式摘錄區改頁面縮圖＋書名＋第 N 頁：確認問的是
+            // 這一頁。縮圖吃 flex 剩餘高度置中，鍵盤上方版面不漂移。
+            char page_text[32];
+            std::snprintf(page_text, sizeof(page_text), LangString_BOOK_PAGE_FMT,
+                          s_page_ref.page_number);
+            auto* book_label = lv_label_create(panel);
+            lv_label_set_text(book_label, (s_book_title + "（" + page_text + "）").c_str());
+            lv_label_set_long_mode(book_label, LV_LABEL_LONG_WRAP);
+            lv_obj_set_width(book_label, lv_pct(100));
+            lv_obj_set_style_text_font(book_label, UiFont(), 0);
+            lv_obj_set_style_text_color(book_label, UiColorForeground(), 0);
+            auto* thumb_slot = lv_obj_create(panel);
+            lv_obj_remove_style_all(thumb_slot);
+            lv_obj_set_width(thumb_slot, lv_pct(100));
+            lv_obj_set_height(thumb_slot, 0);
+            lv_obj_set_flex_grow(thumb_slot, 1);
+            lv_obj_clear_flag(thumb_slot, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_clear_flag(thumb_slot, LV_OBJ_FLAG_SCROLLABLE);
+            if (!s_page_thumb.empty()) {
+                // 每次建面板複製一份縮圖交給 slot（DELETE 時釋放），
+                // 靜態縮圖保留供答案頁回問題頁重建。
+                auto* heap_thumb = new RasterImage(s_page_thumb);
+                AttachPageImageToSlot(thumb_slot, heap_thumb, true);
+            }
+        } else {
+            auto* spacer = lv_obj_create(panel);
+            lv_obj_remove_style_all(spacer);
+            lv_obj_set_width(spacer, lv_pct(100));
+            lv_obj_set_height(spacer, 0);
+            lv_obj_set_flex_grow(spacer, 1);
+            lv_obj_clear_flag(spacer, LV_OBJ_FLAG_SCROLLABLE);
+        }
     }
     AddSelectedTextLine(panel, 4, true);
 
@@ -1315,21 +1427,24 @@ static void OpenPanel() {
     lv_obj_set_height(quick_row, UiSy(52));
     lv_obj_set_flex_flow(quick_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(quick_row, UiSx(8), 0);
-    // 快捷列：解釋／翻譯（點了選目標語言）／摘要（Abel 定案 A）。
-    auto* explain = AiButton(quick_row, LangString_BOOK_AI_EXPLAIN, [](lv_event_t* event) {
+    // 快捷列：文字模式解釋／翻譯（點了選目標語言）／摘要（Abel 定案 A）；
+    // 頁面圖模式改這頁在講什麼／翻譯這頁文字／解釋這格漫畫，直接送出。
+    const auto submit_label = [](lv_event_t* event) {
         auto* label = lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(event)), 0);
         if (label != nullptr) {
             SubmitTextAsk(lv_label_get_text(label));
         }
-    });
+    };
+    auto* explain = AiButton(quick_row,
+                             s_page_mode ? LangString_BOOK_AI_PAGE_WHAT : LangString_BOOK_AI_EXPLAIN,
+                             submit_label);
     auto* translate =
-        AiButton(quick_row, LangString_BOOK_AI_TRANSLATE, [](lv_event_t*) { ShowTranslateLangCard(); });
-    auto* summary = AiButton(quick_row, LangString_BOOK_AI_SUMMARY, [](lv_event_t* event) {
-        auto* label = lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(event)), 0);
-        if (label != nullptr) {
-            SubmitTextAsk(lv_label_get_text(label));
-        }
-    });
+        s_page_mode ? AiButton(quick_row, LangString_BOOK_AI_PAGE_TRANSLATE, submit_label)
+                    : AiButton(quick_row, LangString_BOOK_AI_TRANSLATE,
+                               [](lv_event_t*) { ShowTranslateLangCard(); });
+    auto* summary = AiButton(quick_row,
+                             s_page_mode ? LangString_BOOK_AI_PAGE_PANEL : LangString_BOOK_AI_SUMMARY,
+                             submit_label);
     lv_obj_set_flex_grow(explain, 1);
     lv_obj_set_flex_grow(translate, 1);
     lv_obj_set_flex_grow(summary, 1);
@@ -1362,11 +1477,17 @@ static void OpenPanel() {
     lv_obj_set_flex_flow(action_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(action_row, UiSx(8), 0);
     auto* send = AiButton(action_row, LangString_BOOK_AI_SEND, [](lv_event_t*) { OnCustomQuestion(); });
-    auto* voice = AiButton(action_row, LangString_BOOK_AI_VOICE_ASK, [](lv_event_t*) { SubmitVoiceAsk(); });
+    // 頁面圖模式第一版不做語音問：不建〔語音問〕鈕，送出／關閉各半。
+    lv_obj_t* voice = nullptr;
+    if (!s_page_mode) {
+        voice = AiButton(action_row, LangString_BOOK_AI_VOICE_ASK, [](lv_event_t*) { SubmitVoiceAsk(); });
+    }
     auto* close = AiButton(action_row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { ClosePanel(); });
     s_close_btn = close;
     lv_obj_set_flex_grow(send, 1);
-    lv_obj_set_flex_grow(voice, 1);
+    if (voice != nullptr) {
+        lv_obj_set_flex_grow(voice, 1);
+    }
     lv_obj_set_flex_grow(close, 1);
     s_busy_btns[3] = send;
     s_busy_btns[4] = voice;
