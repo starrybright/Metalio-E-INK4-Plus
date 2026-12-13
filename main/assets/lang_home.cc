@@ -887,6 +887,13 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_POWER_3_HOURS, "3 小时", "3 hours", "3 小時") \
     X(SETTINGS_POWER_24_HOURS, "24 小时", "24 hours", "24 小時") \
     X(SETTINGS_POWER_OFF_HINT, "待机累计达到时长后自动关机", "Powers off after the total time in standby", "待機累計達到時長後自動關機") \
+    X(SETTINGS_READ_COVER_TITLE, "阅读中待机", "Standby while reading", "閱讀中待機") \
+    X(SETTINGS_READ_COVER_OFF, "沿用壁纸待机", "Use wallpaper standby", "沿用桌布待機") \
+    X(SETTINGS_READ_COVER_ONLY, "纯封面", "Cover only", "純封面") \
+    X(SETTINGS_READ_COVER_INFO, "封面+信息卡", "Cover + info cards", "封面＋資訊卡") \
+    X(SETTINGS_READ_COVER_PROGRESS, "封面+书名进度", "Cover + title & progress", "封面＋書名進度") \
+    X(SETTINGS_READ_COVER_TODOS, "信息卡显示清单", "Show list on info cards", "資訊卡顯示清單") \
+    X(SETTINGS_READ_COVER_HINT, "阅读中优先显示当前书籍封面；无封面或非阅读时沿用壁纸/经典待机，关机画面不受影响", "While reading, the book cover takes priority; without a cover or when not reading, the wallpaper/classic standby is used. The power-off screen is unaffected", "閱讀中優先顯示目前書籍封面；無封面或非閱讀時沿用桌布／經典待機，關機畫面不受影響") \
     X(SETTINGS_CONV_TITLE, "语音播报", "Voice playback", "語音播報") \
     X(SETTINGS_CONV_PARSE_FAIL, "响应解析失败", "Response parse failed", "回應解析失敗") \
     X(SETTINGS_CONV_REQUEST_FAIL, "请求失败", "Request failed", "請求失敗") \
@@ -1495,6 +1502,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(STANDBY_REQUEST_FAIL, "请求失败", "Request failed", "請求失敗") \
     X(STANDBY_WEATHER_FAIL, "天气失败", "Weather failed", "天氣失敗") \
     X(STANDBY_WP_NOT_FOUND, "未找到待机壁纸", "Standby wallpaper not found", "未找到待機桌布") \
+    X(STANDBY_COVER_PAGE_FMT, "第 %d / %d 页", "Page %d / %d", "第 %d / %d 頁") \
     X(WALLPAPER_ADJUST, "调整", "Adjust", "調整") \
     X(WALLPAPER_CHIP_SHUTDOWN, "关机", "Power-off", "關機") \
     X(WALLPAPER_CHIP_STANDBY, "待机", "Standby", "待機") \
@@ -1529,6 +1537,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WALLPAPER_MODE_INFO, "全屏+信息", "Fullscreen + info", "全螢幕＋資訊") \
     X(WALLPAPER_INFO_TODOS_ON, "显示清单", "Show list", "顯示清單") \
     X(WALLPAPER_INFO_TODOS_OFF, "隐藏清单", "Hide list", "隱藏清單") \
+    X(WALLPAPER_READ_COVER_HINT, "阅读中待机将优先显示书籍封面，可至设置 > 电源调整", "While reading, standby shows the book cover first. Adjust in Settings > Power", "閱讀中待機將優先顯示書籍封面，可至設定 > 電源調整") \
     X(WALLPAPER_CLEAR_SELECTION, "取消设置", "Clear selection", "取消設定") \
     X(WALLPAPER_SHUTDOWN_ON, "已设为关机", "Power-off selected", "已設為關機") \
     X(WALLPAPER_STANDBY_ON, "已设为待机", "Standby selected", "已設為待機") \

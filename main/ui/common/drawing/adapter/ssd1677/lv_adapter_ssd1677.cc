@@ -29,6 +29,7 @@
 #include "ui/common/runtime/display_ui.h"
 #include "sysmgmt/power/standby_presentation.h"
 #include "sysmgmt/power/standby_wallpaper.h"
+#include "sysmgmt/power/standby_cover.h"
 #include "ui/common/drawing/rendering/rounded_rect_shape.h"
 #include "business/conversation/conversation_presentation.h"
 #include "business/conversation/activation_polling.h"
@@ -1839,7 +1840,7 @@ static void EpdCommitBootBaseline(EpdFlushCtx* ctx) {
 
 // 非叠图待机壁纸：复用 last_fb。先整帧填白，再按逻辑坐标把已缩放的 L8 居中写入。
 // 1bpp 与 OverlayDirty 相同：1=白，像素 0 在 bit7。不另申请缓冲。
-static bool BlitStandbyL8FullScreen(EpdFlushCtx* ctx, const RasterImage& img) {
+static bool BlitStandbyL8FullScreen(EpdFlushCtx* ctx, const RasterImage& img, ReadingStandbyRect rect = {}) {
     if (ctx == nullptr || ctx->last_fb == nullptr || img.empty() ||
         img.pixels.size() < size_t(img.width) * img.height) {
         return false;
@@ -1847,13 +1848,25 @@ static bool BlitStandbyL8FullScreen(EpdFlushCtx* ctx, const RasterImage& img) {
     memset(ctx->last_fb, kLvglWhite, ctx->fb_size);
     const int max_w = DisplayUiLogW();
     const int max_h = DisplayUiLogH();
-    int draw_w = 0;
-    int draw_h = 0;
-    if (!FitImageSize(img.width, img.height, max_w, max_h, &draw_w, &draw_h)) {
-        return false;
+    ReadingStandbyRect fitted;
+    if (rect.w <= 0 || rect.h <= 0) {
+        // 桌布維持既有行為：等比縮小置中、不放大。
+        int draw_w = 0;
+        int draw_h = 0;
+        if (!FitImageSize(img.width, img.height, max_w, max_h, &draw_w, &draw_h)) {
+            return false;
+        }
+        fitted = {(max_w - draw_w) / 2, (max_h - draw_h) / 2, draw_w, draw_h};
+    } else {
+        fitted = ReadingStandbyFitRect(img.width, img.height, rect);
+        if (fitted.w <= 0 || fitted.h <= 0) {
+            return false;
+        }
     }
-    const int left = (max_w - draw_w) / 2;
-    const int top = (max_h - draw_h) / 2;
+    const int draw_w = fitted.w;
+    const int draw_h = fitted.h;
+    const int left = fitted.x;
+    const int top = fitted.y;
     const bool same_size = draw_w == img.width && draw_h == img.height;
     const int stride = ctx->panel_w / 8;
     for (int ly = 0; ly < draw_h; ++ly) {
@@ -2474,7 +2487,26 @@ bool LvAdapterSsd1677::ParkEpdForStandby() {
     // 叠图仍从进入前的界面合成。普通壁纸先把 last_fb 填白再居中写入，避免露出设置页。
     const RasterImage* standby_image = StandbyWallpaper_DecodedImage();
     const bool info_overlay = StandbyPresentation::InfoOverlayActive();
-    if (info_overlay) {
+    if (StandbyPresentation::CoverActive()) {
+        // 閱讀封面：先寫封面（A/B 全螢幕 fit、C 縮小框），B/C 再逐卡重畫。
+        const RasterImage* cover = StandbyCover_DecodedImage();
+        const ReadingStandbyCoverMode mode = StandbyPresentation::CoverMode();
+        bool ok = false;
+        if (cover != nullptr && ctx->last_fb != nullptr) {
+            const ReadingStandbyLayout layout =
+                ReadingStandbyCoverLayout(mode, DisplayUiLogW(), DisplayUiLogH(), cover->width, cover->height);
+            ok = BlitStandbyL8FullScreen(ctx, *cover, layout.cover) &&
+                 (mode == ReadingStandbyCoverMode::CoverOnly || RenderStandbyInfoCards(ctx));
+        }
+        if (!ok) {
+            ok = StandbyPresentation::InfoOverlayFallbackToClassic() && RenderStandbyFullFrame(ctx);
+        }
+        if (!ok) {
+            return false;
+        }
+        StandbyCover_ReleasePixels();
+        ctx->coalesce_pending = false;
+    } else if (info_overlay) {
         // 資訊疊加：先寫桌布，再重畫資訊卡區域；解碼失敗退回經典待機整幀重畫。
         bool ok = standby_image != nullptr && ctx->last_fb != nullptr &&
                   BlitStandbyL8FullScreen(ctx, *standby_image) && RenderStandbyInfoCards(ctx);

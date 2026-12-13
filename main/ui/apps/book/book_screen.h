@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lvgl.h"
+#include "business/wallpaper/reading_standby_cover.h"
 
 // 阅读应用：首页（继续阅读 / 时长 / 已看完 / 我的书架 / 最近阅读两本）→ 书架网格 → 详情 → 正文。
 // 封面：同步读取 .a2l8/旧 .a2i1；无旁路则占位，后台抽内嵌并回写 .a2l8 后刷槽（列表串行，避免卡顿）。
@@ -41,6 +42,9 @@ public:
 
     /** @brief 在正文屏（含目录/设置浮层）；阅读灰 AA 刷屏用 */
     static bool IsReadScreenActive();
+
+    /** @brief 擷取進入待機當下的閱讀快照（書籍路徑/書名/底欄口徑頁碼進度）；不在閱讀畫面回傳 false。須在 LVGL 任務呼叫。 */
+    static bool CaptureReadingStandbySnapshot(ReadingStandbySnapshot& out);
 
     /** @brief 虚拟键覆盖：注册到 VkKey_AttachScreen.on_key，返回 true 表示已消费 */
     static bool OnVkKey(const char* key_name);

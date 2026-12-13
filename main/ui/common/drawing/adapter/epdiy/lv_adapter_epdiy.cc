@@ -69,6 +69,7 @@
 #include "ui/common/runtime/display_ui.h"
 #include "sysmgmt/power/standby_presentation.h"
 #include "sysmgmt/power/standby_wallpaper.h"
+#include "sysmgmt/power/standby_cover.h"
 
 /**
  * @file lv_adapter_epdiy.cc
@@ -76,7 +77,7 @@
  */
 
 
-static bool BlitL8ToEpdFullScreen(const RasterImage& img);
+static bool BlitL8ToEpdFullScreen(const RasterImage& img, ReadingStandbyRect rect = {});
 
 #define TAG "lv_epdiy"
 
@@ -510,21 +511,34 @@ static void ShowWallpaperLoading() {
     }
 }
 
-// L8 背景在完整面板区域等比居中，不使用普通 UI 内缩。
-static bool BlitL8ToEpdFullScreen(const RasterImage& img) {
+// L8 背景在目標矩形內等比居中（整幀先填白），不使用普通 UI 内缩。
+// rect 為空時等同完整面板（桌布／關機圖）；封面 C 版面傳入縮小後的封面框。
+static bool BlitL8ToEpdFullScreen(const RasterImage& img, ReadingStandbyRect rect) {
     uint8_t* fb = EpdRenderBuffer();
     if (fb == nullptr || img.empty()) {
         return false;
     }
     memset(fb, 0xFF, static_cast<size_t>(epd_width() / 2) * epd_height());
-    const int max_w = DISPLAY_WIDTH;
-    const int max_h = DISPLAY_HEIGHT;
-    int draw_w = 0, draw_h = 0;
-    if (!FitImageSize(img.width, img.height, max_w, max_h, &draw_w, &draw_h)) {
+    ReadingStandbyRect fitted;
+    if (rect.w <= 0 || rect.h <= 0) {
+        // 桌布／關機圖維持既有行為：等比縮小置中、不放大。
+        int draw_w = 0, draw_h = 0;
+        if (!FitImageSize(img.width, img.height, DISPLAY_WIDTH, DISPLAY_HEIGHT, &draw_w, &draw_h)) {
+            return false;
+        }
+        fitted = {(DISPLAY_WIDTH - draw_w) / 2, (DISPLAY_HEIGHT - draw_h) / 2, draw_w, draw_h};
+    } else {
+        fitted = ReadingStandbyFitRect(img.width, img.height, rect);
+    }
+    if (fitted.w <= 0 || fitted.h <= 0) {
         return false;
     }
-    const int left = (max_w - draw_w) / 2;
-    const int top = (max_h - draw_h) / 2;
+    const int max_w = DISPLAY_WIDTH;
+    const int max_h = DISPLAY_HEIGHT;
+    const int draw_w = fitted.w;
+    const int draw_h = fitted.h;
+    const int left = fitted.x;
+    const int top = fitted.y;
     ESP_LOGI(TAG, "wallpaper framebuffer: panel=%dx%d image=%ux%u draw=%dx%d at=(%d,%d)", max_w, max_h,
              static_cast<unsigned>(img.width), static_cast<unsigned>(img.height), draw_w, draw_h, left, top);
     const int fb_w = epd_width();
@@ -1237,7 +1251,7 @@ void LvAdapterEpdiy::BeginStandbyEnterPaint() {
     s_force_full.store(false);
     s_standby_loading_notice_shown = false;
     s_standby_frame_prepared = false;
-    FreezeFlush(Wallpaper_HasStandbySelection());
+    FreezeFlush(Wallpaper_HasStandbySelection() || StandbyPresentation::CoverActive());
     ESP_LOGI(TAG, "standby enter: defer panel commit until Park");
 }
 
@@ -1264,8 +1278,8 @@ bool LvAdapterEpdiy::ParkEpdForStandby() {
     if (!lock) {
         return false;
     }
-    if (!s_standby_frame_prepared && !StandbyWallpaper_IsOverlay() && Wallpaper_HasStandbySelection() &&
-        StandbyWallpaper_DecodedImage() == nullptr) {
+    if (!s_standby_frame_prepared && !StandbyPresentation::CoverActive() && !StandbyWallpaper_IsOverlay() &&
+        Wallpaper_HasStandbySelection() && StandbyWallpaper_DecodedImage() == nullptr) {
         // 无提示时帧缓冲仍是原页面；有提示时用底图恢复，不访问已关闭的 SD 资源。
         if (WallpaperFrame_HasBase() && !WallpaperFrame_Restore()) {
             return false;
@@ -1276,7 +1290,25 @@ bool LvAdapterEpdiy::ParkEpdForStandby() {
     s_stream_paint.store(false);
     s_force_full.store(false);
     if (!s_standby_frame_prepared) {
-        if (StandbyPresentation::InfoOverlayActive()) {
+        if (StandbyPresentation::CoverActive()) {
+            // 閱讀封面：先寫封面（A/B 全螢幕 fit、C 縮小框），B/C 再逐卡重畫
+            // 資訊卡／書名進度區；失敗退回經典待機整幀重畫。
+            const auto* cover = StandbyCover_DecodedImage();
+            const ReadingStandbyCoverMode mode = StandbyPresentation::CoverMode();
+            bool ok = false;
+            if (cover != nullptr) {
+                const ReadingStandbyLayout layout =
+                    ReadingStandbyCoverLayout(mode, DISPLAY_WIDTH, DISPLAY_HEIGHT, cover->width, cover->height);
+                ok = BlitL8ToEpdFullScreen(*cover, layout.cover) &&
+                     (mode == ReadingStandbyCoverMode::CoverOnly || RenderStandbyInfoCards());
+            }
+            if (!ok) {
+                ok = StandbyPresentation::InfoOverlayFallbackToClassic() && RenderStandbyFullFrame();
+            }
+            if (!ok) {
+                return false;
+            }
+        } else if (StandbyPresentation::InfoOverlayActive()) {
             // 資訊疊加：先寫桌布，再重畫資訊卡區域；解碼失敗退回經典待機整幀重畫。
             // 期間 s_defer_standby_commit 維持 true，flush 只寫緩衝不送面板。
             const auto* wallpaper = StandbyWallpaper_DecodedImage();
@@ -1301,6 +1333,7 @@ bool LvAdapterEpdiy::ParkEpdForStandby() {
         }
         s_standby_frame_prepared = true;
         StandbyWallpaper_ReleasePixels();
+        StandbyCover_ReleasePixels();
     }
     s_defer_standby_commit.store(false, std::memory_order_relaxed);
     EpdRequestScreenChange(true);

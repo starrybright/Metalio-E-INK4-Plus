@@ -26,6 +26,7 @@
 #include "ui/apps/book/reader/book_reading_ai.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
 #include "business/reader/book_back_layer.h"
+#include "business/reader/book_page_progress.h"
 #include "business/reader/book_reader_prefs.h"
 #include "ui/apps/book/reader/book_toc_footer.h"
 #include "ui/apps/book/settings/book_font_multi.h"
@@ -52,6 +53,47 @@ bool BookScreen::IsReadingActive() {
     }
     auto& st = Book_State();
     return !IsReadOverlayChrome(st.reader.read_chrome);
+}
+
+bool BookScreen::CaptureReadingStandbySnapshot(ReadingStandbySnapshot& out) {
+    out = ReadingStandbySnapshot{};
+    if (!IsReadScreenActive()) {
+        return false;
+    }
+    auto& st = Book_State();
+    auto& session = st.reader.session;
+    if (!session || !session->IsOpen() || st.reader.opening.load() || st.reader.deferred_cleanup) {
+        return false;
+    }
+    const BookInfo& info = session->Info();
+    if (info.path.empty()) {
+        return false;
+    }
+    out.book_path = info.path;
+    out.title = !session->Title().empty() ? session->Title() : info.title;
+    if (out.title.empty()) {
+        const size_t slash = info.path.find_last_of('/');
+        out.title = slash == std::string::npos ? info.path : info.path.substr(slash + 1);
+    }
+    // 頁碼/進度與閱讀底欄同口徑（book_toc_footer）：CBZ 全書頁序、結構未就緒進度未知。
+    int chapter_index = session->ChapterIndex();
+    if (info.format == BookFormat::kCbz && session->ChapterCount() > 0) {
+        BookSourcePosition first, end;
+        if (session->CaptureBookmarkRange(first, end)) {
+            chapter_index = first.chapter;
+        }
+    }
+    const BookStandbyProgress progress = BookComputeStandbyProgress(
+        info.format == BookFormat::kCbz, session->IsPageImagesMode(), chapter_index, session->ChapterCount(),
+        session->CurrentPage(), session->PageCount(), session->ReadingProgressX10(),
+        session->StructurePending() && info.format != BookFormat::kTxt,
+        info.format == BookFormat::kTxt && session->TocCount() == 0, session->PageCountsEstimated());
+    out.page_current = progress.page_current;
+    out.page_total = progress.page_total;
+    out.percent_x10 = ReadingStandbyClampPercentX10(progress.percent_x10);
+    out.pages_known = progress.pages_known;
+    out.valid = true;
+    return true;
 }
 
 static bool CancelBookBatchForKey(const char* key) {

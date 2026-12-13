@@ -25,3 +25,28 @@ void DeleteBookCoverSidecar(const char* book_path);
 /** @brief 旁路优先，失败再读内嵌封面并回写；可协作取消，须在工作任务中调用。 */
 bool BookCoverLoader_LoadBookDetailCover(BookInfo& info, int max_w, int max_h, RasterImage& out,
                                         const std::atomic<bool>* abort = nullptr);
+
+// 閱讀待機封面快取：與書架旁路分開的待機尺寸 .stb.a2l8（fit 目標框、
+// 小封面放大到框邊），開書後低優先背景預備，按電源鍵時直接讀檔顯示。
+
+/** @brief 生成待機封面快取路徑；非書庫路徑回傳 false。 */
+bool BookStandbyCoverCachePath(const char* book_path, char* out, size_t out_sz);
+
+/**
+ * @brief 開書後背景預備待機封面快取（低優先、延遲重解碼，不拖慢首頁與鄰頁預取）。
+ * 快取已足夠時快速標記就緒；無封面（TXT／EPUB 無內嵌）記為不可用、不重試。
+ * 可在 LVGL 任務呼叫；同一本書重複呼叫自動去重。
+ */
+void BookStandbyCoverPrepareAsync(const char* book_path, BookFormat format, int target_w, int target_h);
+
+/** @brief 取消進行中的待機封面預備（進待機／換書時呼叫，避免與待機流程搶 SD）。 */
+void BookStandbyCoverPrepareCancel();
+
+/** @brief 該書待機封面快取是否已就緒（本次開機預備或驗證過）。 */
+bool BookStandbyCoverReady(const char* book_path);
+
+/** @brief 載入失敗後清除就緒標記，下次開書重新預備。 */
+void BookStandbyCoverInvalidateReady(const char* book_path);
+
+/** @brief 讀取待機封面快取為 L8；須在工作任務中呼叫，失敗回傳 false。 */
+bool BookStandbyCoverLoad(const char* book_path, int max_w, int max_h, RasterImage& out);

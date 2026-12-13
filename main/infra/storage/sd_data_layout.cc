@@ -20,7 +20,8 @@
 #include "boards/common/storage/sd_access.h"
 
 static const char* SdData_TAG = "SdLayout";
-static const char* const kSdDataCacheSuffixes[] = {".cpg", ".idx", ".rsi", ".rsi.tmp", ".rsi.backup", ".a2l8", ".a2i1"};
+static const char* const kSdDataCacheSuffixes[] = {".cpg",    ".idx",  ".rsi",     ".rsi.tmp",
+                                                   ".rsi.backup", ".a2l8", ".a2i1", ".stb.a2l8"};
 static const char* const kReadingSuffixes[] = {".pos", ".bmk", ".pdir"};
 static const char* const kRecoveryTails[] = {"", ".tmp", ".backup", ".previous", ".tmp.previous"};
 static constexpr char kBookMetadataFile[] = "/metadata.json";

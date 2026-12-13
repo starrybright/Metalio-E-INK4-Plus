@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include "business/wallpaper/reading_standby_cover.h"
 #include "business/wallpaper/wallpaper_mode.h"
 
 // 壁纸启用状态：NVS 保存文件名和显示方式，UI 读取内存缓存。
@@ -39,6 +40,15 @@ bool Wallpaper_StandbyInfoTodosEnabled();
 
 /** @brief 設定待機資訊清單卡開關並持久化；仅在非 LVGL 任务中调用。 */
 bool Wallpaper_SetStandbyInfoTodosEnabled(bool enabled, std::string& err_out);
+
+/** @brief 同上但可在 LVGL 任務呼叫（設定＞電源用）；快取立即生效、NVS 背景寫入，與桌布對話框共用同一值。 */
+void Wallpaper_SetStandbyInfoTodosEnabledAsync(bool enabled);
+
+/** @brief 閱讀中待機封面版面（關閉／純封面／封面＋資訊卡／封面＋書名進度）；預設封面＋資訊卡。 */
+ReadingStandbyCoverMode Wallpaper_ReadingStandbyCoverMode();
+
+/** @brief 設定閱讀待機封面版面；可在 LVGL 任務呼叫，快取立即生效、NVS 由背景寫入。 */
+void Wallpaper_SetReadingStandbyCoverMode(ReadingStandbyCoverMode mode);
 
 /**
  * @brief 设置关机壁纸；仅在非 LVGL 任务中调用

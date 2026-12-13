@@ -157,6 +157,18 @@ static void ShowDisplayModeDialog(bool for_standby) {
     lv_label_set_long_mode(title, LV_LABEL_LONG_WRAP);
     lv_label_set_text(title, LangString_WALLPAPER_DISPLAY_MODE);
 
+    // 兩層待機模型提示：閱讀封面覆蓋一般待機，僅封面模式非「沿用」時顯示。
+    if (for_standby && Wallpaper_ReadingStandbyCoverMode() != ReadingStandbyCoverMode::Off) {
+        lv_obj_t* hint = lv_label_create(card);
+        lv_obj_set_width(hint, width);
+        lv_obj_set_style_text_font(hint, Wallpaper_UiFont(), 0);
+        lv_obj_set_style_text_color(hint, lv_color_hex(0x595959), 0);
+        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+        lv_label_set_text(hint, LangString_WALLPAPER_READ_COVER_HINT);
+        lv_obj_clear_flag(hint, LV_OBJ_FLAG_CLICKABLE);
+    }
+
     auto option = [&](const char* text, bool active, lv_event_cb_t callback) {
         lv_obj_t* button = lv_obj_create(card);
         lv_obj_remove_style_all(button);

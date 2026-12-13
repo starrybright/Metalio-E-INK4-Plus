@@ -24,6 +24,7 @@
 #include "boards/common/storage/sd_access.h"
 #include "infra/storage/sd_paths.h"
 #include "business/reader/book_cover_sidecar.h"
+#include "business/wallpaper/wallpaper_active.h"
 #include "business/reader/reader.h"
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
 #include "ui/apps/book/book_font_runtime.h"
@@ -150,6 +151,14 @@ static void AsyncOpenDone(void* user_data) {
         BookSelectionRestoreAfterBookReopen();
     }
     BeginReadingTimeTracking();
+    // 首頁已上屏後才背景預備待機封面快取（低優先＋延遲重解碼），
+    // 按電源鍵待機時直接讀檔，不新增解碼等待；模式關閉時不做工。
+    if (Wallpaper_ReadingStandbyCoverMode() != ReadingStandbyCoverMode::Off) {
+        const int target_w = DISPLAY_WIDTH < DISPLAY_HEIGHT ? DISPLAY_WIDTH : DISPLAY_HEIGHT;
+        const int target_h = DISPLAY_WIDTH < DISPLAY_HEIGHT ? DISPLAY_HEIGHT : DISPLAY_WIDTH;
+        BookStandbyCoverPrepareAsync(st.reader.session->Info().path.c_str(), st.reader.session->Info().format,
+                                     target_w, target_h);
+    }
 }
 
 static void ApplyOpenCompletion(ScreenUiCompletion* completion) {

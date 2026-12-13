@@ -73,6 +73,45 @@ inline BookFooterPages BookComputeFooterPages(bool page_images_mode, int chapter
     return pages;
 }
 
+/**
+ * @brief 待機封面 C 版面的頁碼與進度（純函式，主機可測）。
+ *
+ * 與閱讀底欄（book_toc_footer）同口徑：CBZ 以全書頁序計頁、進度由
+ * 章序推導（末頁 100%）；結構掃描未完成（非 TXT）進度未知（-1）；
+ * 無目錄 TXT 或頁數估算中頁碼未知。percent_x10 為千分比。
+ */
+struct BookStandbyProgress {
+    int page_current = 1;
+    int page_total = 1;
+    int percent_x10 = -1;
+    bool pages_known = true;
+};
+
+inline BookStandbyProgress BookComputeStandbyProgress(bool is_cbz, bool page_images_mode, int chapter_index,
+                                                      int chapter_count, int current_page, int page_count,
+                                                      int reading_progress_x10, bool structure_pending,
+                                                      bool txt_without_toc, bool page_counts_estimated) {
+    BookStandbyProgress out;
+    const bool cbz_footer = is_cbz && chapter_count > 0;
+    if (cbz_footer) {
+        const int chapter = std::clamp(chapter_index, 0, chapter_count - 1);
+        out.page_current = chapter + 1;
+        out.page_total = chapter_count;
+        out.percent_x10 = chapter + 1 == chapter_count ? 1000 : chapter * 1000 / chapter_count;
+        return out;
+    }
+    out.percent_x10 = structure_pending ? -1 : std::clamp(reading_progress_x10, 0, 1000);
+    if (txt_without_toc || page_counts_estimated) {
+        out.pages_known = false;
+        return out;
+    }
+    const BookFooterPages pages =
+        BookComputeFooterPages(page_images_mode, chapter_index, chapter_count, current_page, page_count);
+    out.page_current = pages.current;
+    out.page_total = pages.total;
+    return out;
+}
+
 inline BookPageProgress BookComputePageProgress(int scroll_top, int scroll_bottom, int step) {
     if (step <= 0) {
         return BookPageProgress{};

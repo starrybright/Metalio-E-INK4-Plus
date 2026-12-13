@@ -6,6 +6,9 @@
 #include <freertos/semphr.h>
 #include <lvgl.h>
 #include "business/conversation/conversation_presentation.h"
+#include "business/reader/book_cover_sidecar.h"
+#include "ui/apps/book/book_screen.h"
+#include "sysmgmt/power/standby_cover.h"
 #include "ui/apps/assistant/assistant_screen.h"
 #include "ui/common/widgets/screen_frontlight.h"
 #include "ui/apps/standby/standby_screen.h"
@@ -24,13 +27,18 @@
 static constexpr const char* TAG = "StandbyScreen";
 static constexpr const char* kScreenId = "standby";
 
-enum class StandbyVariant : uint8_t { None = 0, Classic = 1, Wallpaper = 2, WallpaperInfo = 3 };
+enum class StandbyVariant : uint8_t { None = 0, Classic = 1, Wallpaper = 2, WallpaperInfo = 3, Cover = 4 };
 
 static bool s_as_overlay = false;
 static lv_obj_t* s_standby_root = nullptr;
 static lv_obj_t* s_overlay_root = nullptr;
 static lv_obj_t* s_underlying_scr = nullptr;
 static StandbyVariant s_variant = StandbyVariant::None;
+static ReadingStandbyCoverMode s_cover_mode = ReadingStandbyCoverMode::Off;
+// Show() 在轉向判定前先擷取的封面決策，MountVariant 消費；Create() 路徑自行判定。
+static bool s_pending_cover = false;
+static StandbyDisplayKind s_pending_kind = StandbyDisplayKind::Classic;
+static ReadingStandbySnapshot s_pending_snapshot;
 static std::atomic<uint32_t> s_paint_token{0};
 static std::atomic<uint32_t> s_paint_flushed{0};
 static SemaphoreHandle_t s_park_done = nullptr;
@@ -85,30 +93,109 @@ static void TeardownVariant() {
     } else if (s_variant == StandbyVariant::WallpaperInfo) {
         StandbyWallpaper_Teardown();
         StandbyClassic_Teardown();
+    } else if (s_variant == StandbyVariant::Cover) {
+        StandbyCover_Teardown();
+        StandbyClassic_Teardown();
     }
     s_variant = StandbyVariant::None;
+    s_cover_mode = ReadingStandbyCoverMode::Off;
+    s_pending_cover = false;
+}
+
+// 兩層待機模型：一般待機＝既有經典／桌布模式；閱讀中待機＝封面模式
+// 覆蓋一般待機，僅閱讀中且封面快取就緒時生效（ResolveStandbyDisplay
+// 為優先序唯一來源）。無封面不顯示佔位，直接退回一般待機。
+static StandbyDisplayKind DecideStandbyDisplay(ReadingStandbySnapshot& snapshot) {
+    const ReadingStandbyCoverMode mode = Wallpaper_ReadingStandbyCoverMode();
+    bool on_reading = false;
+    bool cover_ready = false;
+    if (mode != ReadingStandbyCoverMode::Off && BookScreen::CaptureReadingStandbySnapshot(snapshot)) {
+        on_reading = snapshot.valid;
+        cover_ready = BookStandbyCoverReady(snapshot.book_path.c_str());
+    }
+    return ResolveStandbyDisplay(mode, on_reading, cover_ready, PreferWallpaperVariant(),
+                                 Wallpaper_GetDisplayMode(true));
+}
+
+static bool IsCoverKind(StandbyDisplayKind kind) {
+    return kind == StandbyDisplayKind::CoverOnly || kind == StandbyDisplayKind::CoverInfo ||
+           kind == StandbyDisplayKind::CoverProgress;
+}
+
+static void MountByKind(StandbyDisplayKind kind, lv_obj_t* root, bool as_overlay,
+                        const ReadingStandbySnapshot& snapshot) {
+    s_standby_root = root;
+    switch (kind) {
+        case StandbyDisplayKind::WallpaperInfo:
+            s_variant = StandbyVariant::WallpaperInfo;
+            ESP_LOGI(TAG, "variant=wallpaper_info");
+            StandbyWallpaper_Build(root);
+            StandbyWallpaper_StartLoad();
+            StandbyInfoOverlay_Build(root, Wallpaper_StandbyInfoTodosEnabled());
+            StandbyClassic_StartRuntime();
+            break;
+        case StandbyDisplayKind::WallpaperFullscreen:
+        case StandbyDisplayKind::WallpaperOverlay:
+            s_variant = StandbyVariant::Wallpaper;
+            ESP_LOGI(TAG, "variant=wallpaper");
+            StandbyWallpaper_Build(root);
+            StandbyWallpaper_StartLoad();
+            break;
+        case StandbyDisplayKind::CoverOnly:
+        case StandbyDisplayKind::CoverInfo:
+        case StandbyDisplayKind::CoverProgress: {
+            s_variant = StandbyVariant::Cover;
+            s_cover_mode = Wallpaper_ReadingStandbyCoverMode();
+            ESP_LOGI(TAG, "variant=reading_cover mode=%u", static_cast<unsigned>(s_cover_mode));
+            StandbyCover_Build(root, s_cover_mode, snapshot);
+            if (s_cover_mode == ReadingStandbyCoverMode::CoverInfo) {
+                // 清單卡開關與桌布「全螢幕＋資訊」共用同一值。
+                StandbyInfoOverlay_Build(
+                    root, ReadingStandbyCoverInfoTodosEnabled(s_cover_mode, Wallpaper_StandbyInfoTodosEnabled()));
+                StandbyClassic_StartRuntime();
+            }
+            StandbyCover_StartLoad();
+            break;
+        }
+        case StandbyDisplayKind::Classic:
+        default:
+            s_variant = StandbyVariant::Classic;
+            ESP_LOGI(TAG, "variant=classic");
+            StandbyClassic_Build(root, as_overlay);
+            StandbyClassic_StartRuntime();
+            break;
+    }
 }
 
 static void MountVariant(lv_obj_t* root, bool as_overlay) {
-    s_standby_root = root;
-    if (PreferWallpaperVariant() && Wallpaper_GetDisplayMode(true) == WallpaperDisplayMode::InfoOverlay) {
-        s_variant = StandbyVariant::WallpaperInfo;
-        ESP_LOGI(TAG, "variant=wallpaper_info");
-        StandbyWallpaper_Build(root);
-        StandbyWallpaper_StartLoad();
-        StandbyInfoOverlay_Build(root, Wallpaper_StandbyInfoTodosEnabled());
-        StandbyClassic_StartRuntime();
-    } else if (PreferWallpaperVariant()) {
-        s_variant = StandbyVariant::Wallpaper;
-        ESP_LOGI(TAG, "variant=wallpaper");
-        StandbyWallpaper_Build(root);
-        StandbyWallpaper_StartLoad();
+    ReadingStandbySnapshot snapshot;
+    StandbyDisplayKind kind;
+    if (s_pending_cover) {
+        snapshot = s_pending_snapshot;
+        kind = s_pending_kind;
+        s_pending_cover = false;
     } else {
-        s_variant = StandbyVariant::Classic;
-        ESP_LOGI(TAG, "variant=classic");
-        StandbyClassic_Build(root, as_overlay);
-        StandbyClassic_StartRuntime();
+        kind = DecideStandbyDisplay(snapshot);
     }
+    MountByKind(kind, root, as_overlay, snapshot);
+}
+
+// 封面快取讀取失敗（罕見：就緒後檔案被刪／損壞／記憶體不足）時，
+// 同步退回一般待機（經典／桌布），不顯示空白或錯誤訊息，待機流程不中斷。
+void StandbyCoverLoadFailed() {
+    if (s_variant != StandbyVariant::Cover || s_standby_root == nullptr) {
+        return;
+    }
+    ESP_LOGW(TAG, "reading cover unavailable; fallback to existing standby");
+    StandbyPresentation::InfoOverlaySetUnderlyingHidden(false);
+    lv_obj_t* root = s_standby_root;
+    const bool as_overlay = s_as_overlay;
+    TeardownVariant();
+    lv_obj_clean(root);
+    const StandbyDisplayKind kind =
+        ResolveStandbyDisplay(ReadingStandbyCoverMode::Off, false, false, PreferWallpaperVariant(),
+                              Wallpaper_GetDisplayMode(true));
+    MountByKind(kind, root, as_overlay, ReadingStandbySnapshot{});
 }
 
 static void TeardownHostState() {
@@ -171,9 +258,14 @@ void StandbyPresentation::Show() {
         ESP_LOGW(TAG, "show: no active screen");
         return;
     }
+    // 轉向與底圖準備前先判定閱讀封面：快照須反映進入待機當下的閱讀狀態。
+    s_pending_kind = DecideStandbyDisplay(s_pending_snapshot);
+    s_pending_cover = IsCoverKind(s_pending_kind);
+    // 預備中的封面解碼讓路給待機流程，避免與 SD 停放搶資源。
+    BookStandbyCoverPrepareCancel();
     PowerLifecyclePrepareStandbyOverlay();
     ESP_LOGI(TAG, "show overlay on screen=%p", static_cast<void*>(under));
-    if (!PreferWallpaperVariant()) {
+    if (s_pending_cover || !PreferWallpaperVariant()) {
         EnsureStandbyPortrait();
     }
 
@@ -219,7 +311,8 @@ void StandbyPresentation::Dismiss() {
     ESP_LOGI(TAG, "dismiss overlay (under=%p variant=%u)", static_cast<void*>(s_underlying_scr),
              static_cast<unsigned>(s_variant));
 
-    if (s_variant == StandbyVariant::Classic || s_variant == StandbyVariant::WallpaperInfo) {
+    if (s_variant == StandbyVariant::Classic || s_variant == StandbyVariant::WallpaperInfo ||
+        s_variant == StandbyVariant::Cover) {
         StandbyClassic_StopRuntime();
     }
     // 保險：還原資訊卡重畫期間可能殘留的底層隱藏，喚醒後底層畫面須完整。
@@ -287,6 +380,10 @@ bool StandbyPresentation::IsPaintReady() {
     if (s_variant == StandbyVariant::Wallpaper || s_variant == StandbyVariant::WallpaperInfo) {
         // 資訊卡資料於建構時同步套用，就緒條件同桌布解碼（含失敗，Park 時退回經典）。
         return StandbyWallpaper_IsContentReady();
+    }
+    if (s_variant == StandbyVariant::Cover) {
+        // 封面快取讀檔完成才 Park；失敗已同步退回既有 variant，不會停在此分支。
+        return StandbyCover_IsContentReady();
     }
     // 经典页：须等至少一帧 flush 落地，避免 standby_lp 过早 Park 在 CPU0 上再次刷屏
     const uint32_t tok = s_paint_token.load(std::memory_order_relaxed);
@@ -373,12 +470,34 @@ bool StandbyPresentation::InfoOverlayActive() {
     return PowerLifecycleIsStandby() && s_variant == StandbyVariant::WallpaperInfo;
 }
 
+bool StandbyPresentation::CoverActive() {
+    return PowerLifecycleIsStandby() && s_variant == StandbyVariant::Cover;
+}
+
+ReadingStandbyCoverMode StandbyPresentation::CoverMode() {
+    return CoverActive() ? s_cover_mode : ReadingStandbyCoverMode::Off;
+}
+
+bool StandbyPresentation::CardOverlayActive() {
+    if (!PowerLifecycleIsStandby()) {
+        return false;
+    }
+    if (s_variant == StandbyVariant::WallpaperInfo) {
+        return true;
+    }
+    return s_variant == StandbyVariant::Cover && s_cover_mode != ReadingStandbyCoverMode::CoverOnly;
+}
+
 bool StandbyPresentation::InfoOverlayCardArea(int index, int* x1, int* y1, int* x2, int* y2) {
-    if (x1 == nullptr || y1 == nullptr || x2 == nullptr || y2 == nullptr || !InfoOverlayActive()) {
+    if (x1 == nullptr || y1 == nullptr || x2 == nullptr || y2 == nullptr || !CardOverlayActive()) {
         return false;
     }
     lv_area_t area;
-    if (!StandbyInfoOverlay_GetCardArea(index, &area)) {
+    const bool cover_text = s_variant == StandbyVariant::Cover &&
+                            s_cover_mode == ReadingStandbyCoverMode::CoverProgress;
+    const bool ok = cover_text ? (index == 0 && StandbyCover_TextArea(&area))
+                               : StandbyInfoOverlay_GetCardArea(index, &area);
+    if (!ok) {
         return false;
     }
     *x1 = area.x1;
@@ -389,24 +508,36 @@ bool StandbyPresentation::InfoOverlayCardArea(int index, int* x1, int* y1, int* 
 }
 
 void StandbyPresentation::InfoOverlayInvalidateCard(int index) {
-    if (InfoOverlayActive()) {
-        StandbyInfoOverlay_InvalidateCard(index);
+    if (!CardOverlayActive()) {
+        return;
     }
+    if (s_variant == StandbyVariant::Cover && s_cover_mode == ReadingStandbyCoverMode::CoverProgress) {
+        if (index == 0) {
+            StandbyCover_InvalidateText();
+        }
+        return;
+    }
+    StandbyInfoOverlay_InvalidateCard(index);
 }
 
 int StandbyPresentation::InfoOverlayCardRadius() {
+    if (s_variant == StandbyVariant::Cover && s_cover_mode == ReadingStandbyCoverMode::CoverProgress) {
+        return 0;
+    }
     return StandbyInfoOverlay_CardRadius();
 }
 
 bool StandbyPresentation::InfoOverlayFallbackToClassic() {
-    if (!InfoOverlayActive() || s_standby_root == nullptr) {
+    if ((!CardOverlayActive() && !CoverActive()) || s_standby_root == nullptr) {
         return false;
     }
-    ESP_LOGW(TAG, "info overlay wallpaper unavailable; fallback to classic standby");
+    ESP_LOGW(TAG, "card overlay image unavailable; fallback to classic standby");
     // 退回經典前確保底層隱藏已還原（RenderStandbyInfoCards 正常路徑會先還原，這裡防殘留）。
     InfoOverlaySetUnderlyingHidden(false);
     StandbyWallpaper_Teardown();
+    StandbyCover_Teardown();
     StandbyClassic_Teardown();
+    s_cover_mode = ReadingStandbyCoverMode::Off;
     lv_obj_clean(s_standby_root);
     s_variant = StandbyVariant::Classic;
     StandbyClassic_Build(s_standby_root, s_as_overlay);

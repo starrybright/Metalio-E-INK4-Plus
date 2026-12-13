@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "business/wallpaper/reading_standby_cover.h"
 
 // 待机 Overlay：叠加在当前页面之上，不销毁底层页面。
 class StandbyPresentation {
@@ -50,18 +51,27 @@ public:
     /** @brief 目前是否為資訊疊加待機變體（89.12） */
     static bool InfoOverlayActive();
 
-    /** @brief 單張資訊卡的精確矩形（逐卡落墨裁剪用）；index 0=上卡、1=下卡，
+    /** @brief 目前是否為閱讀待機封面變體（A/B/C 任一版面） */
+    static bool CoverActive();
+
+    /** @brief 閱讀待機封面版面；非封面變體回傳 Off */
+    static ReadingStandbyCoverMode CoverMode();
+
+    /** @brief 是否有逐卡落墨的卡片 overlay（資訊卡 B／封面＋資訊卡／封面＋書名進度文字區） */
+    static bool CardOverlayActive();
+
+    /** @brief 單張卡片的精確矩形（逐卡落墨裁剪用）；資訊卡 index 0=上卡、1=下卡，封面 C 文字區 index 0，
      *  卡片不存在或隱藏時回傳 false。不可用聯集矩形近似：LVGL 重畫矩形內的
      *  非卡片像素會整片寫回緩衝並洗掉桌布（89.13 實機 bug）。 */
     static bool InfoOverlayCardArea(int index, int* x1, int* y1, int* x2, int* y2);
 
-    /** @brief 標記單張資訊卡待重畫（Park 逐卡落墨前呼叫） */
+    /** @brief 標記單張卡片待重畫（Park 逐卡落墨前呼叫） */
     static void InfoOverlayInvalidateCard(int index);
 
-    /** @brief 資訊卡圓角半徑（落墨後還原圓角外像素用） */
+    /** @brief 卡片圓角半徑（落墨後還原圓角外像素用；封面 C 文字區為 0） */
     static int InfoOverlayCardRadius();
 
-    /** @brief 資訊模式桌布解碼失敗時重建經典待機；成功回傳 true（呼叫端再渲染送出） */
+    /** @brief 資訊模式桌布／封面解碼失敗時重建經典待機；成功回傳 true（呼叫端再渲染送出） */
     static bool InfoOverlayFallbackToClassic();
 
     /** @brief 資訊卡重畫期間隱藏/還原底層畫面物件（89.13）：桌布已直接寫入緩衝，

@@ -13,6 +13,7 @@
 #include "boards/common/storage/sd_access.h"
 #include "infra/storage/sd_paths.h"
 #include "infra/storage/settings.h"
+#include "sysmgmt/tasks/task_executor.h"
 
 static constexpr const char* kLogTag = "WpActive";
 static constexpr const char* kNvsNs = "wallpaper";
@@ -29,6 +30,10 @@ static std::mutex s_cache_mutex; // 只保护名称快照，不覆盖磁盘访�
 static std::atomic<bool> s_standby_selected{false};
 static std::atomic<uint8_t> s_mode[static_cast<size_t>(WallpaperActiveSlot::Count)]{};  // WallpaperDisplayMode
 static std::atomic<bool> s_info_todos{true};  // 資訊疊加清單卡開關（A 版預設開）
+static std::atomic<uint8_t> s_read_cover_mode{static_cast<uint8_t>(ReadingStandbyCoverMode::CoverInfo)};
+static std::atomic<int32_t> s_read_cover_pending{-1};  // 待寫入 NVS 的版面值；-1 無待寫
+static std::atomic<int32_t> s_info_todos_pending{-1};  // 待寫入 NVS 的清單卡開關；-1 無待寫
+static std::atomic<bool> s_read_cover_writer_running{false};
 
 static const char* NvsKeyFor(WallpaperActiveSlot slot) {
     if (slot == WallpaperActiveSlot::Reading) {
@@ -57,6 +62,8 @@ static const char* ModeKey(WallpaperActiveSlot slot) {
 }
 
 static constexpr const char* kInfoTodosKey = "stb_info_todos";
+// 閱讀待機封面版面；獨立鍵，清除待機桌布或降版都不影響既有桌布設定。
+static constexpr const char* kReadCoverKey = "stb_read_cover";
 
 static bool FileExistsRegular(const char* path) {
     struct stat st{};
@@ -163,7 +170,14 @@ static void LoadAllFromNvsIntoCache() {
     bool defer_ready = false;
     {
         Settings settings(kNvsNs, false);
-        s_info_todos.store(settings.GetBool(kInfoTodosKey, true));
+        if (s_info_todos_pending.load() < 0) {
+            s_info_todos.store(settings.GetBool(kInfoTodosKey, true));
+        }
+        // 使用者剛改過但背景寫入未完成時，快取比 NVS 新，不可被舊值蓋回。
+        if (s_read_cover_pending.load() < 0) {
+            s_read_cover_mode.store(static_cast<uint8_t>(
+                ReadingStandbyCoverModeFromStored(settings.GetInt(kReadCoverKey, -1))));
+        }
     }
     for (uint8_t s = 0; s < static_cast<uint8_t>(WallpaperActiveSlot::Count); ++s) {
         const WallpaperActiveSlot slot = static_cast<WallpaperActiveSlot>(s);
@@ -380,9 +394,73 @@ bool Wallpaper_SetStandbyInfoTodosEnabled(bool enabled, std::string& err_out) {
         err_out = LangString_STORAGE_IO_ERROR;
         return false;
     }
+    s_info_todos_pending.store(-1);
     s_info_todos.store(enabled);
     ESP_LOGI(kLogTag, "standby info todos=%d", enabled ? 1 : 0);
     return true;
+}
+
+ReadingStandbyCoverMode Wallpaper_ReadingStandbyCoverMode() {
+    return ReadingStandbyCoverModeFromStored(s_read_cover_mode.load(std::memory_order_acquire));
+}
+
+static void PersistStandbyCoverSettings() {
+    for (;;) {
+        const int32_t pending_mode = s_read_cover_pending.exchange(-1);
+        const int32_t pending_todos = s_info_todos_pending.exchange(-1);
+        if (pending_mode < 0 && pending_todos < 0) {
+            break;
+        }
+        Settings settings(kNvsNs, true);
+        const bool mode_ok = pending_mode < 0 || settings.SetInt(kReadCoverKey, pending_mode);
+        const bool todos_ok = pending_todos < 0 || settings.SetBool(kInfoTodosKey, pending_todos != 0);
+        if (!mode_ok || !todos_ok || !settings.Commit()) {
+            ESP_LOGW(kLogTag, "standby cover settings persist failed");
+            // 寫入失敗保留待寫值，下次設定時再試；快取已生效不回退 UI。
+            int32_t empty = -1;
+            if (pending_mode >= 0) {
+                s_read_cover_pending.compare_exchange_strong(empty, pending_mode);
+            }
+            empty = -1;
+            if (pending_todos >= 0) {
+                s_info_todos_pending.compare_exchange_strong(empty, pending_todos);
+            }
+            break;
+        }
+        ESP_LOGI(kLogTag, "standby cover settings saved mode=%d todos=%d", static_cast<int>(pending_mode),
+                 static_cast<int>(pending_todos));
+    }
+    s_read_cover_writer_running.store(false, std::memory_order_release);
+    // 寫入期間又有新值進來時補跑一輪，避免漏寫。
+    if ((s_read_cover_pending.load() >= 0 || s_info_todos_pending.load() >= 0) &&
+        !s_read_cover_writer_running.exchange(true, std::memory_order_acq_rel)) {
+        if (!TaskExecutor::Schedule(PersistStandbyCoverSettings, TaskDomain::Storage)) {
+            s_read_cover_writer_running.store(false, std::memory_order_release);
+        }
+    }
+}
+
+static void ScheduleStandbyCoverSettingsWriter() {
+    if (!s_read_cover_writer_running.exchange(true, std::memory_order_acq_rel)) {
+        // 內部 RAM 棧的儲存工作任務，避免從 LVGL 的 PSRAM 棧存取 NVS。
+        if (!TaskExecutor::Schedule(PersistStandbyCoverSettings, TaskDomain::Storage)) {
+            s_read_cover_writer_running.store(false, std::memory_order_release);
+            ESP_LOGW(kLogTag, "standby cover settings writer schedule failed");
+        }
+    }
+}
+
+void Wallpaper_SetReadingStandbyCoverMode(ReadingStandbyCoverMode mode) {
+    const int32_t value = static_cast<int32_t>(ReadingStandbyCoverModeFromStored(static_cast<int32_t>(mode)));
+    s_read_cover_mode.store(static_cast<uint8_t>(value), std::memory_order_release);
+    s_read_cover_pending.store(value, std::memory_order_release);
+    ScheduleStandbyCoverSettingsWriter();
+}
+
+void Wallpaper_SetStandbyInfoTodosEnabledAsync(bool enabled) {
+    s_info_todos.store(enabled, std::memory_order_release);
+    s_info_todos_pending.store(enabled ? 1 : 0, std::memory_order_release);
+    ScheduleStandbyCoverSettingsWriter();
 }
 
 bool Wallpaper_SetActiveFromFile(const char* path_or_name, std::string& err_out, bool overlay) {

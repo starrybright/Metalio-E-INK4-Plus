@@ -6,6 +6,7 @@
 #include "assets/lang_config.h"
 #include "ui/apps/settings/settings_common.h"
 #include "sysmgmt/power/policy/power_policy.h"
+#include "business/wallpaper/wallpaper_active.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 
 static constexpr int kCurrentCount = sizeof(kChargeCurrentOptionsMa) / sizeof(kChargeCurrentOptionsMa[0]);
@@ -22,6 +23,14 @@ static constexpr int kNetGraceCount =
 static constexpr int kStandbyOffCount =
     sizeof(kPowerPolicyStandbyOffOptionsSec) / sizeof(kPowerPolicyStandbyOffOptionsSec[0]);
 
+static constexpr ReadingStandbyCoverMode kReadCoverModes[] = {
+    ReadingStandbyCoverMode::Off,
+    ReadingStandbyCoverMode::CoverOnly,
+    ReadingStandbyCoverMode::CoverInfo,
+    ReadingStandbyCoverMode::CoverProgress,
+};
+static constexpr int kReadCoverCount = sizeof(kReadCoverModes) / sizeof(kReadCoverModes[0]);
+
 struct SettingsPowerTabPowerUi {
     lv_obj_t* charging_rows[kCurrentCount] = {};
     lv_obj_t* charging_error = nullptr;
@@ -29,6 +38,8 @@ struct SettingsPowerTabPowerUi {
     lv_obj_t* cpu_mode_hint = nullptr;
     lv_obj_t* grace_rows[kNetGraceCount] = {};
     lv_obj_t* standby_off_rows[kStandbyOffCount] = {};
+    lv_obj_t* read_cover_rows[kReadCoverCount] = {};
+    lv_obj_t* read_cover_todos_row = nullptr;
 };
 
 static SettingsPowerTabPowerUi s_ui;
@@ -128,6 +139,20 @@ static void RefreshOptions() {
             SettingsSetListRowCurrent(s_ui.standby_off_rows[i], kPowerPolicyStandbyOffOptionsSec[i] == standby_off_s);
         }
     }
+    const ReadingStandbyCoverMode read_cover = Wallpaper_ReadingStandbyCoverMode();
+    for (int i = 0; i < kReadCoverCount; ++i) {
+        if (s_ui.read_cover_rows[i] != nullptr) {
+            SettingsSetListRowCurrent(s_ui.read_cover_rows[i], kReadCoverModes[i] == read_cover);
+        }
+    }
+    if (s_ui.read_cover_todos_row != nullptr) {
+        // 清單卡開關與桌布「全螢幕＋資訊」共用同一值；僅 B 版面顯示。
+        const bool show = read_cover == ReadingStandbyCoverMode::CoverInfo;
+        lv_obj_set_flag(s_ui.read_cover_todos_row, LV_OBJ_FLAG_HIDDEN, !show);
+        if (show) {
+            SettingsSetListRowCurrent(s_ui.read_cover_todos_row, Wallpaper_StandbyInfoTodosEnabled());
+        }
+    }
 }
 
 static void OnCpuModeClicked(lv_event_t* e) {
@@ -142,6 +167,20 @@ static void OnNetGraceClicked(lv_event_t* e) {
         return;
     }
     PowerPolicy::GetInstance().SetNetGraceSec(sec);
+    RefreshOptions();
+}
+
+static void OnReadCoverClicked(lv_event_t* e) {
+    const auto mode = static_cast<ReadingStandbyCoverMode>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+    if (Wallpaper_ReadingStandbyCoverMode() == mode) {
+        return;
+    }
+    Wallpaper_SetReadingStandbyCoverMode(mode);
+    RefreshOptions();
+}
+
+static void OnReadCoverTodosClicked(lv_event_t* /*e*/) {
+    Wallpaper_SetStandbyInfoTodosEnabledAsync(!Wallpaper_StandbyInfoTodosEnabled());
     RefreshOptions();
 }
 
@@ -198,6 +237,22 @@ void SettingsPowerTab_Build(lv_obj_t* page) {
     char hint[128];
     std::snprintf(hint, sizeof(hint), LangString_SETTINGS_POWER_STANDBY_HINT, duration);
     SettingsCreateSectionHint(standby, hint);
+    auto* read_cover = SettingsCreateSection(page, LangString_SETTINGS_READ_COVER_TITLE);
+    auto* read_cover_group = SettingsCreateListGroup(read_cover);
+    const char* read_cover_titles[] = {
+        LangString_SETTINGS_READ_COVER_OFF,
+        LangString_SETTINGS_READ_COVER_ONLY,
+        LangString_SETTINGS_READ_COVER_INFO,
+        LangString_SETTINGS_READ_COVER_PROGRESS,
+    };
+    for (int i = 0; i < kReadCoverCount; ++i) {
+        s_ui.read_cover_rows[i] = SettingsCreateListRow(read_cover_group, read_cover_titles[i], "",
+                                                        OnReadCoverClicked, static_cast<int>(kReadCoverModes[i]),
+                                                        false);
+    }
+    s_ui.read_cover_todos_row = SettingsCreateListRow(read_cover_group, LangString_SETTINGS_READ_COVER_TODOS, "",
+                                                      OnReadCoverTodosClicked, 0, false);
+    SettingsCreateSectionHint(read_cover, LangString_SETTINGS_READ_COVER_HINT);
     RefreshOptions();
 }
 
