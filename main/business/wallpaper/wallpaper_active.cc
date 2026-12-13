@@ -385,22 +385,6 @@ bool Wallpaper_SetStandbyInfoTodosEnabled(bool enabled, std::string& err_out) {
     return true;
 }
 
-bool Wallpaper_IsActiveFilename(const char* filename) {
-    if (filename == nullptr || filename[0] == '\0') {
-        return false;
-    }
-    const std::string active = Wallpaper_GetActiveFilename();
-    return !active.empty() && active == filename;
-}
-
-bool Wallpaper_IsStandbyFilename(const char* filename) {
-    if (filename == nullptr || filename[0] == '\0') {
-        return false;
-    }
-    const std::string active = Wallpaper_GetStandbyFilename();
-    return !active.empty() && active == filename;
-}
-
 bool Wallpaper_SetActiveFromFile(const char* path_or_name, std::string& err_out, bool overlay) {
     return SetSlotFromFile(WallpaperActiveSlot::Shutdown, path_or_name, err_out,
                            overlay ? WallpaperDisplayMode::OverlayAlpha : WallpaperDisplayMode::Fullscreen);

@@ -19,7 +19,6 @@
 constexpr const char* TAG = "BookScreen";
 constexpr const char* kScreenLibrary = "book";          // 阅读首页
 constexpr const char* kScreenBookshelf = "book_shelf";  // 我的书架网格
-constexpr const char* kScreenDetail = "book_detail";
 constexpr const char* kScreenRead = "book_read";
 // 轻量 epdfont：索引常驻 + 按页预热位图（替代整库 lv_binfont）
 // 命名：misans_{px}_{bpp}.ef ，默认 25px / 2bpp；实际路径由 NVS 偏好决定
@@ -47,8 +46,6 @@ struct ReadFontEntry {
     std::vector<std::string> member_files;  // 字族全部成員檔（含原廠備用長名；多選/判定用）
 };
 
-constexpr lv_coord_t kDetailCoverMaxW = UiSx(152);
-constexpr lv_coord_t kDetailCoverMaxH = UiSy(214);
 
 struct BookUiState {
     struct Shelf {
@@ -103,21 +100,9 @@ struct BookUiState {
         std::vector<ListCoverPending> list_cover_pending;
     } shelf;
 
-    struct Detail {
-        lv_obj_t* detail_scr = nullptr;
-        RasterImage detail_cover;
-        // 无旁路时后台补文件内封面；token 作废离开/换书的迟到回调
-        std::atomic<uint32_t> detail_cover_token{0};
-        lv_obj_t* detail_cover_host = nullptr;
-        lv_coord_t detail_cover_fw = kDetailCoverMaxW;  // 详情封面外框宽
-        lv_coord_t detail_cover_fh = kDetailCoverMaxH;  // 详情封面外框高
-        lv_obj_t* detail_title_lbl = nullptr;
-        lv_obj_t* detail_meta_lbl = nullptr;
-        BookFormat detail_format = BookFormat::kTxt;
-    } detail;
-
     struct Reader {
         std::unique_ptr<BookSession> session;
+        RasterImage toc_cover;
         lv_obj_t* read_scr = nullptr;
         lv_obj_t* content = nullptr;
         lv_obj_t* text_raster_image = nullptr;  // Cleared by the image's DELETE event.
@@ -283,7 +268,6 @@ struct BookUiState {
 enum class ReaderGeomMode : uint8_t { kImmersive = 0, kOverlayList };
 
 extern ScreenPaintCoalesce s_reader_paint;
-extern ScreenPaintCoalesce s_library_paint;
 extern ScreenPaintCoalesce s_shelf_check_paint;
 extern ScreenPaintCoalesce s_toc_paint;
 extern ScreenPaintCoalesce s_settings_sheet_paint;

@@ -137,8 +137,9 @@ static const ConfigField kFields[] = {
     CFG_TEXT("wallpaper", "reading", "", SD_FILE_NAME_MAX_BYTES),
     CFG_BOOL("wallpaper", "off_overlay", false),
     CFG_BOOL("wallpaper", "stb_overlay", false),
-    CFG_INT("clock", "offset", 1000000, -50400, 1000000),
+    CFG_INT("clock", "offset", 28800, -50400, 1000000),
     CFG_TEXT("clock", "timezone", "", 96),
+    CFG_BOOL("clock", "auto_time", true),
     CFG_INT("chat_cloud", "provider", BOARD_CHAT_PROVIDER_DEFAULT, 0, 3),
     CFG_TEXT("chat_cloud", "xz_ota_url", "", 0),
     CFG_TEXT("chat_cloud", "sh_ota_url", "", 0),
@@ -397,6 +398,9 @@ static bool ValidValue(const ConfigField& field, const cJSON* value) {
         return false;
     }
     const int number = value->valueint;
+    if (HasKey(field, "provider") && !std::strcmp(field.ns, "chat_cloud")) {
+        return number >= 0 && number <= 3;  // 百問/小智/網易/小智自架
+    }
     if (HasKey(field, "offset") && !std::strcmp(field.ns, "clock")) {
         return number == 1000000 || number <= 50400;
     }

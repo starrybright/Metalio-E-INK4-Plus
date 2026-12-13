@@ -33,7 +33,6 @@
 #include "ui/apps/book/settings/book_ttf_actions.h"
 #include "ui/apps/book/settings/book_ttf_panel.h"
 #include "ui/apps/book/shelf/book_bookshelf.h"
-#include "ui/apps/book/shelf/book_detail.h"
 #include "ui/apps/book/shelf/book_home.h"
 #include "ui/apps/book/shelf/book_shelf_ops.h"
 #include "ui/apps/standby/standby_screen.h"
@@ -166,13 +165,6 @@ bool BookScreen::OnVkKeyLongPress(const char* key_name) {
     return VkPageRepeatTryStart(key_name, BookPageRepeatStep);
 }
 
-bool BookScreen::OnVkKeyPressUp(const char* key_name) {
-    if (!VkPageRepeatOnPressUp(key_name)) {
-        return false;
-    }
-    return true;
-}
-
 bool BookScreen::OnPageKey(const char* key_name, bool long_press) {
     const char* screen = VkKey_ActiveScreen();
     auto& st = Book_State();
@@ -239,16 +231,16 @@ bool BookScreen::OnVkKey(const char* key_name) {
                 }
                 return true;
             }
-            BookLvAsync(BackToDetailAsync);
+            BookLvAsync(LeaveReaderToLibraryAsync);
             return true;
         }
         if (st.reader.opening.load()) {
             return true;  // 解析中：翻页键无效；HOME 已在上方处理
         }
         if (!st.reader.session || !st.reader.session->IsOpen()) {
-            // 打开失败页：上一页回详情
+            // 打开失败时，上页键返回书库。
             if (std::strcmp(key_name, "vk_prev") == 0) {
-                BookLvAsync(BackToDetailAsync);
+                BookLvAsync(LeaveReaderToLibraryAsync);
             }
             return true;
         }
@@ -295,35 +287,12 @@ bool BookScreen::OnVkKey(const char* key_name) {
         }
         if (std::strcmp(key_name, "vk_prev") == 0) {
             if (!QueueReaderPageTurn(-1)) {
-                BookLvAsync(BackToDetailAsync);
+                BookLvAsync(LeaveReaderToLibraryAsync);
             }
             return true;
         }
         if (std::strcmp(key_name, "vk_next") == 0) {
             QueueReaderPageTurn(1);
-            return true;
-        }
-        return true;
-    }
-
-    if (std::strcmp(screen, kScreenDetail) == 0) {
-        if (std::strcmp(key_name, "vk_home") == 0) {
-            BookLvAsync(BackToLibraryAsync);
-            return true;
-        }
-        if (std::strcmp(key_name, "vk_prev") == 0) {
-            BookLvAsync(BackToLibraryAsync);
-            return true;
-        }
-        if (std::strcmp(key_name, "vk_next") == 0) {
-            if (st.reader.opening.load()) {
-                ESP_LOGW(TAG, "detail vk_next start ignored: opening=1 open_token=%u sel=%d",
-                         static_cast<unsigned>(st.reader.open_token.load()), st.shelf.selected);
-            } else if (ReaderWorkersBusy()) {
-                WarnReaderWorkersBusy("detail vk_next");
-            } else {
-                BookLvAsync(StartReadAsync, reinterpret_cast<void*>(static_cast<intptr_t>(st.shelf.selected)));
-            }
             return true;
         }
         return true;
@@ -354,7 +323,7 @@ bool BookScreen::OnVkKey(const char* key_name) {
         if (std::strcmp(key_name, "vk_prev") == 0) {
             if (st.shelf.list_page > 0) {
                 --st.shelf.list_page;
-                RequestRenderBookshelfPage(true);
+                RequestRenderBookLibrary(true);
                 return true;
             }
             // 列表模式：子目录先退回上层（扫盘禁止在 touch_feed 同步做）
@@ -370,7 +339,7 @@ bool BookScreen::OnVkKey(const char* key_name) {
         if (std::strcmp(key_name, "vk_next") == 0) {
             if (st.shelf.list_page + 1 < Book_ListPageCount()) {
                 ++st.shelf.list_page;
-                RequestRenderBookshelfPage(true);
+                RequestRenderBookLibrary(true);
             }
             return true;
         }
@@ -473,6 +442,9 @@ void BookScreen::PollStandbyWork() {
         ReturnToTtfList();
     }
     if (st.reader.read_chrome == BookUiState::ReadChrome::kSettings) {
+        if (st.settings.reader_tab == 0 && st.settings.reader_sheet_cover.empty()) {
+            st.settings.reader_sheet_body = nullptr;
+        }
         RequestSettingsSheetPaint();
     }
 }
@@ -488,7 +460,6 @@ void RequestOpenAssistantFromBook() {
         RequestOpenAssistantFromReader();
         return;
     }
-    CancelDetailCoverLoad();
     CancelListCoverFill();
     ESP_LOGI(TAG, "AI long (%s) -> assistant", screen != nullptr ? screen : "?");
     ConversationPresentation::RequestOpen();
@@ -513,7 +484,7 @@ bool BookPageRepeatStep(int page_delta) {
             return false;
         }
         st.shelf.list_page = next;
-        RequestRenderBookshelfPage(true);
+        RequestRenderBookLibrary(true);
         return page_delta < 0 ? st.shelf.list_page > 0 : st.shelf.list_page < last;
     }
 

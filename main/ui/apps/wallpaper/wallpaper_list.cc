@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -231,8 +230,11 @@ static void RequestWallpaperDirectory(bool refresh) {
     st.list.loading = true;
     st.list.failed = false;
     // loaded_page 保留舊值：重掃期間以舊內容呈現（stale-while-revalidate）。
-    // 同頁重掃不取消縮圖填入；換頁或無內容才作廢在途解碼。
+    // 同頁重掃不取消縮圖填入；換頁或無內容才作廢在途解碼與灰階補充幀。
     if (st.list.loaded_page != st.list.list_page) {
+        if (st.mode == UiMode::kList) {
+            st.lifecycle.CancelDetails();
+        }
         CancelThumbFill();
     }
     s_wallpaper_directory.Request({s_requested_dir}, WallpaperDirectoryFilter, s_requested_page, st.list.list_per_page,
@@ -288,16 +290,11 @@ void ShowCellStatus(lv_obj_t* cell, const char* text) {
     lv_obj_clear_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
 }
 
-static std::atomic<bool> s_wallpaper_screen_change{false};
-
 void PaintWallpaperList() {
-    ESP_LOGI(TAG, "async RebuildListPage page=%d/%d begin", Wallpaper_State().list.list_page + 1,
-             Wallpaper_ListPageCount());
     RebuildListPage();
-    if (s_wallpaper_screen_change.exchange(false)) {
-        Wallpaper_RevealAfterWhite();
+    if (std::exchange(Wallpaper_State().list.screen_change, false)) {
+        Wallpaper_RequestPageRefresh();
     }
-    ESP_LOGI(TAG, "async RebuildListPage done");
 }
 
 void RefreshActiveName() {
@@ -369,7 +366,6 @@ lv_obj_t* CreateGridCell(lv_obj_t* parent, int index, lv_coord_t cell_w, lv_coor
     lv_obj_remove_style_all(cell);
     lv_obj_set_size(cell, cell_w, cover_h);
     lv_obj_set_style_radius(cell, kCoverRadius, 0);
-    lv_obj_set_style_clip_corner(cell, true, 0);
     lv_obj_set_style_border_width(cell, kGridFrameBorder, 0);
     lv_obj_set_style_border_color(cell, UiColorForeground(), 0);
     lv_obj_set_style_pad_all(cell, kGridFrameBorder, 0);
@@ -435,7 +431,7 @@ lv_obj_t* CreateGridCell(lv_obj_t* parent, int index, lv_coord_t cell_w, lv_coor
     return cell;
 }
 
-void PaintCellThumb(int index) {
+void PaintCellThumb(int index, bool details) {
     lv_obj_t* cell = FindCell(index);
     if (cell == nullptr || !lv_obj_is_valid(cell)) {
         return;
@@ -477,9 +473,13 @@ void PaintCellThumb(int index) {
     lv_obj_center(thumb);
     lv_obj_move_to_index(thumb, 0);
     lv_obj_clear_flag(thumb, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_clip_corner(cell, true, 0);
+    if (details) {
+        UiPageLifecycle::MarkDetails(thumb);
+    }
 }
 
-void RebuildListPageInternal() {
+void RebuildListPage() {
     auto& state = Wallpaper_State();
     if (state.sd_ready && (s_requested_dir != SD_PATH_WALLPAPER || s_requested_page != state.list.list_page)) {
         RequestWallpaperDirectory(false);
@@ -590,28 +590,27 @@ void RebuildListPageInternal() {
     state.list.grid_signature = WallpaperGridSignature();
     UpdateWallpaperPageLabelIfChanged();
     RefreshWpFooterMode();
-    // 页面帧提交后再启动解码，避免缩略图任务延迟页面清屏。
-    EpdAfterNextSubmit(ScheduleThumbFill);
-}
-
-void RebuildListPage() {
-    RebuildListPageInternal();
+    if (state.mode == UiMode::kList && std::any_of(state.list.thumbs.begin(), state.list.thumbs.end(),
+                                                 [](const auto& thumb) { return !thumb; })) {
+        state.lifecycle.DeferDetails(ScheduleThumbFill);
+    }
 }
 
 void RequestWallpaperListRebuild(bool screen_change) {
-    if (screen_change) {
-        s_wallpaper_screen_change.store(true);
-    }
+    Wallpaper_State().list.screen_change |= screen_change;
     if (Wallpaper_State().wallpaper_paint.paint == nullptr) {
         Wallpaper_State().wallpaper_paint.paint = PaintWallpaperList;
     }
     ScreenPaintCoalesceRequest(&Wallpaper_State().wallpaper_paint);
 }
 
-void Wallpaper_RevealAfterWhite() {
+void Wallpaper_RequestPageRefresh() {
     EpdCancelPageTurn();
     EpdRequestScreenChange();
     if (Wallpaper_State().ui.screen != nullptr) {
+        if (Wallpaper_State().ui.screen == lv_screen_active()) {
+            EpdRequestContentChange();
+        }
         lv_obj_invalidate(Wallpaper_State().ui.screen);
     }
 }

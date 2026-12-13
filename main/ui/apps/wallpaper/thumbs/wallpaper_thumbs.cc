@@ -27,7 +27,7 @@ struct WallpaperThumbsThumbWorkItem {
     char path[SD_FILE_PATH_CAPACITY] = {};  // 图片文件路径
     int64_t mtime = 0;                      // 文件版本
     size_t bytes = 0;                       // 列表收集的文件长度
-    uint64_t cost = 0;                      // 仅影响后台处理顺序的预计成本
+    uint64_t cost = 0;                      // 解码成本，零表示已从缓存提交
 };
 
 struct WallpaperThumbsThumbFillWork : ScreenUiCompletion {
@@ -60,7 +60,7 @@ static void FlushThumbPaints() {
         return;  // 離開列表時丟棄待上墨標記，縮圖資料仍在 state，重建頁面時會畫出
     }
     for (const int index : dirty) {
-        PaintCellThumb(index);
+        PaintCellThumb(index, true);  // 灰階補充幀（上游 90 details）
     }
 }
 
@@ -99,6 +99,7 @@ static void ClearThumbPaints() {
 }
 
 struct WallpaperThumbsThumbOneMsg : ScreenUiCompletion {
+    uint32_t seq = 0;
     uint32_t epoch = 0;
     uint32_t generation = 0;                           // 页面生命周期代数
     int index = -1;                                    // 文件列表索引
@@ -112,7 +113,7 @@ static void ApplyThumbOne(ScreenUiCompletion* completion) {
     std::unique_ptr<WallpaperThumbsThumbOneMsg> msg(static_cast<WallpaperThumbsThumbOneMsg*>(completion));
     const bool alive = Wallpaper_State().screen_alive && msg->epoch == Wallpaper_State().epoch &&
                        !Wallpaper_State().decode_paused.load() &&
-                       msg->generation == Wallpaper_State().decode_generation.load();
+                       msg->generation == Wallpaper_State().decode_generation.load() && msg->seq == s_thumb_seq.load();
     const int per_page = Wallpaper_State().list.list_per_page;
     const int start = 0;
     const bool slot_ok =
@@ -156,6 +157,28 @@ static void ApplyThumbBatch(ScreenUiCompletion* completion) {
     }
 }
 
+static bool PostThumbResult(WallpaperThumbsThumbFillWork& work, const WallpaperThumbsThumbWorkItem& item,
+                            std::unique_ptr<RasterImage> image, ImageDecodeError error = ImageDecodeError::kNone,
+                            const StorageError& storage_error = {}) {
+    auto* msg = new (std::nothrow) WallpaperThumbsThumbOneMsg{};
+    if (!msg) {
+        work.error = ImageDecodeError::kNoMemory;
+        ESP_LOGE(TAG, "thumbnail completion allocation failed: index=%d", item.index);
+        return false;
+    }
+    msg->apply = ApplyThumbOne;
+    msg->seq = work.seq;
+    msg->epoch = work.epoch;
+    msg->generation = work.generation;
+    msg->index = item.index;
+    std::snprintf(msg->path, sizeof(msg->path), "%s", item.path);
+    msg->img = std::move(image);
+    msg->error = error;
+    msg->storage_error = storage_error;
+    ScreenCompleteWork(msg);
+    return true;
+}
+
 static void RunThumbWork(WallpaperThumbsThumbFillWork* work) {
     struct CancelContext {
         WallpaperThumbsThumbFillWork* work;  // 缩略图批次
@@ -171,22 +194,28 @@ static void RunThumbWork(WallpaperThumbsThumbFillWork* work) {
         if (cancelled(&cancel)) {
             return;
         }
-        item.cost = Wallpaper_EstimateThumbCost(item.path, item.bytes, cancelled, &cancel);
+        auto image = std::make_unique<RasterImage>();
+        if (GetListThumbnail(item.path, work->decode_w, work->decode_h, item.bytes, item.mtime, *image) &&
+            !image->empty()) {
+            if (!PostThumbResult(*work, item, std::move(image))) {
+                return;
+            }
+        } else {
+            item.cost = Wallpaper_EstimateThumbCost(item.path, item.bytes, cancelled, &cancel);
+        }
     }
     std::sort(work->items.begin(), work->items.end(),
               [](const WallpaperThumbsThumbWorkItem& a, const WallpaperThumbsThumbWorkItem& b) {
                   return a.cost != b.cost ? a.cost < b.cost : a.index < b.index;
               });
     for (const auto& item : work->items) {
-        if (s_thumb_seq.load(std::memory_order_acquire) != work->seq || Wallpaper_State().epoch != work->epoch) {
-            break;
+        if (cancelled(&cancel)) {
+            return;
         }
-        auto img = std::unique_ptr<RasterImage>(new (std::nothrow) RasterImage());
-        if (img == nullptr) {
-            work->error = ImageDecodeError::kNoMemory;
-            ESP_LOGE(TAG, "thumb alloc fail idx=%d", item.index);
-            break;
+        if (item.cost == 0) {
+            continue;
         }
+        auto img = std::make_unique<RasterImage>();
         StorageError storage_error; // 文件访问错误
         ImageDecodeError error = ImageDecodeError::kNone;
         // 解碼前先查快取（RAM→SD sidecar）：命中直接交付，不重解也不重寫 sidecar。
@@ -199,43 +228,24 @@ static void RunThumbWork(WallpaperThumbsThumbFillWork* work) {
                  !img->empty();
         }
         if (cancelled(&cancel)) {
-            break;
+            return;
         }
         if (!ok) {
             img->Reset();
         } else if (!from_cache) {
             CacheListThumbnail(item.path, work->decode_w, work->decode_h, item.bytes, item.mtime, *img);
         }
-        if (Wallpaper_State().epoch != work->epoch) {
-            break;
-        }
-        const bool page_left = s_thumb_seq.load(std::memory_order_acquire) != work->seq;
-        auto* msg = new (std::nothrow) WallpaperThumbsThumbOneMsg{};
-        if (msg == nullptr) {
-            work->error = ImageDecodeError::kNoMemory;
-            ESP_LOGE(TAG, "thumbnail completion allocation failed: index=%d", item.index);
-            break;
-        }
-        msg->apply = ApplyThumbOne;
-        msg->epoch = work->epoch;
-        msg->generation = work->generation;
-        msg->index = item.index;
-        std::snprintf(msg->path, sizeof(msg->path), "%s", item.path);
-        msg->img = std::move(img);
-        msg->error = error;
-        msg->storage_error = storage_error;
         if (storage_error && !work->storage_error) {
             work->storage_error = storage_error;
             LogStorageError(TAG, storage_error);
         }
-        ScreenCompleteWork(msg);
-        if (page_left) {
-            break;
+        if (!PostThumbResult(*work, item, std::move(img), error, storage_error)) {
+            return;
         }
     }
 }
 
-static void ThumbFillTask(void* /*arg*/) {
+static void ThumbFillTask() {
     for (;;) {
         std::unique_ptr<WallpaperThumbsThumbFillWork> work(s_thumb_posted.exchange(nullptr, std::memory_order_acq_rel));
         if (work == nullptr) {
@@ -254,10 +264,6 @@ static void ThumbFillTask(void* /*arg*/) {
         }
         ScreenCompleteWork(work.release());
     }
-}
-
-static bool StartThumbTask() {
-    return TaskExecutor::Schedule([] { ThumbFillTask(nullptr); }, TaskDomain::Image);
 }
 
 void CancelThumbFill() {
@@ -307,16 +313,13 @@ void ScheduleThumbFill() try {
         CancelThumbFill();
         return;
     }
-    const unsigned n = static_cast<unsigned>(work->items.size());
-    const int page = Wallpaper_State().list.list_page + 1;
     work->seq = s_thumb_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
     auto* old = s_thumb_posted.exchange(work.release(), std::memory_order_acq_rel);
     delete old;
-    ESP_LOGI(TAG, "thumb fill async n=%u page=%d", n, page);
     if (Wallpaper_State().workers.thumb_busy.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
-    if (!StartThumbTask()) {
+    if (!TaskExecutor::Schedule(ThumbFillTask, TaskDomain::Image)) {
         auto* leftover = s_thumb_posted.exchange(nullptr, std::memory_order_acq_rel);
         if (leftover != nullptr) {
             leftover->error = ImageDecodeError::kFailed;

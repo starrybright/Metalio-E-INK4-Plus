@@ -40,12 +40,6 @@ bool Wallpaper_StandbyInfoTodosEnabled();
 /** @brief 設定待機資訊清單卡開關並持久化；仅在非 LVGL 任务中调用。 */
 bool Wallpaper_SetStandbyInfoTodosEnabled(bool enabled, std::string& err_out);
 
-/** @brief 是否为关机壁纸文件名 */
-bool Wallpaper_IsActiveFilename(const char* filename);
-
-/** @brief 是否为待机壁纸文件名 */
-bool Wallpaper_IsStandbyFilename(const char* filename);
-
 /**
  * @brief 设置关机壁纸；仅在非 LVGL 任务中调用
  * @param overlay 为 true 时叠加当前界面，否则显示全屏壁纸

@@ -1205,10 +1205,6 @@ static bool OnVkKeyLongPress(const char* key) {
     return VkPageRepeatTryStart(key, TaskPageRepeatStep);
 }
 
-static bool OnVkKeyPressUp(const char* key) {
-    return VkPageRepeatOnPressUp(key);
-}
-
 static bool OnVkKey(const char* key) {
     if (key == nullptr) {
         return false;
@@ -1531,7 +1527,7 @@ lv_obj_t* ChecklistScreen::Create() {
         std::max<int>(1, (lv_obj_get_content_height(s_ui.list_host) + kRowGap) / (EstimatedTwoLineRowH() + kRowGap));
     VkKey_AttachScreen(scr, kScreenId,
                        VkKeyScreenDesc{ChecklistScreen::Create, OnVkKey, nullptr, nullptr, nullptr, nullptr,
-                                       OnVkKeyLongPress, OnVkKeyPressUp, nullptr, nullptr, OnPageKey});
+                                       OnVkKeyLongPress, nullptr, OnPageKey});
     s_page.Bind(scr, {RefreshChecklistUi, [](UiPagePowerEvent event) {
         if (event == UiPagePowerEvent::PauseViews || event == UiPagePowerEvent::ResumeViews) {
             ChecklistScreen::SetStandby(event == UiPagePowerEvent::PauseViews);

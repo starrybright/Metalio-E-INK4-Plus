@@ -242,21 +242,6 @@ bool Assistant_OnBootLongPress() {
     return true;
 }
 
-bool Assistant_OnBootClick() {
-    // 仅短按打断 → 待命；进待机改走电源键。长按回合已在 BootKey 层屏蔽。
-    if (BootKey_DidLongPress()) {
-        ESP_LOGD(TAG, "boot short ignored: long-press already armed listen");
-        return true;
-    }
-    ESP_LOGD(TAG, "boot short -> AbortSpeakingToIdle (no listen)");
-    ConversationController::GetInstance().AbortSpeakingToIdle();
-    return true;
-}
-
-bool Assistant_OnBootDoubleClick() {
-    return AssistantBootPhoto_OnDoubleClick();
-}
-
 static bool Assistant_OnPageKey(const char* key, bool long_press) {
     // 89.36（§2.4／§7 R2）：覆蓋頁開著時翻頁鍵捲動覆蓋頁內文，不翻對話頁；
     // 已在頂端再按上一頁即關覆蓋頁（B 語意）；長按連翻本項不接（單步捲動）。
@@ -296,13 +281,6 @@ bool Assistant_OnVkKeyLongPress(const char* key) {
         return true;
     }
     return false;
-}
-
-bool Assistant_OnVkKeyPressUp(const char* key) {
-    if (key == nullptr) {
-        return false;
-    }
-    return VkPageRepeatOnPressUp(key);
 }
 
 void Assistant_UpdatePhotoAction() {
@@ -627,13 +605,10 @@ lv_obj_t* AssistantScreen::Create() {
         desc.factory = AssistantScreen::Create;
         desc.on_key = Assistant_OnVkKey;
         desc.on_page_key = Assistant_OnPageKey;
-        desc.on_boot_click = Assistant_OnBootClick;
         desc.on_boot_long_press = Assistant_OnBootLongPress;
         desc.on_boot_press_down = Assistant_OnBootPressDown;
         desc.on_boot_press_up = Assistant_OnBootPressUp;
         desc.on_key_long_press = Assistant_OnVkKeyLongPress;
-        desc.on_key_press_up = Assistant_OnVkKeyPressUp;
-        desc.on_boot_double_click = Assistant_OnBootDoubleClick;
         VkKey_AttachScreen(scr, "assistant", desc);
     }
     lv_obj_add_event_cb(scr, Assistant_OnAssistantLifecycle, LV_EVENT_SCREEN_LOADED, nullptr);

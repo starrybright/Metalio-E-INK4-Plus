@@ -105,7 +105,7 @@ void ConversationController::Poll() {
 }
 
 void ConversationController::OnSystemReady() {
-    FlushPendingXiaozhiVoice();
+    PostEvents(MAIN_EVENT_PREPARE_VOICE);
 }
 
 void ConversationController::RefreshConfiguration() {
@@ -289,14 +289,14 @@ void ConversationController::StartSessionOnTask(bool enter_listening, uint32_t g
             return;
         }
         if (protocol_ && !protocol_->IsAudioChannelOpened()) {
-            ESP_LOGI(TAG, "Xiaozhi voice: re-preload channel after standby/idle drop");
+            ESP_LOGI(TAG, "Voice: re-preload channel after standby/idle drop");
             SetDeviceState(kDeviceStateConnecting);
             if (!EnsureNetworkReady(still_needed)) {
                 if (!still_needed()) {
                     StopSessionOnTask();
                     return;
                 }
-                ESP_LOGW(TAG, "Xiaozhi voice: re-preload network not ready");
+                ESP_LOGW(TAG, "Voice: re-preload network not ready");
                 SetDeviceState(kDeviceStateIdle);
                 if (!PowerLifecycleIsStandby()) {
                     UiRestoreIdleStatus();
@@ -309,7 +309,7 @@ void ConversationController::StartSessionOnTask(bool enter_listening, uint32_t g
                     StopSessionOnTask();
                     return;
                 }
-                ESP_LOGW(TAG, "Xiaozhi voice: re-preload OpenAudioChannel failed");
+                ESP_LOGW(TAG, "Voice: re-preload OpenAudioChannel failed");
                 SetDeviceState(kDeviceStateIdle);
                 UiRestoreIdleStatus();
                 return;
@@ -388,7 +388,7 @@ void ConversationController::StartSessionOnTask(bool enter_listening, uint32_t g
             }
             return;
         }
-        ESP_LOGI(TAG, "Starting Xiaozhi voice session (%s)",
+        ESP_LOGI(TAG, "Starting Voice session (%s)",
                  enter_listening ? "hold-through listen" : "PTT: prepare only");
 
         if (!ChatCloudAvailable() || !activation_.IsReady() || activation_.NeedsBinding()) {
@@ -433,7 +433,7 @@ void ConversationController::StartSessionOnTask(bool enter_listening, uint32_t g
     // 长按进页：开通道后直接 manual 聆听，不落 Idle/待命
     if (enter_listening) {
         if (!protocol_) {
-            ESP_LOGW(TAG, "Xiaozhi voice hold-through: no protocol");
+            ESP_LOGW(TAG, "Voice hold-through: no protocol");
             SetDeviceState(kDeviceStateIdle);
             UiRestoreIdleStatus();
             return;
@@ -445,7 +445,7 @@ void ConversationController::StartSessionOnTask(bool enter_listening, uint32_t g
                     StopSessionOnTask();
                     return;
                 }
-                ESP_LOGW(TAG, "Xiaozhi voice hold-through: network not ready");
+                ESP_LOGW(TAG, "Voice hold-through: network not ready");
                 SetDeviceState(kDeviceStateIdle);
                 if (!PowerLifecycleIsStandby()) {
                     UiRestoreIdleStatus();
@@ -459,7 +459,7 @@ void ConversationController::StartSessionOnTask(bool enter_listening, uint32_t g
                     return;
                 }
                 // SetError → MAIN_EVENT_ERROR 已提示，勿双 UiShowSystemAlert
-                ESP_LOGW(TAG, "Xiaozhi voice hold-through: OpenAudioChannel failed");
+                ESP_LOGW(TAG, "Voice hold-through: OpenAudioChannel failed");
                 SetDeviceState(kDeviceStateIdle);
                 UiRestoreIdleStatus();
                 return;
@@ -486,7 +486,7 @@ void ConversationController::StartSessionOnTask(bool enter_listening, uint32_t g
     if (protocol_ && !protocol_->IsAudioChannelOpened()) {
         SetDeviceState(kDeviceStateConnecting);
         if (!EnsureNetworkReady(still_needed)) {
-            ESP_LOGW(TAG, "Xiaozhi voice: preload network not ready; retry on PTT");
+            ESP_LOGW(TAG, "Voice: preload network not ready; retry on PTT");
             if (!still_needed()) {
                 if (!PowerLifecycleIsStandby()) {
                     StopSessionOnTask();
@@ -499,7 +499,7 @@ void ConversationController::StartSessionOnTask(bool enter_listening, uint32_t g
             UiRestoreIdleStatus();
             UiShowSystemAlert(LangString_SERVER_NOT_CONNECTED, LangString_SERVER_NOT_CONNECTED, "cloud_slash");
         } else if (!protocol_->OpenAudioChannel()) {
-            ESP_LOGW(TAG, "Xiaozhi voice: preload OpenAudioChannel failed; retry on PTT");
+            ESP_LOGW(TAG, "Voice: preload OpenAudioChannel failed; retry on PTT");
             if (!still_needed()) {
                 StopSessionOnTask();
                 return;
@@ -550,7 +550,7 @@ void ConversationController::StopSessionOnTask() {
     if (!SystemState::GetInstance().IsVoiceActive() && !protocol_) {
         return;
     }
-    ESP_LOGI(TAG, "Stopping Xiaozhi voice session");
+    ESP_LOGI(TAG, "Stopping Voice session");
     SystemState::GetInstance().SetVoiceActive(false);
     TaskExecutor::SetRetained(TaskDomain::Voice, false);
     ++question_.turn;
@@ -599,10 +599,6 @@ bool ConversationController::RejectUnactivatedListening() {
         ConversationPresentation::Dispatch(notify);
     }
     return true;
-}
-
-void ConversationController::FlushPendingXiaozhiVoice() {
-    PostEvents(MAIN_EVENT_PREPARE_VOICE);
 }
 
 bool ConversationController::EnterContinuousListening() {

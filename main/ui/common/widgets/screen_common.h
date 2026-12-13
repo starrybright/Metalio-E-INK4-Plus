@@ -29,6 +29,9 @@ EpdStatusBar ScreenCreateStatusBar(lv_obj_t* scr);
  */
 lv_obj_t* ScreenCreateToast(lv_obj_t* parent, const char* text);
 
+/** @brief 应用顶部提示的公共外观和位置，内容与生命周期由调用方管理。 */
+void ScreenStyleToast(lv_obj_t* notice);
+
 /**
  * @brief 在顶部状态栏下方显示黑底白字圆角提示，3 秒后自动消失
  * @param text 提示文本，调用时复制；空指针或空字符串不显示
@@ -64,10 +67,12 @@ bool ScreenChoiceDialogIsOpen();
  * @param on_cancel S6：取消登記——返回鍵（UiModal）／點遮罩／
  *        ScreenDismissChoiceDialog() 關框時執行一次（等同按取消鈕的
  *        語意）；點選項按鈕不執行。未登記時取消只關框（舊行為）。
+ * @param dismiss_on_outside_click 是否允許點擊卡片外關閉
  * @note 在 LVGL 线程调用；接纳后接管 actions 中的回调
  */
 lv_obj_t* ScreenShowChoiceDialog(lv_obj_t* parent, const char* title, ScreenDialogAction* actions, size_t count,
-                                  lv_obj_t** title_label = nullptr, std::function<void()> on_cancel = {});
+                                  lv_obj_t** title_label = nullptr, std::function<void()> on_cancel = {},
+                                  bool dismiss_on_outside_click = true);
 
 /** @brief 显示删除确认窗；仅点击删除后执行回调 */
 void ScreenConfirmDelete(lv_obj_t* parent, std::function<void()> confirmed);

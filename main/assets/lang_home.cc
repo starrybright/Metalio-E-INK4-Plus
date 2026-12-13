@@ -30,18 +30,15 @@ static bool s_language_writer = false;            // 同时只运行一个语言
 
 // X(name, zh, en, tw)
 #define LANG_STRING_LIST(X) \
-    X(SETTINGS_STORAGE_USB_CAMERA_RESTART, "USB摄像头占用中，请重启后再使用U盘。",                                                                                                               "USB camera is in use. Restart before using USB disk.", "USB相機佔用中，請重新啟動後再使用隨身碟。") \
-    X(SETTINGS_TEST_CAMERA_OK, "拍照完成", "Capture complete", "拍照完成") \
-    X(SETTINGS_TEST_CAMERA_TIMEOUT, "摄像头响应超时，请重试。", "Camera timed out. Try again.", "相機反應逾時，請重試。") \
-    X(SETTINGS_TEST_CAMERA_USB_IRQ, "USB资源不足，请重启后重试。",                                                                                                                               "USB resources unavailable. Restart and try again.", "USB資源不足，請重新啟動後重試。") \
-    X(SETTINGS_TEST_CAMERA_USB_BUSY, "USB正在使用中，请关闭占用功能或重启后重试。",                                                                                                              "USB is in use. Close the active function or restart and try again.", "USB正在使用中，請關閉佔用功能或重新啟動後重試。") \
-    X(SETTINGS_TEST_CAMERA_FAIL, "拍照失败，请检查摄像头连接。", "Capture failed. Check the camera connection.", "拍照失敗，請檢查相機連線。") \
-    X(TOUCH_MISSING_HINT, "未检测到触摸屏，请关机后检查连接。",                                                                                                                                  "Touchscreen not detected. Power off and check the connection.", "未偵測到觸控螢幕，請關機後檢查連線。") \
+    X(SETTINGS_STORAGE_USB_CAMERA_RESTART, "USB摄像头占用中，请重启后再使用U盘。", "USB camera is in use. Restart before using USB disk.", "USB相機佔用中，請重新啟動後再使用隨身碟。") \
+    X(SETTINGS_TEST_CAMERA_USB_IRQ, "USB资源不足，请重启后重试。", "USB resources unavailable. Restart and try again.", "USB資源不足，請重新啟動後重試。") \
+    X(SETTINGS_TEST_CAMERA_USB_BUSY, "USB正在使用中，请关闭占用功能或重启后重试。", "USB is in use. Close the active function or restart and try again.", "USB正在使用中，請關閉佔用功能或重新啟動後重試。") \
+    X(TOUCH_MISSING_HINT, "未检测到触摸屏，请关机后检查连接。", "Touchscreen not detected. Power off and check the connection.", "未偵測到觸控螢幕，請關機後檢查連線。") \
     X(STORE_READING_INSTALLED, "正在读取已安装应用…", "Reading installed apps…", "正在讀取已安裝應用程式…") \
     X(STORE_FETCHING, "正在获取商店应用…", "Fetching store apps…", "正在取得商店應用程式…") \
     X(STORE_FETCHING_DETAIL, "正在获取应用详情…", "Fetching app details…", "正在取得應用程式詳情…") \
     X(STORE_REFRESHED, "应用列表已更新", "App list updated", "應用程式清單已更新") \
-    X(STORE_OFFLINE_INSTALLED, "无法连接应用商店，已安装应用仍可使用",                                                                                                                           "Cannot connect to App Store. Installed apps are still available.", "無法連線App 商店，已安裝應用程式仍可使用") \
+    X(STORE_OFFLINE_INSTALLED, "无法连接应用商店，已安装应用仍可使用", "Cannot connect to App Store. Installed apps are still available.", "無法連線App 商店，已安裝應用程式仍可使用") \
     X(STORE_NO_INSTALLED, "暂无已安装应用", "No installed apps", "尚無已安裝應用程式") \
     X(STORE_EMPTY, "暂无可用应用", "No apps available", "尚無可用應用程式") \
     X(STORE_QUEUED, "等待安装", "Queued", "等待安裝") \
@@ -78,19 +75,26 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(STORE_CANCEL, "取消", "Cancel", "取消") \
     X(STORE_NO_MATCH, "暂无符合条件的应用", "No matching apps", "尚無符合條件的應用程式") \
     X(STORE_TITLE, "应用商店", "App Store", "App 商店") \
-    X(STORE_INSTALLED, "已安装", "Installed", "已安裝") \
     X(STORE_INSTALL, "安装", "Install", "安裝") \
+    X(STORE_UPDATE, "更新", "Update", "更新") \
     X(STORE_CHECK_UPDATE, "检查更新", "Check for updates", "檢查更新") \
     X(STORE_UPDATE_CONFIRM_FMT, "发现新版本 %s\n是否更新？", "New version available: %s\nUpdate this app?", "發現新版本 %s\n是否更新？") \
     X(STORE_CONFIRM, "确认", "Confirm", "確認") \
     X(STORE_RUN, "打开", "Open", "開啟") \
     X(STORE_REMOVE, "删除应用", "Uninstall", "刪除應用程式") \
+    X(STORE_FEEDBACK, "反馈", "Feedback", "回饋") \
+    X(STORE_FEEDBACK_TITLE, "应用反馈", "App feedback", "應用程式回饋") \
+    X(STORE_FEEDBACK_HINT, "描述这个应用的问题", "Describe the problem with this app", "描述這個應用程式的問題") \
+    X(STORE_FEEDBACK_SENDING, "正在提交反馈…", "Sending feedback…", "正在送出回饋…") \
+    X(STORE_FEEDBACK_DONE, "反馈已提交", "Feedback sent", "回饋已送出") \
+    X(STORE_FEEDBACK_EMPTY, "请先输入反馈内容", "Enter feedback first", "請先輸入回饋內容") \
+    X(STORE_FEEDBACK_LIMIT, "最多300字", "Up to 300 characters", "最多300字") \
     X(STORE_LOADING, "正在读取应用…", "Loading apps…", "正在讀取應用程式…") \
     X(STORE_BUSY, "正在处理，请稍候…", "Working. Please wait…", "正在處理，請稍候…") \
     X(STORE_DOWNLOAD_BUSY, "正在下载中，请稍后再试", "Download in progress. Please try again later.", "正在下載中，請稍後再試") \
     X(STORE_CURRENT, "已是最新版本", "Already up to date", "已是最新版本") \
-    X(STORE_REMOVE_CONFIRM, "确认删除此应用？本机安装文件将被删除，可从商店重新安装。",                                                                                                          "Uninstall this app? Local installation files will be deleted. You can install it again from the Store.", "確認刪除此應用程式？本機安裝檔案將被刪除，可從商店重新安裝。") \
-    X(STORE_SD_ERROR, "SD 卡不可用或写入失败，请检查 SD 卡及 USB 模式",                                                                                                                          "SD card unavailable or write failed. Check the card and USB mode.", "SD 卡不可用或寫入失敗，請檢查 SD 卡及 USB 模式") \
+    X(STORE_REMOVE_CONFIRM, "确认删除此应用？本机安装文件将被删除，可从商店重新安装。", "Uninstall this app? Local installation files will be deleted. You can install it again from the Store.", "確認刪除此應用程式？本機安裝檔案將被刪除，可從商店重新安裝。") \
+    X(STORE_SD_ERROR, "SD 卡不可用或写入失败，请检查 SD 卡及 USB 模式", "SD card unavailable or write failed. Check the card and USB mode.", "SD 卡不可用或寫入失敗，請檢查 SD 卡及 USB 模式") \
     X(STORE_FORBIDDEN, "设备未绑定或归属异常，请检查设备绑定", "Device binding unavailable. Check device binding.", "裝置未綁定或歸屬異常，請檢查裝置綁定") \
     X(STORE_UNAVAILABLE, "应用版本不可用，请刷新列表", "App version unavailable. Refresh the list.", "應用程式版本不可用，請重新整理清單") \
     X(STORE_CATALOG_EXPIRED, "应用列表已过期，请刷新", "App list expired. Refresh the list.", "應用程式清單已過期，請重新整理") \
@@ -101,14 +105,14 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(STORE_SERVICE_BUSY, "服务繁忙，请稍后重试", "Service busy. Try again later.", "服務繁忙，請稍後重試") \
     X(STORE_NETWORK_ERROR, "无法连接应用商店，请检查网络", "Cannot connect to App Store. Check the network.", "無法連線App 商店，請檢查網路") \
     X(STORE_VERIFY_ERROR, "应用文件校验失败，请重新下载", "App file verification failed. Download it again.", "應用程式檔案驗證失敗，請重新下載") \
-    X(STORE_MEMORY_ERROR, "可用内存不足，请关闭其他功能后重试",                                                                                                                                  "Not enough memory. Close other features and try again.", "可用記憶體不足，請關閉其他功能後重試") \
-    X(STORE_RUN_ERROR, "应用加载失败，请检查应用与固件的兼容性",                                                                                                                                 "App could not load. Check app and firmware compatibility.", "應用程式載入失敗，請檢查應用程式與韌體的相容性") \
+    X(STORE_MEMORY_ERROR, "可用内存不足，请关闭其他功能后重试", "Not enough memory. Close other features and try again.", "可用記憶體不足，請關閉其他功能後重試") \
+    X(STORE_RUN_ERROR, "应用加载失败，请检查应用与固件的兼容性", "App could not load. Check app and firmware compatibility.", "應用程式載入失敗，請檢查應用程式與韌體的相容性") \
     X(STORE_INVALID, "应用目录无效或接口版本不兼容", "Invalid app catalog or incompatible API version.", "應用程式目錄無效或介面版本不相容") \
     X(STORE_SERVER_ERROR, "应用商店地址无效，请检查服务配置", "Invalid store address. Check service settings.", "App 商店位址無效，請檢查服務設定") \
     X(YUNXIN_BINDING_OPEN_AI, "请前往网易AI扫码绑定设备", "Open NetEase AI and scan the code to link your device.", "請前往網易AI掃描 QR Code 綁定裝置") \
     X(YUNXIN_BINDING_CHECKING, "正在检查设备绑定，请稍候…", "Checking device link. Please wait...", "正在檢查裝置綁定，請稍候…") \
-    X(YUNXIN_BINDING_SCAN, "请使用小程序扫码绑定设备\n完成绑定后即可使用此功能",                                                                                                                 "Scan with the mini program to link your device.\nThis feature is available once linking is complete.", "請使用小程式掃描 QR Code 綁定裝置\n完成綁定後即可使用此功能") \
-    X(YUNXIN_BINDING_RETRY, "暂时无法确认设备绑定，正在重试\n请保持网络连接",                                                                                                                    "Unable to confirm the device link. Retrying...\nKeep your device connected to Wi-Fi.", "暫時無法確認裝置綁定，正在重試\n請保持網路連線") \
+    X(YUNXIN_BINDING_SCAN, "请使用小程序扫码绑定设备\n完成绑定后即可使用此功能", "Scan with the mini program to link your device.\nThis feature is available once linking is complete.", "請使用小程式掃描 QR Code 綁定裝置\n完成綁定後即可使用此功能") \
+    X(YUNXIN_BINDING_RETRY, "暂时无法确认设备绑定，正在重试\n请保持网络连接", "Unable to confirm the device link. Retrying...\nKeep your device connected to Wi-Fi.", "暫時無法確認裝置綁定，正在重試\n請保持網路連線") \
     X(BOOK_FONT_DECREASE, "减小字号", "Smaller text", "減小字號") \
     X(BOOK_FONT_INCREASE, "增加字号", "Larger text", "增加字號") \
     X(BOOK_TURN_INTERVAL, "间隔", "Interval", "間隔") \
@@ -150,10 +154,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(STORAGE_IO_ERROR, "SD 卡读写异常，请检查后重试", "SD card read/write error. Check it and retry.", "SD 卡讀寫異常，請檢查後重試") \
     X(AUDIO_SERVICE_NOT_READY, "音频服务尚未就绪，请稍后重试", "Audio service is not ready. Try again shortly.", "音訊服務尚未就緒，請稍後重試") \
     X(AUDIO_CALLBACK_UNAVAILABLE, "录音回调不可用，请重新进入应用", "Recording is unavailable. Reopen the app.", "錄音回呼不可用，請重新開啟應用程式") \
-    X(AUDIO_RECORDING_BUSY, "上一轮录音尚未结束，请稍后重试",                                                                                                                                    "The previous recording is still finishing. Try again shortly.", "上一輪錄音尚未結束，請稍後重試") \
-    X(AUDIO_MIC_BUSY, "麦克风正被其他功能使用，请结束后重试",                                                                                                                                    "The microphone is in use. Stop the other recording and retry.", "麥克風正被其他功能使用，請結束後重試") \
+    X(AUDIO_RECORDING_BUSY, "上一轮录音尚未结束，请稍后重试", "The previous recording is still finishing. Try again shortly.", "上一輪錄音尚未結束，請稍後重試") \
+    X(AUDIO_MIC_BUSY, "麦克风正被其他功能使用，请结束后重试", "The microphone is in use. Stop the other recording and retry.", "麥克風正被其他功能使用，請結束後重試") \
     X(AUDIO_RECORDING_MEMORY, "录音内存不足，请稍后重试", "Not enough memory to record. Try again shortly.", "錄音記憶體不足，請稍後重試") \
-    X(AUDIO_PROCESSOR_FAILED, "录音处理器初始化失败，请重新进入应用",                                                                                                                            "Recording initialization failed. Reopen the app.", "錄音處理器初始化失敗，請重新開啟應用程式") \
+    X(AUDIO_PROCESSOR_FAILED, "录音处理器初始化失败，请重新进入应用", "Recording initialization failed. Reopen the app.", "錄音處理器初始化失敗，請重新開啟應用程式") \
     X(TTF_SIZE_FAILED_FMT, "无法设置字号 %d", "Cannot set font size %d", "無法設定字號 %d") \
     X(TTF_SD_IO_FAILED, "存储卡读写失败，请检查存储卡", "SD card read/write failed. Check the card.", "儲存卡讀寫失敗，請檢查儲存卡") \
     X(TTF_NO_GLYPHS_FMT, "字号 %d 无可用字形", "No glyphs available at size %d", "字號 %d 無可用字形") \
@@ -168,14 +172,14 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TTF_GLYPH_MEMORY, "字形缓存内存不足，请减小字号", "Not enough memory for glyphs. Reduce the font size.", "字形快取記憶體不足，請減小字號") \
     X(TTF_CANCELLED_OR_NO_SD, "转换已取消或 SD 卡不可用", "Conversion cancelled or SD card unavailable", "轉換已取消或 SD 卡不可用") \
     X(ASSISTANT_PHOTO_FAILED, "无法拍照，请检查摄像头后重试", "Cannot capture. Check the camera and retry.", "無法拍照，請檢查相機後重試") \
-    X(ASSISTANT_PHOTO_BUSY, "拍照、录音或上传正在进行，请稍后重试",                                                                                                                              "Capture, recording or upload in progress. Retry shortly.", "拍照、錄音或上傳正在進行，請稍後重試") \
+    X(ASSISTANT_PHOTO_BUSY, "拍照、录音或上传正在进行，请稍后重试", "Capture, recording or upload in progress. Retry shortly.", "拍照、錄音或上傳正在進行，請稍後重試") \
     X(ASSISTANT_PHOTO_CLOSE, "请先关闭图片预览", "Close the image preview first.", "請先關閉圖片預覽") \
     X(ASSISTANT_PHOTO_UPLOADING, "正在上传图片…", "Uploading image…", "正在上傳圖片…") \
-    X(ASSISTANT_PHOTO_ANALYSIS_FAILED, "图片分析失败，照片已保留，请重试",                                                                                                                       "Image analysis failed. Photo kept. Retry.", "圖片分析失敗，照片已保留，請重試") \
+    X(ASSISTANT_PHOTO_ANALYSIS_FAILED, "图片分析失败，照片已保留，请重试", "Image analysis failed. Photo kept. Retry.", "圖片分析失敗，照片已保留，請重試") \
     X(ASSISTANT_PHOTO_DISABLED, "识图服务未开启，照片已保留", "Image service is disabled. Photo kept.", "識圖服務未開啟，照片已保留") \
     X(ASSISTANT_PHOTO_SENT, "图片提问已发送", "Image question sent.", "圖片提問已傳送") \
     X(ASSISTANT_PHOTO_QUESTION_FAILED, "提问未发送，照片已保留，请重试", "Question not sent. Photo kept. Retry.", "提問未傳送，照片已保留，請重試") \
-    X(ASSISTANT_PHOTO_HISTORY_FAILED, "图片已上传，未能加入聊天记录，请重试",                                                                                                                    "Image uploaded but not added to chat. Retry.", "圖片已上傳，未能加入聊天紀錄，請重試") \
+    X(ASSISTANT_PHOTO_HISTORY_FAILED, "图片已上传，未能加入聊天记录，请重试", "Image uploaded but not added to chat. Retry.", "圖片已上傳，未能加入聊天紀錄，請重試") \
     X(ASSISTANT_PHOTO_UPLOAD_FAILED, "图片上传失败，照片已保留，请重试", "Upload failed. Photo kept. Retry.", "圖片上傳失敗，照片已保留，請重試") \
     X(ASSISTANT_RELEASE_SEND, "松开发送", "Release to send", "鬆開傳送") \
     X(ASSISTANT_SEND, "发送", "Send", "傳送") \
@@ -311,7 +315,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_PAGE_PREV, "上一页", "Previous page", "上一頁") \
     X(BOOK_PAGE_NEXT, "下一页", "Next page", "下一頁") \
     X(BOOK_PAGE_FMT, "第%d页", "Page %d", "第%d頁") \
-    X(BOOK_COMIC_SETTING_SAVED, "设置已保存，漫画暂不支持应用此项设置",                                                                                                                          "Saved. This setting does not apply to comics.", "設定已儲存，漫畫暫不支援套用此項設定") \
+    X(BOOK_COMIC_SETTING_SAVED, "设置已保存，漫画暂不支持应用此项设置", "Saved. This setting does not apply to comics.", "設定已儲存，漫畫暫不支援套用此項設定") \
     X(BOOK_FONT_SELECT, "选择字体", "Choose font", "選擇字型") \
     X(BOOK_READING_SETTINGS, "阅读设置", "Reading settings", "閱讀設定") \
     X(BOOK_SELECTED_ITEMS_FMT, "已选 %u 项", "Selected %u", "已選 %u 項") \
@@ -321,15 +325,15 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TTF_SUCCESS, "字体转换成功，已加入字体列表", "Font converted and added to the font list.", "字型轉換成功，已加入字型清單") \
     X(TTF_CONVERTING, "转换中", "Converting", "轉換中") \
     X(TTF_FAILED, "转换失败", "Conversion failed", "轉換失敗") \
-    X(TTF_EMPTY, "未找到 TTF/OTF 字体\n请放入 SD 卡 metalio/e-ink/fonts_ttf 目录",                                                                                                               "No TTF/OTF fonts found\nPlace fonts in metalio/e-ink/fonts_ttf on the SD card", "未找到 TTF/OTF 字型\n請放入 SD 卡 metalio/e-ink/fonts_ttf 目錄") \
+    X(TTF_EMPTY, "未找到 TTF/OTF 字体\n请放入 SD 卡 metalio/e-ink/fonts_ttf 目录", "No TTF/OTF fonts found\nPlace fonts in metalio/e-ink/fonts_ttf on the SD card", "未找到 TTF/OTF 字型\n請放入 SD 卡 metalio/e-ink/fonts_ttf 目錄") \
     X(TTF_SIZE_RANGE, "字号（20–80px）", "Font size (20–80px)", "字號（20–80px）") \
-    X(TTF_OVERWRITE_HINT, "同名 .ef 文件将被覆盖。离开页面或待机将取消转换，请勿拔卡。\n直接应用会降低翻页速度。",                                                                               "Existing .ef files with the same name will be replaced. Leaving this page or entering standby cancels conversion. Keep the SD card inserted.\nApplying directly slows page turns.", "同名 .ef 檔案將被覆蓋。離開頁面或待機將取消轉換，請勿拔除 SD 卡。\n直接套用會降低翻頁速度。") \
+    X(TTF_OVERWRITE_HINT, "同名 .ef 文件将被覆盖。离开页面或待机将取消转换，请勿拔卡。\n直接应用会降低翻页速度。", "Existing .ef files with the same name will be replaced. Leaving this page or entering standby cancels conversion. Keep the SD card inserted.\nApplying directly slows page turns.", "同名 .ef 檔案將被覆蓋。離開頁面或待機將取消轉換，請勿拔除 SD 卡。\n直接套用會降低翻頁速度。") \
     X(TTF_START, "开始转换", "Convert", "開始轉換") \
     X(TTF_APPLY, "直接应用", "Apply directly", "直接套用") \
-    X(TTF_APPLY_FAILED, "字体加载失败，请检查字体文件或减小字号",                                                                                                                                "Cannot load font. Check the file or reduce the size.", "字型載入失敗，請檢查字型檔案或減小字號") \
-    X(TTF_OUTPUT_NAME_TOO_LONG, "输出名称过长或无效，请缩短源字体文件名后重试",                                                                                                                  "Output name too long or invalid. Shorten the source filename and retry.", "輸出名稱過長或無效，請縮短源字型檔名後重試") \
+    X(TTF_APPLY_FAILED, "字体加载失败，请检查字体文件或减小字号", "Cannot load font. Check the file or reduce the size.", "字型載入失敗，請檢查字型檔案或減小字號") \
+    X(TTF_OUTPUT_NAME_TOO_LONG, "输出名称过长或无效，请缩短源字体文件名后重试", "Output name too long or invalid. Shorten the source filename and retry.", "輸出名稱過長或無效，請縮短源字型檔名後重試") \
     X(TTF_GENERATING, "正在生成字库", "Generating font", "正在生成字型檔") \
-    X(TTF_PROGRESS_HINT, "转换完成后，字库将加入字体列表。离开页面或待机将取消转换，请勿拔卡。",                                                                                                 "The converted font will appear in the font list. Leaving this page or entering standby cancels conversion. Keep the SD card inserted.", "轉換完成後，字型檔將加入字型清單。離開頁面或待機將取消轉換，請勿拔卡。") \
+    X(TTF_PROGRESS_HINT, "转换完成后，字库将加入字体列表。离开页面或待机将取消转换，请勿拔卡。", "The converted font will appear in the font list. Leaving this page or entering standby cancels conversion. Keep the SD card inserted.", "轉換完成後，字型檔將加入字型清單。離開頁面或待機將取消轉換，請勿拔卡。") \
     X(TTF_FAILED_FMT, "转换失败：%.60s", "Conversion failed: %.60s", "轉換失敗：%.60s") \
     X(TTF_BACK_TO_LIST, "返回导入列表", "Back to imports", "返回匯入清單") \
     X(BOOK_VIEW_COVER, "封面", "Covers", "封面") \
@@ -348,39 +352,39 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TRANSFER_SD_CAPACITY_FAILED, "SD 卡容量读取失败", "Cannot read SD card capacity", "SD 卡容量讀取失敗") \
     X(TRANSFER_RECOVERY_FAILED, "目录读取或上传恢复失败", "Cannot read directory or recover uploads", "目錄讀取或上傳復原失敗") \
     X(TRANSFER_DIRECTORY_MISSING, "目录不存在", "Directory not found", "目錄不存在") \
-    X(TRANSFER_DIRECTORY_FAILED, "目录读取失败，请检查 SD 卡后刷新",                                                                                                                             "Cannot read directory. Check the SD card and refresh.", "目錄讀取失敗，請檢查 SD 卡後重新整理") \
-    X(TRANSFER_DOWNLOAD_BUSY, "上传期间暂不支持下载，请完成后重试",                                                                                                                              "Wait for the upload to finish before downloading.", "上傳期間暫不支援下載，請完成後重試") \
+    X(TRANSFER_DIRECTORY_FAILED, "目录读取失败，请检查 SD 卡后刷新", "Cannot read directory. Check the SD card and refresh.", "目錄讀取失敗，請檢查 SD 卡後重新整理") \
+    X(TRANSFER_DOWNLOAD_BUSY, "上传期间暂不支持下载，请完成后重试", "Wait for the upload to finish before downloading.", "上傳期間暫不支援下載，請完成後重試") \
     X(TRANSFER_READ_FAILED, "无法读取", "Cannot read file", "無法讀取") \
     X(TRANSFER_SD_FULL, "SD 卡空间不足，原文件保留", "SD card is full. The original file is preserved.", "SD 卡空間不足，原檔案保留") \
-    X(TRANSFER_MEMORY, "设备内存不足，上传已停止，原文件保留；请稍后重试",                                                                                                                       "Not enough memory. Upload stopped; the original file is preserved. Try again shortly.", "裝置記憶體不足，上傳已停止，原檔案保留；請稍後重試") \
-    X(STORAGE_RESTART_REQUIRED, "内存卡状态异常，请重启设备后再试",                                                                                                                              "SD card error. Restart the device and try again.", "記憶卡狀態異常，請重新啟動裝置後再試") \
-    X(TRANSFER_WRITE_FAILED, "SD 卡写入失败，原文件保留；请检查内存卡后重试",                                                                                                                    "SD card write failed. The original file is preserved. Check the card and retry.", "SD 卡寫入失敗，原檔案保留；請檢查記憶卡後重試") \
-    X(TRANSFER_DISCONNECTED, "连接中断，未提交的文件已清理，原文件保留",                                                                                                                         "Disconnected. Uncommitted files were removed; the original file is preserved.", "連線中斷，未提交的檔案已清理，原檔案保留") \
+    X(TRANSFER_MEMORY, "设备内存不足，上传已停止，原文件保留；请稍后重试", "Not enough memory. Upload stopped; the original file is preserved. Try again shortly.", "裝置記憶體不足，上傳已停止，原檔案保留；請稍後重試") \
+    X(STORAGE_RESTART_REQUIRED, "内存卡状态异常，请重启设备后再试", "SD card error. Restart the device and try again.", "記憶卡狀態異常，請重新啟動裝置後再試") \
+    X(TRANSFER_WRITE_FAILED, "SD 卡写入失败，原文件保留；请检查内存卡后重试", "SD card write failed. The original file is preserved. Check the card and retry.", "SD 卡寫入失敗，原檔案保留；請檢查記憶卡後重試") \
+    X(TRANSFER_DISCONNECTED, "连接中断，未提交的文件已清理，原文件保留", "Disconnected. Uncommitted files were removed; the original file is preserved.", "連線中斷，未提交的檔案已清理，原檔案保留") \
     X(TRANSFER_UPLOAD_BUSY, "已有上传在进行，请稍后重试", "An upload is in progress. Try again shortly.", "已有上傳在進行，請稍後重試") \
     X(TRANSFER_INVALID_ID, "上传任务标识无效", "Invalid upload ID", "上傳任務識別碼無效") \
-    X(TRANSFER_ALREADY_HANDLED, "此上传任务已处理，请刷新目录确认结果",                                                                                                                          "Upload already processed. Refresh the directory to check the result.", "此上傳任務已處理，請重新整理目錄確認結果") \
-    X(TRANSFER_ENCODING_UNSUPPORTED, "不支持此上传编码，请刷新页面重试",                                                                                                                         "Unsupported upload encoding. Refresh the page and retry.", "不支援此上傳編碼，請重新整理頁面重試") \
+    X(TRANSFER_ALREADY_HANDLED, "此上传任务已处理，请刷新目录确认结果", "Upload already processed. Refresh the directory to check the result.", "此上傳任務已處理，請重新整理目錄確認結果") \
+    X(TRANSFER_ENCODING_UNSUPPORTED, "不支持此上传编码，请刷新页面重试", "Unsupported upload encoding. Refresh the page and retry.", "不支援此上傳編碼，請重新整理頁面重試") \
     X(TRANSFER_INVALID_FILE, "文件名、路径或文件大小无效", "Invalid file name, path or size", "檔名、路徑或檔案大小無效") \
     X(TRANSFER_INVALID_SIZE, "文件大小无效", "Invalid file size", "檔案大小無效") \
     X(TRANSFER_SD_CAPACITY_UNAVAILABLE, "无法读取 SD 卡容量", "Cannot read SD card capacity", "無法讀取 SD 卡容量") \
-    X(TRANSFER_EXISTS_CHOOSE, "已存在同名项目，请重新选择处理方式",                                                                                                                              "An item with this name already exists. Choose how to proceed.", "已存在同名項目，請重新選擇處理方式") \
+    X(TRANSFER_EXISTS_CHOOSE, "已存在同名项目，请重新选择处理方式", "An item with this name already exists. Choose how to proceed.", "已存在同名項目，請重新選擇處理方式") \
     X(TRANSFER_TARGET_CHECK_FAILED, "无法检查目标文件", "Cannot check the destination file", "無法檢查目標檔案") \
-    X(TRANSFER_TEMP_FAILED, "无法创建临时文件，原文件保留",                                                                                                                                      "Cannot create temporary file. The original file is preserved.", "無法建立臨時檔案，原檔案保留") \
+    X(TRANSFER_TEMP_FAILED, "无法创建临时文件，原文件保留", "Cannot create temporary file. The original file is preserved.", "無法建立臨時檔案，原檔案保留") \
     X(TRANSFER_INCOMPLETE, "上传不完整，原文件保留", "Incomplete upload. The original file is preserved.", "上傳不完整，原檔案保留") \
     X(TRANSFER_CANCELLED, "上传已取消，原文件保留", "Upload cancelled. The original file is preserved.", "上傳已取消，原檔案保留") \
     X(TRANSFER_TARGET_CHANGED, "同名项目已变化，请重新上传", "The destination item has changed. Upload again.", "同名項目已變化，請重新上傳") \
-    X(TRANSFER_TARGET_CHECK_PRESERVED, "无法检查目标文件，原文件保留",                                                                                                                           "Cannot check the destination file. The original file is preserved.", "無法檢查目標檔案，原檔案保留") \
-    X(TRANSFER_BACKUP_FAILED, "无法保护原文件，已取消覆盖",                                                                                                                                      "Cannot back up the original file. Replacement cancelled.", "無法保護原檔案，已取消覆蓋") \
+    X(TRANSFER_TARGET_CHECK_PRESERVED, "无法检查目标文件，原文件保留", "Cannot check the destination file. The original file is preserved.", "無法檢查目標檔案，原檔案保留") \
+    X(TRANSFER_BACKUP_FAILED, "无法保护原文件，已取消覆盖", "Cannot back up the original file. Replacement cancelled.", "無法保護原檔案，已取消覆蓋") \
     X(TRANSFER_COMMIT_FAILED, "提交失败，原文件保留", "Save failed. The original file is preserved.", "提交失敗，原檔案保留") \
-    X(TRANSFER_RESTORE_FAILED, "提交失败，原文件备份已保留，恢复 SD 卡后刷新目录重试",                                                                                                           "Save failed. The original backup is preserved. Restore the SD card, refresh and retry.", "提交失敗，原檔案備份已保留，復原 SD 卡後重新整理目錄重試") \
-    X(TRANSFER_INVALID_STREAM, "压缩流或数据长度错误，原文件保留",                                                                                                                               "Invalid compressed data or length. The original file is preserved.", "壓縮流或資料長度錯誤，原檔案保留") \
+    X(TRANSFER_RESTORE_FAILED, "提交失败，原文件备份已保留，恢复 SD 卡后刷新目录重试", "Save failed. The original backup is preserved. Restore the SD card, refresh and retry.", "提交失敗，原檔案備份已保留，復原 SD 卡後重新整理目錄重試") \
+    X(TRANSFER_INVALID_STREAM, "压缩流或数据长度错误，原文件保留", "Invalid compressed data or length. The original file is preserved.", "壓縮流或資料長度錯誤，原檔案保留") \
     X(TRANSFER_UPLOAD_MISSING, "未找到此连接的上传任务", "No upload found for this connection", "未找到此連線的上傳任務") \
     X(TRANSFER_INVALID_COMMAND, "上传命令无效", "Invalid upload command", "上傳指令無效") \
     X(TRANSFER_PATH_BUSY, "此路径正在上传，请完成后重试", "An upload is using this path. Wait for it to finish.", "此路徑正在上傳，請完成後重試") \
     X(TRANSFER_CREATE_FAILED, "创建失败", "Creation failed", "建立失敗") \
-    X(TRANSFER_DELETE_ROOT_INVALID, "路径无效或不允许删除根目录",                                                                                                                                "Invalid path or root directory deletion is not allowed", "路徑無效或不允許刪除根目錄") \
-    X(TRANSFER_DIRECTORY_BUSY, "此路径包含正在上传的文件，请完成后重试",                                                                                                                         "This directory contains an active upload. Wait for it to finish.", "此路徑包含正在上傳的檔案，請完成後重試") \
-    X(TRANSFER_DELETE_PARTIAL,                                                                                                                                                                   "部分项目未删除，可能是文件使用中、路径过长或 SD 卡异常；已删除内容无法恢复，请刷新确认",                                                                                                  "Some items could not be deleted. Files may be in use, paths too long, or the SD card faulty. Deleted items cannot be restored. Refresh to check.", "部分項目未刪除，可能是檔案使用中、路徑過長或 SD 卡異常；已刪除內容無法復原，請重新整理確認") \
+    X(TRANSFER_DELETE_ROOT_INVALID, "路径无效或不允许删除根目录", "Invalid path or root directory deletion is not allowed", "路徑無效或不允許刪除根目錄") \
+    X(TRANSFER_DIRECTORY_BUSY, "此路径包含正在上传的文件，请完成后重试", "This directory contains an active upload. Wait for it to finish.", "此路徑包含正在上傳的檔案，請完成後重試") \
+    X(TRANSFER_DELETE_PARTIAL, "部分项目未删除，可能是文件使用中、路径过长或 SD 卡异常；已删除内容无法恢复，请刷新确认", "Some items could not be deleted. Files may be in use, paths too long, or the SD card faulty. Deleted items cannot be restored. Refresh to check.", "部分項目未刪除，可能是檔案使用中、路徑過長或 SD 卡異常；已刪除內容無法復原，請重新整理確認") \
     X(TRANSFER_PATH_UNAVAILABLE, "路径过长或目录暂不可用", "Path is too long or directory is unavailable", "路徑過長或目錄暫不可用") \
     X(TRANSFER_EXISTS, "已存在同名项目", "An item with this name already exists", "已存在同名項目") \
     X(TRANSFER_ITEM_CHECK_FAILED, "无法检查目标项目", "Cannot check the destination item", "無法檢查目標項目") \
@@ -400,8 +404,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(NETWORK_NO_SAVED_NEARBY, "附近暂无已保存网络", "No saved networks nearby", "附近尚無已儲存網路") \
     X(NETWORK_NO_UNSAVED_NEARBY, "附近暂无未保存网络", "No unsaved networks nearby", "附近尚無未儲存網路") \
     X(NETWORK_TRANSFER_READY, "WIFI传输已就绪", "Wi-Fi transfer is ready", "WIFI傳輸已就緒") \
-    X(NETWORK_TRANSFER_OPEN_HINT, "手机或电脑连接同一WIFI\n扫码或用浏览器打开下方网址",                                                                                                          "Connect your phone or computer to the same Wi-Fi network.\nScan the code or open the address below in a browser.", "手機或電腦連線同一WIFI\n掃描 QR Code 或用瀏覽器開啟下方網址") \
-    X(NETWORK_TRANSFER_STOP_HINT, "切换传输方式或退出传输页将停止传输",                                                                                                                          "Switching transfer mode or leaving this page stops the transfer.", "切換傳輸方式或退出傳輸頁將停止傳輸") \
+    X(NETWORK_TRANSFER_OPEN_HINT, "手机或电脑连接同一WIFI\n扫码或用浏览器打开下方网址", "Connect your phone or computer to the same Wi-Fi network.\nScan the code or open the address below in a browser.", "手機或電腦連線同一WIFI\n掃描 QR Code 或用瀏覽器開啟下方網址") \
+    X(NETWORK_TRANSFER_STOP_HINT, "切换传输方式或退出传输页将停止传输", "Switching transfer mode or leaving this page stops the transfer.", "切換傳輸方式或退出傳輸頁將停止傳輸") \
     X(NETWORK_BACK_TO_LIST, "返回列表", "Back to list", "返回清單") \
     X(NETWORK_CURRENT_SSID_FMT, "当前网络：%s", "Network: %s", "目前網路：%s") \
     X(QUICK_ENABLED, "已开启", "On", "已開啟") \
@@ -411,14 +415,14 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(QUICK_CONNECTED, "已连接", "Connected", "已連線") \
     X(QUICK_CONNECTING, "连接中", "Connecting", "連線中") \
     X(QUICK_DISCONNECTED, "未连接", "Offline", "未連線") \
-    X(SETTINGS_DISPLAY_GRAY_HINT, "清屏后显示 16 阶原生灰度；00 为黑，15 为白。",                                                                                                                "After clearing, 16 native gray levels are displayed: 00 is black; 15 is white.", "清除畫面後顯示 16 階原生灰階；00 為黑，15 為白。") \
+    X(SETTINGS_DISPLAY_GRAY_HINT, "清屏后显示 16 阶原生灰度；00 为黑，15 为白。", "After clearing, 16 native gray levels are displayed: 00 is black; 15 is white.", "清除畫面後顯示 16 階原生灰階；00 為黑，15 為白。") \
     X(SETTINGS_DISPLAY_BUSY, "屏幕忙，请稍后重试。", "Display is busy. Try again shortly.", "螢幕忙，請稍後重試。") \
     X(SETTINGS_TEST_DISPLAY, "显示测试", "Display test", "顯示測試") \
-    X(SETTINGS_DISPLAY_START_HINT, "点击“16 阶灰阶”开始测试。\n下方应显示从黑到白的 16 条灰阶，编号 00–15。",                                                                                    "Tap 16 gray levels to start.\n16 bars from black to white should appear below, numbered 00–15.", "點選「16 階灰階」開始測試。\n下方應顯示從黑到白的 16 條灰階，編號 00–15。") \
+    X(SETTINGS_DISPLAY_START_HINT, "点击“16 阶灰阶”开始测试。\n下方应显示从黑到白的 16 条灰阶，编号 00–15。", "Tap 16 gray levels to start.\n16 bars from black to white should appear below, numbered 00–15.", "點選「16 階灰階」開始測試。\n下方應顯示從黑到白的 16 條灰階，編號 00–15。") \
     X(SETTINGS_DISPLAY_GRAY, "16 阶灰阶", "16 gray levels", "16 階灰階") \
     X(SETTINGS_DISPLAY_DITHER, "点阵灰阶对照", "Dither comparison", "點陣灰階對照") \
-    X(SETTINGS_DISPLAY_DITHER_HINT, "黑白点阵对照：用黑白像素模拟灰度。",                                                                                                                        "Dither comparison: black and white pixels simulate gray levels.", "黑白點陣對照：用黑白畫素模擬灰階。") \
-    X(SETTINGS_DISPLAY_RETEST_HINT, "可重复点击测试；NEXT 重测，PREV 返回。",                                                                                                                    "Tap to repeat. NEXT retests; PREV goes back.", "可重複點選測試；NEXT 重測，PREV 返回。") \
+    X(SETTINGS_DISPLAY_DITHER_HINT, "黑白点阵对照：用黑白像素模拟灰度。", "Dither comparison: black and white pixels simulate gray levels.", "黑白點陣對照：用黑白畫素模擬灰階。") \
+    X(SETTINGS_DISPLAY_RETEST_HINT, "可重复点击测试；NEXT 重测，PREV 返回。", "Tap to repeat. NEXT retests; PREV goes back.", "可重複點選測試；NEXT 重測，PREV 返回。") \
     X(WB_STATUS_QUERYING, "（状态查询中）", "(Checking)", "（狀態查詢中）") \
     X(WB_STATUS_FAILED, "（查询失败）", "(Check failed)", "（查詢失敗）") \
     X(WB_STATUS_ONLINE, "（在线）", "(Online)", "（線上）") \
@@ -427,41 +431,41 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WB_AUTH_CHECKING, "正在检查 WorkBuddy 授权…", "Checking WorkBuddy authorization...", "正在檢查 WorkBuddy 授權…") \
     X(WB_SYNC_MESSAGES, "同步消息", "Sync messages", "同步訊息") \
     X(WB_REFRESHING, "刷新中", "Refreshing", "重新整理中") \
-    X(WB_AUTH_SAVED_CHECKING, "设备授权已保存，正在确认电脑连接…",                                                                                                                               "Authorization saved. Checking the computer connection...", "裝置授權已儲存，正在確認電腦連線…") \
+    X(WB_AUTH_SAVED_CHECKING, "设备授权已保存，正在确认电脑连接…", "Authorization saved. Checking the computer connection...", "裝置授權已儲存，正在確認電腦連線…") \
     X(WB_CONNECTED, "电脑已连接，可以开始使用。", "Computer connected. Ready to use.", "電腦已連線，可以開始使用。") \
-    X(WB_BOUND_OFFLINE, "设备已绑定，电脑暂未连接。\n请在电脑打开对应账号的 WorkBuddy，连接后从菜单“同步消息”重试。",                                                                            "Device linked; computer is offline.\nOpen WorkBuddy on your computer with the linked account, then choose Sync messages from the menu.", "裝置已綁定，電腦暫未連線。\n請在電腦開啟對應帳號的 WorkBuddy，連線後從選單「同步訊息」重試。") \
+    X(WB_BOUND_OFFLINE, "设备已绑定，电脑暂未连接。\n请在电脑打开对应账号的 WorkBuddy，连接后从菜单“同步消息”重试。", "Device linked; computer is offline.\nOpen WorkBuddy on your computer with the linked account, then choose Sync messages from the menu.", "裝置已綁定，電腦暫未連線。\n請在電腦開啟對應帳號的 WorkBuddy，連線後從選單「同步訊息」重試。") \
     X(WB_BOUND_CONNECT_FAILED, "设备已绑定，暂时无法连接电脑：\n", "Device linked. Cannot connect to the computer:\n", "裝置已綁定，暫時無法連線電腦：\n") \
-    X(WB_RELINK_HINT, "\n\n处理提示中的问题后，再点击右上角菜单“重新绑定”。",                                                                                                                    "\n\nResolve the issue, then choose Relink from the top-right menu.", "\n\n處理提示中的問題後，再點選右上角選單「重新綁定」。") \
-    X(WB_SYNC_RETRY_HINT, "\n\n无需重复扫码，可从菜单“同步消息”重试。",                                                                                                                          "\n\nChoose Sync messages from the menu to retry. No need to scan again.", "\n\n無需重複掃描 QR Code，可從選單「同步訊息」重試。") \
+    X(WB_RELINK_HINT, "\n\n处理提示中的问题后，再点击右上角菜单“重新绑定”。", "\n\nResolve the issue, then choose Relink from the top-right menu.", "\n\n處理提示中的問題後，再點選右上角選單「重新綁定」。") \
+    X(WB_SYNC_RETRY_HINT, "\n\n无需重复扫码，可从菜单“同步消息”重试。", "\n\nChoose Sync messages from the menu to retry. No need to scan again.", "\n\n無需重複掃描 QR Code，可從選單「同步訊息」重試。") \
     X(WB_QR_GENERATING, "正在生成新的授权二维码…", "Generating a new authorization code...", "正在生成新的授權 QR Code…") \
-    X(WB_SCAN_FRIEND, "请朋友扫码，用自己的账号完成授权",                                                                                                                                        "Ask your friend to scan and authorize with their own account.", "請朋友掃描 QR Code，用自己的帳號完成授權") \
+    X(WB_SCAN_FRIEND, "请朋友扫码，用自己的账号完成授权", "Ask your friend to scan and authorize with their own account.", "請朋友掃描 QR Code，用自己的帳號完成授權") \
     X(WB_SCAN_AUTHORIZE, "请用手机扫码登录并授权", "Scan with your phone to sign in and authorize.", "請用手機掃描 QR Code 登入並授權") \
     X(WB_AUTH_INCOMPLETE, "授权未完成，请刷新二维码重试", "Authorization incomplete. Refresh the code and retry.", "授權未完成，請重新整理 QR Code 重試") \
     X(WB_QR_EXPIRED, "二维码已过期，请点击刷新", "Code expired. Tap Refresh.", "QR Code 已過期，請點選重新整理") \
-    X(WB_AUTH_RECONNECTING, "网络暂时中断，正在重新查询授权…",                                                                                                                                   "Connection interrupted. Checking authorization again...", "網路暫時中斷，正在重新查詢授權…") \
-    X(WB_AUTHORIZE_PHONE, "请在手机上完成腾讯 WorkBuddy 授权",                                                                                                                                   "Complete Tencent WorkBuddy authorization on your phone.", "請在手機上完成騰訊 WorkBuddy 授權") \
+    X(WB_AUTH_RECONNECTING, "网络暂时中断，正在重新查询授权…", "Connection interrupted. Checking authorization again...", "網路暫時中斷，正在重新查詢授權…") \
+    X(WB_AUTHORIZE_PHONE, "请在手机上完成腾讯 WorkBuddy 授权", "Complete Tencent WorkBuddy authorization on your phone.", "請在手機上完成騰訊 WorkBuddy 授權") \
     X(WB_WAIT_CLOSE, "正在等待上一次连接关闭…", "Waiting for the previous connection to close...", "正在等待上一次連線關閉…") \
     X(WB_WAIT_MEMORY, "内存不足，正在等待资源释放…", "Not enough memory. Waiting for resources...", "記憶體不足，正在等待資源釋放…") \
     X(WB_RELINK_PREPARING, "正在准备重新绑定…", "Preparing to relink...", "正在準備重新綁定…") \
     X(WB_LINK_CHECKING, "正在检查绑定，请稍候…", "Checking device link. Please wait...", "正在檢查綁定，請稍候…") \
-    X(WB_REPLY_INTERRUPTED, "助理指令已受理，但自动读取中断：\n",                                                                                                                                "Request accepted, but reply retrieval was interrupted:\n", "助理指令已受理，但自動讀取中斷：\n") \
-    X(WB_TASK_CONTINUES_HINT, "\n\n助理任务可能继续执行。可从菜单“同步消息”查看，请勿重复发送同一指令。",                                                                                        "\n\nThe task may still be running. Choose Sync messages to check. Avoid sending the same request again.", "\n\n助理任務可能繼續執行。可從選單「同步訊息」檢視，請勿重複傳送同一指令。") \
-    X(WB_REPLY_TIMEOUT,                                                                                                                                                                          "助理指令已受理，三分钟内暂未读到回复。助理任务仍可能继续执行，稍后可从菜单“同步消息”查看，请勿重复发送同一指令。",                                                                        "Request accepted, but no reply received within three minutes. The task may still be running. Choose Sync messages later to check. Avoid sending the same request again.", "助理指令已受理，三分鐘內暫未讀到回覆。助理任務仍可能繼續執行，稍後可從選單「同步訊息」檢視，請勿重複傳送同一指令。") \
+    X(WB_REPLY_INTERRUPTED, "助理指令已受理，但自动读取中断：\n", "Request accepted, but reply retrieval was interrupted:\n", "助理指令已受理，但自動讀取中斷：\n") \
+    X(WB_TASK_CONTINUES_HINT, "\n\n助理任务可能继续执行。可从菜单“同步消息”查看，请勿重复发送同一指令。", "\n\nThe task may still be running. Choose Sync messages to check. Avoid sending the same request again.", "\n\n助理任務可能繼續執行。可從選單「同步訊息」檢視，請勿重複傳送同一指令。") \
+    X(WB_REPLY_TIMEOUT, "助理指令已受理，三分钟内暂未读到回复。助理任务仍可能继续执行，稍后可从菜单“同步消息”查看，请勿重复发送同一指令。", "Request accepted, but no reply received within three minutes. The task may still be running. Choose Sync messages later to check. Avoid sending the same request again.", "助理指令已受理，三分鐘內暫未讀到回覆。助理任務仍可能繼續執行，稍後可從選單「同步訊息」檢視，請勿重複傳送同一指令。") \
     X(WB_RECORDING_CANCELLED, "录音已取消", "Recording cancelled", "錄音已取消") \
-    X(AUDIO_MODULE_INIT_FAILED, "音频模块初始化失败，请检查模块连接后重启设备",                                                                                                                  "Audio module initialization failed. Check the connection and restart the device.", "音訊模組初始化失敗，請檢查模組連線後重新啟動裝置") \
+    X(AUDIO_MODULE_INIT_FAILED, "音频模块初始化失败，请检查模块连接后重启设备", "Audio module initialization failed. Check the connection and restart the device.", "音訊模組初始化失敗，請檢查模組連線後重新啟動裝置") \
     X(AUDIO_MODULE_NOT_READY, "音频模块尚未就绪，请稍后重试", "Audio module is not ready. Try again shortly.", "音訊模組尚未就緒，請稍後重試") \
     X(WB_RECORDING_TASK_BUSY, "录音任务暂忙，请稍后重试", "Recording is busy. Try again shortly.", "錄音任務暫忙，請稍後重試") \
-    X(WB_SEND_UNCONFIRMED_HINT, "\n\n发送结果尚未确认，请先查看助理消息，避免重复发送同一指令。",                                                                                                "\n\nDelivery is unconfirmed. Check assistant messages before sending the request again.", "\n\n傳送結果尚未確認，請先檢視助理訊息，避免重複傳送同一指令。") \
-    X(WB_RECOGNITION_INCOMPLETE_HINT, "\n\n本次识别未完成，指令未发送到电脑。",                                                                                                                  "\n\nRecognition did not finish. The request was not sent to the computer.", "\n\n本次識別未完成，指令未傳送到電腦。") \
+    X(WB_SEND_UNCONFIRMED_HINT, "\n\n发送结果尚未确认，请先查看助理消息，避免重复发送同一指令。", "\n\nDelivery is unconfirmed. Check assistant messages before sending the request again.", "\n\n傳送結果尚未確認，請先檢視助理訊息，避免重複傳送同一指令。") \
+    X(WB_RECOGNITION_INCOMPLETE_HINT, "\n\n本次识别未完成，指令未发送到电脑。", "\n\nRecognition did not finish. The request was not sent to the computer.", "\n\n本次識別未完成，指令未傳送到電腦。") \
     X(WB_PREVIOUS_CLOSING, "上一轮连接正在关闭，请稍后再试", "The previous connection is closing. Try again shortly.", "上一輪連線正在關閉，請稍後再試") \
     X(WB_CONTEXT_MEMORY, "请求上下文内存不足，请稍后再试", "Not enough memory for the request. Try again shortly.", "請求上下文記憶體不足，請稍後再試") \
-    X(WB_TASK_MEMORY, "语音或消息任务内存不足，请稍后再试",                                                                                                                                      "Not enough memory for voice or messages. Try again shortly.", "語音或訊息任務記憶體不足，請稍後再試") \
-    X(WB_HOLD_TO_SPEAK_HINT, "请持续按住，看到倾听波形后再说话（至少半秒）",                                                                                                                     "Keep holding. Speak after the listening waveform appears (at least half a second).", "請持續按住，看到傾聽波形後再說話（至少半秒）") \
+    X(WB_TASK_MEMORY, "语音或消息任务内存不足，请稍后再试", "Not enough memory for voice or messages. Try again shortly.", "語音或訊息任務記憶體不足，請稍後再試") \
+    X(WB_HOLD_TO_SPEAK_HINT, "请持续按住，看到倾听波形后再说话（至少半秒）", "Keep holding. Speak after the listening waveform appears (at least half a second).", "請持續按住，看到傾聽波形後再說話（至少半秒）") \
     X(WB_RECORDING_FINISH_BUSY, "录音收尾任务暂忙，请稍后重试", "Recording is finishing. Try again shortly.", "錄音收尾任務暫忙，請稍後重試") \
     X(WB_MINUTE_SUFFIX, " 分钟", " min", " 分鐘") \
     X(WB_SECOND_SUFFIX, " 秒", " sec", " 秒") \
     X(WB_CONFIRM_PHONE, "请在手机上确认绑定", "Confirm the device link on your phone.", "請在手機上確認綁定") \
-    X(WB_QR_VALIDITY_PREFIX, "手机扫码绑定助理\n二维码有效期 ",                                                                                                                                  "Scan with your phone to link the assistant\nCode valid for ", "手機掃描 QR Code 綁定助理\nQR Code 有效期 ") \
+    X(WB_QR_VALIDITY_PREFIX, "手机扫码绑定助理\n二维码有效期 ", "Scan with your phone to link the assistant\nCode valid for ", "手機掃描 QR Code 綁定助理\nQR Code 有效期 ") \
     X(WB_QR_FAILED, "二维码生成失败，请点击刷新重试。", "Cannot generate code. Tap Refresh to retry.", "QR Code 生成失敗，請點選重新整理重試。") \
     X(WB_QR_DISPLAY_FAILED, "二维码暂时无法显示", "Cannot display the code", "QR Code 暫時無法顯示") \
     X(WB_RELINK_WAIT, "正在准备重新绑定，请稍候…", "Preparing to relink. Please wait...", "正在準備重新綁定，請稍候…") \
@@ -474,11 +478,11 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WB_LAYOUT_FAILED, "消息排版失败，请稍后重试", "Cannot lay out messages. Try again shortly.", "訊息排版失敗，請稍後重試") \
     X(WB_RELINK, "重新绑定", "Relink", "重新綁定") \
     X(WB_RELINK_TITLE, "重新绑定助理账号？", "Relink the assistant account?", "重新綁定助理帳號？") \
-    X(WB_RELINK_WARNING, "新账号授权成功前，保留原绑定。已提交的任务可能继续执行。",                                                                                                             "The current link is kept until the new account is authorized. Submitted tasks may continue running.", "新帳號授權成功前，保留原綁定。已提交的任務可能繼續執行。") \
+    X(WB_RELINK_WARNING, "新账号授权成功前，保留原绑定。已提交的任务可能继续执行。", "The current link is kept until the new account is authorized. Submitted tasks may continue running.", "新帳號授權成功前，保留原綁定。已提交的任務可能繼續執行。") \
     X(WB_RELINK_CANCEL, "暂不更换", "Keep current", "暫不更換") \
     X(WB_RELINK_CONTINUE, "继续绑定", "Continue", "繼續綁定") \
     X(WB_SCAN_LINK, "请使用手机扫码绑定", "Scan with your phone to link the device.", "請使用手機掃描 QR Code 綁定") \
-    X(WB_STOPPED_HINT, "本次录音或等待已停止。已提交的任务可能继续执行，可同步消息查看。",                                                                                                       "Recording or waiting stopped. Submitted tasks may continue running. Sync messages to check.", "本次錄音或等待已停止。已提交的任務可能繼續執行，可同步訊息檢視。") \
+    X(WB_STOPPED_HINT, "本次录音或等待已停止。已提交的任务可能继续执行，可同步消息查看。", "Recording or waiting stopped. Submitted tasks may continue running. Sync messages to check.", "本次錄音或等待已停止。已提交的任務可能繼續執行，可同步訊息檢視。") \
     X(WB_STOPPED, "已停止录音或等待，可继续对话", "Recording or waiting stopped. You can continue chatting.", "已停止錄音或等待，可繼續對話") \
     X(WB_WELCOME_READY, "已经准备好了，随时可以开始对话。", "Ready whenever you are. Start a conversation.", "已經準備好了，隨時可以開始對話。") \
     X(WB_WELCOME_TASK, "今天想处理些什么？我来帮你一起完成。", "What would you like to work on today?", "今天想處理些什麼？我來幫你一起完成。") \
@@ -491,8 +495,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WB_STORAGE_BUSY, "设备存储暂忙，请稍后重试", "Device storage is busy. Try again shortly.", "裝置儲存暫忙，請稍後重試") \
     X(WB_ENDPOINT_MISSING, "尚未配置 WorkBuddy 服务地址", "WorkBuddy service address is not configured.", "尚未設定 WorkBuddy 服務位址") \
     X(WB_NETWORK_SETTINGS_HINT, "网络未连接，请先在设置中连接网络", "No network. Connect in Settings first.", "網路未連線，請先在設定中連線網路") \
-    X(WB_CONNECTION_CREATE_FAILED, "无法创建网络连接，请稍后再试",                                                                                                                               "Cannot create a network connection. Try again shortly.", "無法建立網路連線，請稍後再試") \
-    X(WB_SERVICE_TIMEOUT, "服务连接失败或请求超时，请稍后重试",                                                                                                                                  "Service connection failed or request timed out. Try again shortly.", "服務連線失敗或請求逾時，請稍後重試") \
+    X(WB_CONNECTION_CREATE_FAILED, "无法创建网络连接，请稍后再试", "Cannot create a network connection. Try again shortly.", "無法建立網路連線，請稍後再試") \
+    X(WB_SERVICE_TIMEOUT, "服务连接失败或请求超时，请稍后重试", "Service connection failed or request timed out. Try again shortly.", "服務連線失敗或請求逾時，請稍後重試") \
     X(WB_RESPONSE_TIMEOUT, "等待服务响应超时，请稍后重试", "Service response timed out. Try again shortly.", "等待服務回應逾時，請稍後重試") \
     X(WB_RESPONSE_READ_FAILED, "服务响应读取失败，请稍后重试", "Cannot read service response. Try again shortly.", "服務回應讀取失敗，請稍後重試") \
     X(WB_RESPONSE_TOO_LONG, "服务响应过长，请稍后重试", "Service response is too long. Try again shortly.", "服務回應過長，請稍後重試") \
@@ -500,55 +504,55 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WB_RESPONSE_INVALID, "服务返回异常，请稍后重试", "Invalid service response. Try again shortly.", "服務返回異常，請稍後重試") \
     X(WB_NO_REPLY, "服务没有返回回复，请稍后重试", "No reply from the service. Try again shortly.", "服務沒有返回回覆，請稍後重試") \
     X(WB_VOICE_ENDPOINT_MISSING, "尚未配置实时语音服务地址", "Live voice service address is not configured.", "尚未設定即時語音服務位址") \
-    X(WB_TOKEN_MISSING_SCAN, "设备授权凭证缺失，请重新扫码授权",                                                                                                                                 "Authorization credentials are missing. Scan again to authorize.", "裝置授權憑證缺失，請重新掃描 QR Code 授權") \
+    X(WB_TOKEN_MISSING_SCAN, "设备授权凭证缺失，请重新扫码授权", "Authorization credentials are missing. Scan again to authorize.", "裝置授權憑證缺失，請重新掃描 QR Code 授權") \
     X(WB_VOICE_ENDPOINT_INVALID, "实时语音服务地址格式无效", "Invalid live voice service address", "即時語音服務位址格式無效") \
-    X(WB_RECORDING_BUFFER_MEMORY, "录音缓存内存不足，请稍后再试",                                                                                                                                "Not enough recording buffer memory. Try again shortly.", "錄音快取記憶體不足，請稍後再試") \
+    X(WB_RECORDING_BUFFER_MEMORY, "录音缓存内存不足，请稍后再试", "Not enough recording buffer memory. Try again shortly.", "錄音快取記憶體不足，請稍後再試") \
     X(WB_TOKEN_NOT_SAVED, "设备尚未保存授权凭证", "No authorization credentials saved on the device", "裝置尚未儲存授權憑證") \
-    X(WB_ONLINE_STATUS_INVALID, "服务没有返回有效的电脑在线状态",                                                                                                                                "Service returned no valid computer connection status.", "服務沒有返回有效的電腦線上狀態") \
+    X(WB_ONLINE_STATUS_INVALID, "服务没有返回有效的电脑在线状态", "Service returned no valid computer connection status.", "服務沒有返回有效的電腦線上狀態") \
     X(WB_AUTH_STATUS_MISSING, "服务未返回设备授权状态", "Service returned no device authorization status.", "服務未返回裝置授權狀態") \
     X(WB_SCAN_CANCELLED, "扫码请求已取消", "Scan request cancelled", "掃描 QR Code 請求已取消") \
-    X(WB_RELINK_UNSUPPORTED, "服务暂不支持重新绑定，请联系管理员更新服务",                                                                                                                       "Relinking is unavailable. Ask the administrator to update the service.", "服務暫不支援重新綁定，請聯絡管理員更新服務") \
+    X(WB_RELINK_UNSUPPORTED, "服务暂不支持重新绑定，请联系管理员更新服务", "Relinking is unavailable. Ask the administrator to update the service.", "服務暫不支援重新綁定，請聯絡管理員更新服務") \
     X(WB_QR_RESPONSE_INVALID, "服务返回的扫码信息无效", "Service returned invalid scan information.", "服務返回的掃描 QR Code 資訊無效") \
-    X(WB_AUTH_SAVE_FAILED, "无法保存设备授权，请释放存储空间后重试",                                                                                                                             "Cannot save device authorization. Free storage space and retry.", "無法儲存裝置授權，請釋放儲存空間後重試") \
+    X(WB_AUTH_SAVE_FAILED, "无法保存设备授权，请释放存储空间后重试", "Cannot save device authorization. Free storage space and retry.", "無法儲存裝置授權，請釋放儲存空間後重試") \
     X(WB_SCAN_SESSION_INVALID, "扫码会话无效，请刷新二维码", "Invalid scan session. Refresh the code.", "掃描 QR Code 會話無效，請重新整理 QR Code") \
-    X(WB_AUTH_STATUS_INVALID, "服务返回的授权状态无效，请刷新二维码",                                                                                                                            "Invalid authorization status. Refresh the code.", "服務返回的授權狀態無效，請重新整理 QR Code") \
-    X(WB_TOKEN_SAVE_FAILED, "授权成功但设备凭证保存失败，请重新进入应用重试",                                                                                                                    "Authorized, but credentials could not be saved. Reopen the app and retry.", "授權成功但裝置憑證儲存失敗，請重新開啟應用程式重試") \
+    X(WB_AUTH_STATUS_INVALID, "服务返回的授权状态无效，请刷新二维码", "Invalid authorization status. Refresh the code.", "服務返回的授權狀態無效，請重新整理 QR Code") \
+    X(WB_TOKEN_SAVE_FAILED, "授权成功但设备凭证保存失败，请重新进入应用重试", "Authorized, but credentials could not be saved. Reopen the app and retry.", "授權成功但裝置憑證儲存失敗，請重新開啟應用程式重試") \
     X(WB_ENTER_QUESTION, "请先输入问题", "Enter a question first.", "請先輸入問題") \
-    X(WB_QUESTION_INVALID, "问题过长或包含无效字符，请缩短后重试",                                                                                                                               "Question is too long or contains invalid characters. Shorten it and retry.", "問題過長或包含無效字元，請縮短後重試") \
+    X(WB_QUESTION_INVALID, "问题过长或包含无效字符，请缩短后重试", "Question is too long or contains invalid characters. Shorten it and retry.", "問題過長或包含無效字元，請縮短後重試") \
     X(WB_AUTHORIZE_FIRST, "请先扫码登录并授权 WorkBuddy", "Scan to sign in and authorize WorkBuddy first.", "請先掃描 QR Code 登入並授權 WorkBuddy") \
     X(WB_TEXT_MEMORY, "内存不足，暂时无法发送文字", "Not enough memory to send text.", "記憶體不足，暫時無法傳送文字") \
     X(WB_MESSAGE_INVALID, "消息格式不正确，请更新服务后重试", "Invalid message format. Update the service and retry.", "訊息格式不正確，請更新服務後重試") \
-    X(WB_REQUEST_ID_INVALID, "电脑受理编号无效，无法自动读取回复",                                                                                                                               "Invalid computer request ID. Cannot retrieve replies automatically.", "電腦受理編號無效，無法自動讀取回覆") \
+    X(WB_REQUEST_ID_INVALID, "电脑受理编号无效，无法自动读取回复", "Invalid computer request ID. Cannot retrieve replies automatically.", "電腦受理編號無效，無法自動讀取回覆") \
     X(WB_TOKEN_MISSING, "设备授权凭证缺失，请重新授权", "Authorization credentials are missing. Authorize again.", "裝置授權憑證缺失，請重新授權") \
-    X(WB_AUTO_REPLY_UNAVAILABLE, "自动回复接口尚不可用，请先更新Java服务；可点电脑消息手动查看",                                                                                                 "Automatic replies are unavailable. Update the Java service, or sync messages manually.", "自動回覆介面尚不可用，請先更新Java服務；可點電腦訊息手動檢視") \
-    X(WB_AUTO_REPLY_MISMATCH, "自动回复数据与本次受理编号不匹配，请稍后手动查看电脑消息",                                                                                                        "Reply does not match this request. Sync messages manually later.", "自動回覆資料與本次受理編號不相符，請稍後手動檢視電腦訊息") \
+    X(WB_AUTO_REPLY_UNAVAILABLE, "自动回复接口尚不可用，请先更新Java服务；可点电脑消息手动查看", "Automatic replies are unavailable. Update the Java service, or sync messages manually.", "自動回覆介面尚不可用，請先更新Java服務；可點電腦訊息手動檢視") \
+    X(WB_AUTO_REPLY_MISMATCH, "自动回复数据与本次受理编号不匹配，请稍后手动查看电脑消息", "Reply does not match this request. Sync messages manually later.", "自動回覆資料與本次受理編號不相符，請稍後手動檢視電腦訊息") \
     X(WB_VOICE_RESPONSE_FORMAT, "实时语音响应格式异常", "Invalid live voice response format", "即時語音回應格式異常") \
     X(WB_VOICE_RESPONSE_INVALID, "实时语音响应无效", "Invalid live voice response", "即時語音回應無效") \
     X(WB_VOICE_SESSION_MISMATCH, "实时语音会话编号不匹配", "Live voice session ID mismatch", "即時語音會話編號不相符") \
     X(WB_VOICE_RECOGNITION_FAILED, "实时语音识别失败，请重新说话", "Live voice recognition failed. Speak again.", "即時語音識別失敗，請重新說話") \
-    X(WB_VOICE_TEXT_INVALID, "实时识别文字为空、过长或顺序错误",                                                                                                                                 "Recognized text is empty, too long or out of order.", "即時識別文字為空、過長或順序錯誤") \
-    X(WB_VOICE_VERSION, "实时语音协议版本不兼容，请更新Java服务",                                                                                                                                "Incompatible live voice protocol. Update the Java service.", "即時語音協定版本不相容，請更新Java服務") \
+    X(WB_VOICE_TEXT_INVALID, "实时识别文字为空、过长或顺序错误", "Recognized text is empty, too long or out of order.", "即時識別文字為空、過長或順序錯誤") \
+    X(WB_VOICE_VERSION, "实时语音协议版本不兼容，请更新Java服务", "Incompatible live voice protocol. Update the Java service.", "即時語音協定版本不相容，請更新Java服務") \
     X(WB_VOICE_BUFFER_FAILED, "实时录音缓冲申请失败", "Cannot allocate live recording buffer", "即時錄音緩衝申請失敗") \
     X(WB_VOICE_NETWORK_HINT, "网络未连接，请重新连接后说话", "No network. Reconnect before speaking.", "網路未連線，請重新連線後說話") \
     X(WB_VOICE_CONNECTION_CREATE, "无法创建实时语音连接", "Cannot create live voice connection", "無法建立即時語音連線") \
     X(WB_VOICE_TRANSFER_FAILED, "实时语音传输异常，请重新说话", "Live voice transfer failed. Speak again.", "即時語音傳輸異常，請重新說話") \
-    X(WB_VOICE_CONNECTION_FAILED, "实时语音连接失败，请检查Java版本、WebSocket代理和设备授权",                                                                                                   "Live voice connection failed. Check the Java service version, WebSocket proxy and device authorization.", "即時語音連線失敗，請檢查Java版本、WebSocket代理和裝置授權") \
+    X(WB_VOICE_CONNECTION_FAILED, "实时语音连接失败，请检查Java版本、WebSocket代理和设备授权", "Live voice connection failed. Check the Java service version, WebSocket proxy and device authorization.", "即時語音連線失敗，請檢查Java版本、WebSocket代理和裝置授權") \
     X(WB_VOICE_EARLY_END, "识别提前结束，指令未发送", "Recognition ended early. Request not sent.", "識別提前結束，指令未傳送") \
-    X(WB_VOICE_DISCONNECTED, "语音连接中断，指令未发送，请重新说话",                                                                                                                             "Voice disconnected. Request not sent. Speak again.", "語音連線中斷，指令未傳送，請重新說話") \
-    X(WB_VOICE_READY_TIMEOUT, "等待语音服务就绪超时，请稍后重试",                                                                                                                                "Voice service did not become ready in time. Try again shortly.", "等待語音服務就緒逾時，請稍後重試") \
+    X(WB_VOICE_DISCONNECTED, "语音连接中断，指令未发送，请重新说话", "Voice disconnected. Request not sent. Speak again.", "語音連線中斷，指令未傳送，請重新說話") \
+    X(WB_VOICE_READY_TIMEOUT, "等待语音服务就绪超时，请稍后重试", "Voice service did not become ready in time. Try again shortly.", "等待語音服務就緒逾時，請稍後重試") \
     X(WB_VOICE_FINAL_TIMEOUT, "等待最终识别结果超时，请重新说话", "Final recognition result timed out. Speak again.", "等待最終識別結果逾時，請重新說話") \
-    X(WB_VOICE_OVERFLOW, "实时音频待发送缓冲已满，请检查网络后重试",                                                                                                                             "Pending audio buffer is full. Check the network and retry.", "即時音訊待傳送緩衝已滿，請檢查網路後重試") \
-    X(WB_VOICE_BUFFER_UNAVAILABLE, "实时录音缓冲不可用，请重新进入应用",                                                                                                                         "Live recording buffer is unavailable. Reopen the app.", "即時錄音緩衝不可用，請重新開啟應用程式") \
+    X(WB_VOICE_OVERFLOW, "实时音频待发送缓冲已满，请检查网络后重试", "Pending audio buffer is full. Check the network and retry.", "即時音訊待傳送緩衝已滿，請檢查網路後重試") \
+    X(WB_VOICE_BUFFER_UNAVAILABLE, "实时录音缓冲不可用，请重新进入应用", "Live recording buffer is unavailable. Reopen the app.", "即時錄音緩衝不可用，請重新開啟應用程式") \
     X(WB_VOICE_PACKET_INVALID, "录音数据无效，请重新进入应用", "Recording data is invalid. Reopen the app.", "錄音資料無效，請重新開啟應用程式") \
     X(WB_VOICE_SEND_FAILED, "实时音频发送失败，请重新说话", "Live audio send failed. Speak again.", "即時音訊傳送失敗，請重新說話") \
     X(WB_AUDIO_CAPTURE_FAILED, "语音采集或编码失败，请重新说话", "Audio capture or encoding failed. Speak again.", "語音擷取或編碼失敗，請重新說話") \
-    X(WB_VOICE_TOO_SHORT, "录音不足半秒，请按住并说话更久",                                                                                                                                      "Recording is shorter than half a second. Hold and speak longer.", "錄音不足半秒，請按住並說話更久") \
-    X(WB_VOICE_INCOMPLETE, "录音发送字节数不匹配，请重新说话",                                                                                                                                   "Sent audio byte count does not match the recording. Speak again.", "錄音傳送位元組數不相符，請重新說話") \
+    X(WB_VOICE_TOO_SHORT, "录音不足半秒，请按住并说话更久", "Recording is shorter than half a second. Hold and speak longer.", "錄音不足半秒，請按住並說話更久") \
+    X(WB_VOICE_INCOMPLETE, "录音发送字节数不匹配，请重新说话", "Sent audio byte count does not match the recording. Speak again.", "錄音傳送位元組數不相符，請重新說話") \
     X(WB_VOICE_FINISH_FAILED, "语音结束确认发送失败", "Cannot send end-of-voice confirmation", "語音結束確認傳送失敗") \
     X(WB_VOICE_CANCELLED, "本次语音已取消，指令未发送", "Voice cancelled. Request not sent.", "本次語音已取消，指令未傳送") \
     X(BOOK_BOOKMARK_LAYOUT_BUSY, "正文正在编排，请稍后添加书签", "Laying out text. Add the bookmark shortly.", "正文正在編排，請稍後新增書籤") \
     X(BOOK_BOOKMARK_ADD_MEMORY, "内存不足，无法添加书签", "Not enough memory to add a bookmark", "記憶體不足，無法新增書籤") \
-    X(BOOK_BOOKMARK_LOCATE_FAILED, "无法定位书签，请检查书籍是否发生变化",                                                                                                                       "Cannot locate bookmark. Check whether the book has changed.", "無法定位書籤，請檢查書籍是否發生變化") \
+    X(BOOK_BOOKMARK_LOCATE_FAILED, "无法定位书签，请检查书籍是否发生变化", "Cannot locate bookmark. Check whether the book has changed.", "無法定位書籤，請檢查書籍是否發生變化") \
     X(ASSISTANT_AI_PREFIX, "AI：", "AI: ", "AI：") \
     X(BOOK_BOOKMARK_IMAGE_SUFFIX, "（图片或章节页）", " (Image or chapter page)", "（圖片或章節頁）") \
     X(BOOK_BOOKMARK_IMAGE, "图片或章节页", "Image or chapter page", "圖片或章節頁") \
@@ -578,7 +582,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_NET_CFUN0, "正在关闭射频…\nAT+CFUN=0", "RF off…\nAT+CFUN=0", "正在關閉射頻…\nAT+CFUN=0") \
     X(SETTINGS_NET_CFUN0_FAIL, "AT+CFUN=0 执行失败", "AT+CFUN=0 failed", "AT+CFUN=0 執行失敗") \
     X(SETTINGS_NET_CFUN1, "正在重新搜网…\nAT+CFUN=1", "Searching network…\nAT+CFUN=1", "正在重新搜網…\nAT+CFUN=1") \
-    X(SETTINGS_NET_CFUN1_FAIL, "恢复4G通信失败，请重试或重启设备",                                                                                                                               "Could not restore 4G. Retry or restart the device.", "重新啟用 4G 通訊失敗，請重試或重新啟動裝置") \
+    X(SETTINGS_NET_CFUN1_FAIL, "恢复4G通信失败，请重试或重启设备", "Could not restore 4G. Retry or restart the device.", "重新啟用 4G 通訊失敗，請重試或重新啟動裝置") \
     X(SETTINGS_NET_ECSIMCFG_FAIL, "AT+ECSIMCFG 执行失败", "AT+ECSIMCFG failed", "AT+ECSIMCFG 執行失敗") \
     X(SETTINGS_NET_NOT_4G, "当前不在 4G 模式，无法切换", "Not in 4G mode, cannot switch", "目前不在 4G 模式，無法切換") \
     X(SETTINGS_NET_NO_4G, "未检测到 4G 模块", "No 4G module", "未偵測到 4G 模組") \
@@ -646,12 +650,11 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(HOME_APP_CLOUD, "传输", "Transfer", "傳輸") \
     X(HOME_APP_SETTINGS, "设置", "Settings", "設定") \
     X(HOME_APP_PHONE, "电话", "Phone", "電話") \
-    X(PHONE_DIAL, "拨打", "Call", "撥打") \
-    X(PHONE_HANGUP, "挂断", "End", "掛斷") \
+    X(PHONE_END_CALL, "结束", "End", "結束") \
+    X(PHONE_COLLAPSE_KEYPAD, "收起键盘", "Hide keypad", "收起鍵盤") \
     X(PHONE_PREPARING, "正在检查网络…", "Checking network…", "正在檢查網路…") \
     X(PHONE_DIALING, "正在呼叫…", "Calling…", "正在呼叫…") \
     X(PHONE_ALERTING, "对方振铃中…", "Ringing…", "對方響鈴中…") \
-    X(PHONE_ACTIVE_FMT, "通话中 %02d:%02d", "In call %02d:%02d", "通話中 %02d:%02d") \
     X(PHONE_ENDING, "正在挂断…", "Ending…", "正在掛斷…") \
     X(PHONE_ENDED, "通话已结束", "Call ended", "通話已結束") \
     X(PHONE_REMOTE_ENDED, "对方已挂断", "Call ended by the other party", "對方已掛斷") \
@@ -690,6 +693,23 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(PHONE_EDIT_TITLE, "修改联系人", "Edit contact", "修改聯絡人") \
     X(PHONE_CONTACT_NOT_FOUND, "联系人不存在", "Contact not found", "聯絡人不存在") \
     X(PHONE_CALLS_EMPTY, "暂无通话记录", "No calls yet", "尚無通話記錄") \
+    X(PHONE_INCOMING_TITLE, "来电", "Incoming call", "來電") \
+    X(PHONE_ANSWER, "接听", "Answer", "接聽") \
+    X(PHONE_REJECT, "拒接", "Decline", "拒接") \
+    X(PHONE_UNKNOWN_NUMBER, "未知号码", "Unknown number", "未知號碼") \
+    X(PHONE_ANSWERING, "正在接听…", "Answering…", "正在接聽…") \
+    X(PHONE_REJECTED, "已拒接", "Call declined", "已拒接") \
+    X(PHONE_MISSED, "未接来电", "Missed call", "未接來電") \
+    X(PHONE_ANSWER_FAILED, "接听失败", "Couldn't answer the call", "接聽失敗") \
+    X(SETTINGS_TAB_INCOMING, "来电", "Incoming call", "來電") \
+    X(SETTINGS_INCOMING_ALERT, "来电提醒", "Incoming call alerts", "來電提醒") \
+    X(SETTINGS_INCOMING_RINGTONE, "来电铃声", "Ringtone", "來電鈴聲") \
+    X(SETTINGS_INCOMING_VIBRATION, "来电震动", "Incoming vibration", "來電震動") \
+    X(SETTINGS_INCOMING_AVAILABLE, "可用铃声", "Available ringtones", "可用鈴聲") \
+    X(SETTINGS_INCOMING_NONE, "无", "None", "無") \
+    X(SETTINGS_INCOMING_KEY_REJECT, "拒接后保持唤醒", "Stay awake after rejecting", "拒接後保持喚醒") \
+    X(SETTINGS_KEYS_REJECT_CALL, "拒接来电", "Decline incoming call", "拒接來電") \
+    X(SETTINGS_KEYS_HELP_REJECT_CALL, "振铃时拒接来电。来电设置中的「拒接后保持唤醒」默认开启；关闭后拒接并进入待机。其他状态执行同键的全局功能。", "Decline a ringing call. Stay awake after rejecting is enabled by default in Incoming call settings; turn it off to enter standby after rejecting. Outside ringing, use the same key's global action.", "響鈴時拒接來電。來電設定中的「拒接後保持喚醒」預設開啟；關閉後拒接並進入待機。其他狀態執行同鍵的全域功能。") \
     X(HOME_DATE_PLACEHOLDER, "--月--日", "--/--", "--月--日") \
     X(HOME_DATE_FMT, "%02d月%02d日", "%02d/%02d", "%02d月%02d日") \
     X(HOME_DATE_SLASH_PLACEHOLDER, "----.-.--", "----.-.--", "----.-.--") \
@@ -703,7 +723,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(HOME_WDAY_SAT, "周六", "Sat", "週六") \
     X(BATTERY_NEED_CHARGE, "电量不足，请充电", "Low battery, please charge", "電量不足，請充電") \
     X(BATTERY_SHUTTING_DOWN, "当前电量过低，即将关机", "Battery critically low. Shutting down.", "目前電量過低，即將關機") \
-    X(BATTERY_LOW_VOLTAGE_SHUTTING_DOWN, "当前电池电压过低，即将关机",                                                                                                                           "Battery voltage critically low. Shutting down.", "目前電池電壓過低，即將關機") \
+    X(BATTERY_LOW_VOLTAGE_SHUTTING_DOWN, "当前电池电压过低，即将关机", "Battery voltage critically low. Shutting down.", "目前電池電壓過低，即將關機") \
     X(COMMON_UNKNOWN, "未知", "Unknown", "未知") \
     X(POWERED_OFF, "已关机", "Powered off", "已關機") \
     X(SETTINGS_TAB_THEME, "主题", "Theme", "主題") \
@@ -716,21 +736,22 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_SCREEN_BLACK_DEPTH_DEFAULT, "默认", "Default", "預設") \
     X(SETTINGS_SCREEN_BLACK_DEPTH_MEDIUM, "中", "Medium", "中") \
     X(SETTINGS_SCREEN_BLACK_DEPTH_STRONG, "强", "Strong", "強") \
-    X(SETTINGS_SCREEN_BLACK_DEPTH_HINT, "提高黑色深度可能影响屏幕寿命，并增加底色变化风险，建议优先使用默认档。",                                                                                 "Increasing black depth may affect display lifespan and cause background discoloration. Default is recommended.", "提高黑色深度可能影響螢幕壽命，並增加底色變化風險，建議優先使用預設等級。") \
+    X(SETTINGS_SCREEN_BLACK_DEPTH_HINT, "提高黑色深度可能影响屏幕寿命，并增加底色变化风险，建议优先使用默认档。", "Increasing black depth may affect display lifespan and cause background discoloration. Default is recommended.", "提高黑色深度可能影響螢幕壽命，並增加底色變化風險，建議優先使用預設等級。") \
     X(SETTINGS_VCOM_UNKNOWN, "未知", "Unknown", "未知") \
     X(SETTINGS_VCOM_WRITE_OK, "VCOM 写入成功", "VCOM saved", "VCOM 寫入成功") \
     X(SETTINGS_VCOM_READ_OK, "VCOM 读取成功", "VCOM read successfully", "VCOM 讀取成功") \
     X(SETTINGS_VCOM_WRITE_FAILED, "VCOM 写入失败，请检查蓝牙芯片", "VCOM write failed; check the Bluetooth chip", "VCOM 寫入失敗，請檢查藍牙晶片") \
     X(SETTINGS_VCOM_READ_FAILED, "VCOM 读取失败，请检查蓝牙芯片", "VCOM read failed; check the Bluetooth chip", "VCOM 讀取失敗，請檢查藍牙晶片") \
-    X(SETTINGS_VCOM_INVALID, "值异常：VCOM 绝对值须为 1.0～3.0V，步进 10mv",                                                                                                                     "Abnormal value: VCOM magnitude must be 1.0–3.0V, in 10mv steps", "值異常：VCOM 絕對值須為 1.0～3.0V，步進 10mv") \
+    X(SETTINGS_VCOM_INVALID, "值异常：VCOM 绝对值须为 1.0～3.0V，步进 10mv", "Abnormal value: VCOM magnitude must be 1.0–3.0V, in 10mv steps", "值異常：VCOM 絕對值須為 1.0～3.0V，步進 10mv") \
     X(SETTINGS_TEST_VCOM_QUERY, "查询", "Query", "查詢") \
     X(SETTINGS_TEST_BT_VERSION, "VERSION", "VERSION", "VERSION") \
     X(SETTINGS_TEST_SD_CAP_FMT, "已用 %.1fGB / 总计 %.1fGB", "Used %.1fGB / Total %.1fGB", "已用 %.1fGB / 總計 %.1fGB") \
     X(SETTINGS_TEST_POWER_OFF, "关机", "Power off", "關機") \
     X(SETTINGS_TEST_MARGIN, "UI调节", "UI adjustment", "UI調節") \
-    X(SETTINGS_SCREEN_MARGIN_TITLE, "UI 偏移（-20~20px）：即时生效并保存。",                                                                                                                     "UI offset (-20~20px): Applied and saved immediately.", "UI 偏移（-20~20px）：即時生效並儲存。") \
+    X(SETTINGS_SCREEN_MARGIN_TITLE, "UI 偏移（-20~20px）：即时生效并保存。", "UI offset (-20~20px): Applied and saved immediately.", "UI 偏移（-20~20px）：即時生效並儲存。") \
     X(SETTINGS_SCREEN_MARGIN_SET_OK, "设置成功", "Settings saved", "設定成功") \
     X(SETTINGS_SCREEN_MARGIN_RESET_OK, "恢复成功", "Defaults restored", "還原成功") \
+    X(COMMON_SAVE_FAILED, "保存失败，请重试", "Could not save. Try again.", "儲存失敗，請重試") \
     X(SETTINGS_SCREEN_MARGIN_SAVE_FAILED, "保存失败，请重试", "Could not save. Try again.", "儲存失敗，請重試") \
     X(SETTINGS_SCREEN_MARGIN_SET_DEFAULT, "设为默认", "Set as default", "設為預設") \
     X(SETTINGS_SCREEN_MARGIN_RESET, "恢复默认", "Restore defaults", "還原預設") \
@@ -751,10 +772,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_SCREEN_REFRESH_TITLE, "刷新模式", "Refresh mode", "重新整理模式") \
     X(SETTINGS_SCREEN_REFRESH_CLEAR, "清晰", "Clear", "清晰") \
     X(SETTINGS_SCREEN_REFRESH_CLEAR_HINT, "细节更清晰，残影更少。", "Sharper detail, less ghosting.", "細節更清晰，殘影更少。") \
-    X(SETTINGS_SCREEN_REFRESH_BALANCED_HINT, "兼顾画质与速度，可能加重残影。",                                                                                                                   "Balanced quality and speed; may increase ghosting.", "兼顧畫質與速度，可能加重殘影。") \
+    X(SETTINGS_SCREEN_REFRESH_BALANCED_HINT, "兼顾画质与速度，可能加重残影。", "Balanced quality and speed; may increase ghosting.", "兼顧畫質與速度，可能加重殘影。") \
     X(SETTINGS_SCREEN_REFRESH_BALANCED, "均衡", "Balanced", "均衡") \
     X(SETTINGS_SCREEN_REFRESH_FAST, "快速", "Fast", "快速") \
-    X(SETTINGS_SCREEN_REFRESH_FAST_HINT, "保留灰阶，响应更快；可能加重残影。",                                                                                                                   "Faster response with grayscale retained; may increase ghosting.", "保留灰階，反應更快；可能加重殘影。") \
+    X(SETTINGS_SCREEN_REFRESH_FAST_HINT, "保留灰阶，响应更快；可能加重残影。", "Faster response with grayscale retained; may increase ghosting.", "保留灰階，反應更快；可能加重殘影。") \
     X(SETTINGS_TAB_FRONTLIGHT, "前光", "Frontlight", "前光") \
     X(SETTINGS_TAB_CONVERSATION, "对话", "Chat", "對話") \
     X(SETTINGS_TAB_BLUETOOTH, "蓝牙", "Bluetooth", "藍牙") \
@@ -762,7 +783,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(PAGER_SCANNING_SHORT, "正在扫描附近设备…", "Scanning nearby devices…", "正在掃描附近裝置…") \
     X(PAGER_SAVING, "正在保存…", "Saving…", "正在儲存…") \
     X(PAGER_AUTO, "自动连接翻页器", "Auto-connect page turner", "自動連線翻頁器") \
-    X(PAGER_AUTO_HINT, "自动寻找附近翻页器，未找到时自动关闭",                                                                                                             "Find nearby page turners automatically. Turns off if none is found.", "自動尋找附近翻頁器，未找到時自動關閉") \
+    X(PAGER_AUTO_HINT, "自动寻找附近翻页器，未找到时自动关闭", "Find nearby page turners automatically. Turns off if none is found.", "自動尋找附近翻頁器，未找到時自動關閉") \
     X(PAGER_AUTO_TIMEOUT, "无可用连接，自动连接已关闭。", "No available connection. Auto-connect is off.", "無可用連線，自動連線已關閉。") \
     X(PAGER_CURRENT, "当前连接", "Current connection", "目前連線") \
     X(PAGER_NEARBY, "附近可用", "Nearby", "附近可用") \
@@ -777,27 +798,44 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(PAGER_LEARNING_FMT, "正在设置：%s", "Setting up: %s", "正在設定：%s") \
     X(SETTINGS_PAGER_MANAGE, "设备管理", "Devices", "裝置管理") \
     X(SETTINGS_PAGER_CUSTOMIZE, "按键自定义", "Button mapping", "按鍵自訂") \
-    X(SETTINGS_PAGER_NO_SAVED, "尚无已保存设备，点击附近翻页器连接后将自动保存。",                                                                                                               "No saved devices. Connect a nearby page turner to save it.", "尚無已儲存裝置，點選附近翻頁器連線後將自動儲存。") \
+    X(SETTINGS_PAGER_NO_SAVED, "尚无已保存设备，点击附近翻页器连接后将自动保存。", "No saved devices. Connect a nearby page turner to save it.", "尚無已儲存裝置，點選附近翻頁器連線後將自動儲存。") \
     X(SETTINGS_PAGER_CONNECT, "连接", "Connect", "連線") \
     X(SETTINGS_PAGER_FORGET, "忘记设备", "Forget device", "忘記裝置") \
-    X(SETTINGS_PAGER_FORGET_HINT, "忘记后将清除该设备的配对信息和按键设置。",                                                                                                                    "Forgetting this device removes its pairing information and button mappings.", "忘記後將清除該裝置的配對資訊和按鍵設定。") \
+    X(SETTINGS_PAGER_FORGET_HINT, "忘记后将清除该设备的配对信息和按键设置。", "Forgetting this device removes its pairing information and button mappings.", "忘記後將清除該裝置的配對資訊和按鍵設定。") \
     X(SETTINGS_PAGER_PREVIOUS, "上一页", "Previous page", "上一頁") \
     X(SETTINGS_PAGER_NEXT, "下一页", "Next page", "下一頁") \
     X(SETTINGS_PAGER_NEED_CONNECTION, "请先在设备管理中连接翻页器", "Connect a page turner in Devices first.", "請先在裝置管理中連線翻頁器") \
     X(SETTINGS_PAGER_BINDING, "%s%s按键 %c", "%s%sButton %c", "%s%s按鍵 %c") \
     X(SETTINGS_PAGER_UNSET, "未设置", "Not set", "未設定") \
-    X(SETTINGS_PAGER_PAGE_HINT, "默认 A 上一页、B 下一页\n无需学习即可使用。",                                                                                                                   "Defaults: A previous, B next.\nLearning is optional.", "預設 A 上一頁、B 下一頁\n無需學習即可使用。") \
+    X(SETTINGS_PAGER_PAGE_HINT, "默认 A 上一页、B 下一页\n无需学习即可使用。", "Defaults: A previous, B next.\nLearning is optional.", "預設 A 上一頁、B 下一頁\n無需學習即可使用。") \
     X(SETTINGS_PAGER_PRESS, "请短按一次目标按键", "Tap the button you want to use.", "請短按一次目標按鍵") \
     X(SETTINGS_PAGER_RELEARN, "重新学习", "Learn again", "重新學習") \
     X(SETTINGS_PAGER_CLEAR, "清除绑定", "Clear mapping", "清除綁定") \
     X(SETTINGS_PAGER_SAVE, "保存", "Save", "儲存") \
     X(SETTINGS_PAGER_SAVE_ERROR, "操作失败，请重试", "Operation failed. Try again.", "操作失敗，請重試") \
     X(SETTINGS_PAGER_LEARNED, "已识别：按键 %c\n用于：%s%s", "Detected: button %c\nAction: %s%s", "已識別：按鍵 %c\n用於：%s%s") \
-    X(SETTINGS_PAGER_REPLACE_HINT, "\n此按键原有的翻页绑定将被替换。",                                                                                                                           "\nThis replaces the other page-turn mapping for this button.", "\n此按鍵原有的翻頁綁定將被替換。") \
+    X(SETTINGS_PAGER_REPLACE_HINT, "\n此按键原有的翻页绑定将被替换。", "\nThis replaces the other page-turn mapping for this button.", "\n此按鍵原有的翻頁綁定將被替換。") \
     X(SETTINGS_PAGER_TIMEOUT, "未识别到按键，请重新学习", "No button detected. Try learning again.", "未識別到按鍵，請重新學習") \
     X(SETTINGS_PAGER_DISCONNECT, "断开连接", "Disconnect", "中斷連線") \
     X(SETTINGS_PAGER_STARTING, "正在启用蓝牙…", "Starting Bluetooth…", "正在啟用藍牙…") \
     X(SETTINGS_PAGER_EMPTY, "未找到翻页器，请开启后重新扫描", "No page turner found. Turn it on and scan again.", "未找到翻頁器，請開啟後重新掃描") \
+    X(SETTINGS_TAB_DATETIME, "日期与时间", "Date & Time", "日期與時間") \
+    X(SETTINGS_DATETIME_AUTO_TIME, "自动校准时间", "Automatic date & time", "自動校準時間") \
+    X(SETTINGS_DATETIME_AUTO_TIME_HINT, "设备可通过网络自动校准日期与时间", "The device can set the date and time automatically over the network", "裝置可透過網路自動校準日期與時間") \
+    X(SETTINGS_DATETIME_SYNC_NOW, "立即校准时间", "Sync time now", "立即校準時間") \
+    X(SETTINGS_DATETIME_MANUAL_TIME, "设置日期与时间", "Set date & time", "設定日期與時間") \
+    X(SETTINGS_DATETIME_MANUAL_DISABLED, "关闭自动校准后可设置", "Turn off automatic sync to set manually", "關閉自動校準後可設定") \
+    X(SETTINGS_DATETIME_CURRENT_TZ, "时区", "Time zone", "時區") \
+    X(SETTINGS_DATETIME_MANUAL_TZ, "设置时区", "Set time zone", "設定時區") \
+    X(SETTINGS_DATETIME_SYNC_TIME_OK, "校准时间成功", "Time calibrated", "校準時間成功") \
+    X(SETTINGS_DATETIME_SYNC_FAIL, "校准失败，请稍后重试", "Sync failed. Try again later", "校準失敗，請稍後重試") \
+    X(SETTINGS_DATETIME_SET_RTC_WARN, "时间已设置，重启后可能无法保留", "Time set, but it may not keep after reboot", "時間已設定，重新啟動後可能無法保留") \
+    X(SETTINGS_DATETIME_BEIJING, "北京时间", "Beijing time", "北京時間") \
+    X(SETTINGS_DATETIME_YEAR, "年", "Year", "年") \
+    X(SETTINGS_DATETIME_MONTH, "月", "Month", "月") \
+    X(SETTINGS_DATETIME_DAY, "日", "Day", "日") \
+    X(SETTINGS_DATETIME_HOUR, "时", "Hour", "時") \
+    X(SETTINGS_DATETIME_MINUTE, "分", "Minute", "分") \
     X(SETTINGS_TAB_TEST, "测试", "Test", "測試") \
     X(SETTINGS_TAB_ABOUT, "关于", "About", "關於") \
     X(SETTINGS_THEME_MODE, "显示模式", "Display mode", "顯示模式") \
@@ -805,7 +843,6 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_THEME_NIGHT, "黑夜模式", "Night mode", "黑夜模式") \
     X(SETTINGS_THEME_NIGHT_HINT, "黑夜模式建议搭配清晰模式使用，且可能加重残影", "Night mode is recommended with Clear refresh mode and may increase ghosting.", "黑夜模式建議搭配清晰模式使用，且可能加重殘影") \
     X(QUICK_FULL_REFRESH, "全刷", "Full", "全螢幕更新") \
-    X(QUICK_DISPLAY, "显示", "Mode", "顯示") \
     X(QUICK_THEME_DAY, "白天", "Day", "白天") \
     X(QUICK_THEME_NIGHT, "黑夜", "Night", "黑夜") \
     X(SETTINGS_THEME_TITLE, "首页样式", "Home style", "首頁樣式") \
@@ -838,11 +875,11 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_POWER_CPU_SAVING, "省电模式", "Power saving", "省電模式") \
     X(SETTINGS_POWER_CPU_NORMAL, "正常模式", "Normal", "正常模式") \
     X(SETTINGS_POWER_CPU_PERFORMANCE, "性能模式", "Performance", "效能模式") \
-    X(SETTINGS_POWER_CPU_SAVING_HINT, "动态调节 CPU 频率，优先降低功耗，响应变慢。",       "Adjusts CPU frequency dynamically to reduce power consumption, with slower responses.", "動態調節 CPU 頻率，優先降低耗電，反應變慢。") \
-    X(SETTINGS_POWER_CPU_NORMAL_HINT, "动态调节 CPU 频率，优先保证操作流畅。",       "Adjusts CPU frequency dynamically to prioritize smooth operation.", "動態調節 CPU 頻率，優先保證操作流暢。") \
-    X(SETTINGS_POWER_CPU_PERFORMANCE_HINT, "CPU 持续以最高频率运行，响应更快，功耗更高。",       "Keeps the CPU at maximum frequency for faster responses and higher power consumption.", "CPU 持續以最高頻率執行，反應更快，耗電更高。") \
+    X(SETTINGS_POWER_CPU_SAVING_HINT, "动态调节 CPU 频率，优先降低功耗，响应变慢。", "Adjusts CPU frequency dynamically to reduce power consumption, with slower responses.", "動態調節 CPU 頻率，優先降低耗電，反應變慢。") \
+    X(SETTINGS_POWER_CPU_NORMAL_HINT, "动态调节 CPU 频率，优先保证操作流畅。", "Adjusts CPU frequency dynamically to prioritize smooth operation.", "動態調節 CPU 頻率，優先保證操作流暢。") \
+    X(SETTINGS_POWER_CPU_PERFORMANCE_HINT, "CPU 持续以最高频率运行，响应更快，功耗更高。", "Keeps the CPU at maximum frequency for faster responses and higher power consumption.", "CPU 持續以最高頻率執行，反應更快，耗電更高。") \
     X(SETTINGS_POWER_NET_GRACE_TITLE, "空闲保网", "Keep network when idle", "空閒保網") \
-    X(SETTINGS_POWER_NET_GRACE_HINT, "无联网需求后继续保持联网的时间",                                                                                                                     "Time to stay online after network access is no longer needed", "無連線需求後繼續保持連線的時間") \
+    X(SETTINGS_POWER_NET_GRACE_HINT, "无联网需求后继续保持联网的时间", "Time to stay online after network access is no longer needed", "無連線需求後繼續保持連線的時間") \
     X(SETTINGS_POWER_STANDBY_TITLE, "浅睡待机", "Light sleep", "淺睡待機") \
     X(SETTINGS_POWER_STANDBY_HINT, "无操作 %s 后进入浅睡待机", "Enters light sleep after %s of inactivity", "無操作 %s 後進入淺睡待機") \
     X(SETTINGS_POWER_OFF_TITLE, "待机自动关机", "Power off in standby", "待機自動關機") \
@@ -855,6 +892,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_CONV_PARSE_FAIL, "响应解析失败", "Response parse failed", "回應解析失敗") \
     X(SETTINGS_CONV_REQUEST_FAIL, "请求失败", "Request failed", "請求失敗") \
     X(SETTINGS_CONV_MISSING_ENABLED, "缺少 enabled", "Missing enabled", "缺少 enabled") \
+    X(COMMON_NO_NETWORK, "无网络", "No network", "無網路") \
     X(SETTINGS_CONV_NO_NETWORK, "无网络", "No network", "無網路") \
     X(SETTINGS_CONV_CONN_FAIL, "创建连接失败", "Connection failed", "建立連線失敗") \
     X(SETTINGS_CONV_NET_NOT_READY, "网络未就绪", "Network not ready", "網路未就緒") \
@@ -934,14 +972,14 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_STORAGE_USB_OFF, "停用模拟 U 盘", "Disable USB disk", "停用模擬隨身碟") \
     X(SETTINGS_STORAGE_USB_ON, "启用模拟 U 盘", "Enable USB disk", "啟用模擬隨身碟") \
     X(SETTINGS_STORAGE_USB_DISABLED, "当前固件未启用模拟 U 盘", "USB disk not enabled in this firmware", "目前韌體未啟用模擬隨身碟") \
-    X(SETTINGS_STORAGE_USB_HINT_IDLE, "启用后电脑可以将本机识别为U盘",                                                                                                                           "After enabling, a PC can see this device as a USB drive", "啟用後電腦可以將本機識別為隨身碟") \
+    X(SETTINGS_STORAGE_USB_HINT_IDLE, "启用后电脑可以将本机识别为U盘", "After enabling, a PC can see this device as a USB drive", "啟用後電腦可以將本機識別為隨身碟") \
     X(SETTINGS_STORAGE_USB_HINT_SWITCHING, "正在切换，请稍候…", "Switching, please wait…", "正在切換，請稍候…") \
     X(SETTINGS_STORAGE_USB_HINT_ENABLING, "正在启用模拟 U 盘…", "Enabling USB disk…", "正在啟用模擬隨身碟…") \
     X(SETTINGS_STORAGE_USB_HINT_DISABLING, "正在停用模拟 U 盘…", "Disabling USB disk…", "正在停用模擬隨身碟…") \
     X(SETTINGS_STORAGE_USB_HINT_HOST, "已启用虚拟U盘，停用前请先弹出", "Enabled, open it on the PC\nEject before turning it off", "已啟用虛擬隨身碟，停用前請先彈出") \
-    X(SETTINGS_STORAGE_USB_HINT_LOCAL, "已启用，主机未占用；点停用恢复 USB 调试",                                                                                                                "Enabled — host idle; disable to restore USB debug", "已啟用，主機未佔用；點選停用可還原 USB 除錯") \
-    X(SETTINGS_STORAGE_USB_HINT_ENABLE_FAIL, "启用失败，请检查 USB 线并重试",                                                                                                                    "Enable failed — check USB cable and retry", "啟用失敗，請檢查 USB 線並重試") \
-    X(SETTINGS_STORAGE_USB_HINT_DISABLE_FAIL, "停用失败，请先在电脑上弹出 U 盘",                                                                                                                 "Disable failed — eject the disk on PC first", "停用失敗，請先在電腦上彈出隨身碟") \
+    X(SETTINGS_STORAGE_USB_HINT_LOCAL, "已启用，主机未占用；点停用恢复 USB 调试", "Enabled — host idle; disable to restore USB debug", "已啟用，主機未佔用；點選停用可還原 USB 除錯") \
+    X(SETTINGS_STORAGE_USB_HINT_ENABLE_FAIL, "启用失败，请检查 USB 线并重试", "Enable failed — check USB cable and retry", "啟用失敗，請檢查 USB 線並重試") \
+    X(SETTINGS_STORAGE_USB_HINT_DISABLE_FAIL, "停用失败，请先在电脑上弹出 U 盘", "Disable failed — eject the disk on PC first", "停用失敗，請先在電腦上彈出隨身碟") \
     X(SETTINGS_STORAGE_USB_HINT_NO_SD, "未检测到内存卡", "No SD card detected", "未偵測到記憶卡") \
     X(SETTINGS_STORAGE_USB_HINT_FORMAT, "内存卡需要格式化 (FAT32)", "SD card needs formatting (FAT32)", "記憶卡需要格式化 (FAT32)") \
     X(SETTINGS_STORAGE_USB_HINT_HOST_BUSY, "操作失败，请先在电脑上弹出 U 盘", "Failed — eject the disk on PC first", "操作失敗，請先在電腦上彈出隨身碟") \
@@ -974,7 +1012,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BT_SWITCH_MODE5, "切换模式5...", "Switching to mode 5...", "切換模式5...") \
     X(BT_HID_TITLE, "HID 快捷键测试", "HID shortcut test", "HID 快捷鍵測試") \
     X(BT_AUDIO_DEVICES, "蓝牙设备管理", "Bluetooth device manager", "藍牙裝置管理") \
-    X(BT_HID_HINT, "先在电脑配对 HID，再打开空白文本框测试。单击按钮发送一次按键，按住 Alt 可测试长按。",                                                                                        "Pair HID on your PC, then test in a blank text field. Click buttons send one keystroke; hold Alt to test a held key.", "先在電腦配對 HID，再開啟空白文字框測試。單擊按鈕傳送一次按鍵，按住 Alt 可測試長按。") \
+    X(BT_HID_HINT, "先在电脑配对 HID，再打开空白文本框测试。单击按钮发送一次按键，按住 Alt 可测试长按。", "Pair HID on your PC, then test in a blank text field. Click buttons send one keystroke; hold Alt to test a held key.", "先在電腦配對 HID，再開啟空白文字框測試。單擊按鈕傳送一次按鍵，按住 Alt 可測試長按。") \
     X(BT_HID_ENTER, "回车", "Enter", "回車") \
     X(BT_HID_LEFT, "左方向键", "Left", "左方向鍵") \
     X(BT_HID_RIGHT, "右方向键", "Right", "右方向鍵") \
@@ -1218,7 +1256,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(NETWORK_CONNECTED_FMT, "已连接 %s", "Connected to %s", "已連線 %s") \
     X(NETWORK_CONNECT_FAIL, "连接失败", "Connection failed", "連線失敗") \
     X(NETWORK_CONNECT_FAIL_REFRESH, "请重新刷新 WiFi 列表", "Please refresh the Wi-Fi list", "請重新重新整理 WiFi 清單") \
-    X(NETWORK_CONNECT_TIMEOUT, "连接超时", "Connection timed out", "連線逾時") \
+    X(COMMON_CONNECT_TIMEOUT, "连接超时", "Connection timed out", "連線逾時") \
     X(NETWORK_CONNECT_TIMEOUT_HINT, "未能在 15 秒内完成连接，请重试", "Could not connect within 15s; retry", "未能在 15 秒內完成連線，請重試") \
     X(NETWORK_CONNECT_TASK_FAIL, "无法启动连接任务", "Cannot start connect task", "無法啟動連線任務") \
     X(NETWORK_SSID_INVALID, "SSID 不合法", "Invalid SSID", "SSID 不合法") \
@@ -1251,7 +1289,6 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_CONTINUE, "继续阅读", "Continue", "繼續閱讀") \
     X(BOOK_COUNT_FMT, "%d本", "%d", "%d本") \
     X(BOOK_DELETE_FAILED, "删除失败", "Delete failed", "刪除失敗") \
-    X(BOOK_DETAIL, "详情", "Details", "詳情") \
     X(BOOK_DOWNLOAD_FAIL, "下载失败", "Download failed", "下載失敗") \
     X(BOOK_EMPTY_FILE, "空文件", "Empty file", "空檔案") \
     X(BOOK_FINISHED, "已看完", "Finished", "已看完") \
@@ -1260,7 +1297,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_FONT_TITLE, "字体", "Font", "字型") \
     X(BOOK_FOOTER_BATTERY, "电量", "Battery", "電量") \
     X(BOOK_FOOTER_PROGRESS, "进度", "Progress", "進度") \
-    X(BOOK_FOOTER_TIME, "时间", "Time", "時間") \
+    X(COMMON_TIME, "时间", "Time", "時間") \
     X(BOOK_FOOTER_TITLE, "章节名", "Chapter", "章節名") \
     X(BOOK_LINE_GAP, "行距", "Line spacing", "行距") \
     X(BOOK_MARGIN_TOP, "上", "Top", "上") \
@@ -1279,8 +1316,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_OPEN_FAILED_IO, "打开失败\n文件不存在或 SD 读取失败", "Open failed\nFile missing or SD read failed", "開啟失敗\n檔案不存在或 SD 讀取失敗") \
     X(BOOK_OPEN_FAILED_DATA, "打开失败\n书籍损坏或正文格式无效", "Open failed\nDamaged book or invalid content", "開啟失敗\n書籍損壞或正文格式無效") \
     X(BOOK_OPEN_FAILED_MEMORY, "打开失败\n可用内存不足", "Open failed\nNot enough memory", "開啟失敗\n可用記憶體不足") \
-    X(BOOK_OPEN_FAILED_CACHE, "打开失败\n无法创建或读取阅读缓存，请检查存储卡和剩余空间",                                                                                                        "Open failed\nCannot create or read the cache. Check the SD card and free space", "開啟失敗\n無法建立或讀取閱讀快取，請檢查儲存卡和剩餘空間") \
-    X(BOOK_OPEN_FAILED_UNSUPPORTED, "打开失败\n暂不支持此书籍格式或文件参数",                                                                                                                    "Open failed\nUnsupported book format or file parameters", "開啟失敗\n暫不支援此書籍格式或檔案參數") \
+    X(BOOK_OPEN_FAILED_CACHE, "打开失败\n无法创建或读取阅读缓存，请检查存储卡和剩余空间", "Open failed\nCannot create or read the cache. Check the SD card and free space", "開啟失敗\n無法建立或讀取閱讀快取，請檢查儲存卡和剩餘空間") \
+    X(BOOK_OPEN_FAILED_UNSUPPORTED, "打开失败\n暂不支持此书籍格式或文件参数", "Open failed\nUnsupported book format or file parameters", "開啟失敗\n暫不支援此書籍格式或檔案參數") \
     X(BOOK_OPEN_CANCELLED, "已取消打开", "Opening cancelled", "已取消開啟") \
     X(BOOK_OPEN_FAILED_TASK, "打开失败\n无法启动解析任务", "Open failed\nCannot start parse task", "開啟失敗\n無法啟動解析任務") \
     X(BOOK_OPENING, "正在打开", "Opening", "正在開啟") \
@@ -1302,14 +1339,40 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_ORIENT_PORTRAIT, "竖屏", "Port.", "直向") \
     X(BOOK_OUT_OF_MEMORY, "内存不足", "Out of memory", "記憶體不足") \
     X(BOOK_PAGE_LOAD_FAILED, "无法加载页面", "Cannot load page", "無法載入頁面") \
+    X(BOOK_FONT_COMPLETE_HINT, "补全字体请查看官方说明", "Complete the font. See the official instructions.", "補齊字型請查看官方說明") \
+    X(BOOK_FONT_HINT_VIEW, "查看", "View", "查看") \
+    X(BOOK_FONT_HELP_TITLE, "补全官方字体", "Complete the official font", "補齊官方字型") \
+    X(BOOK_FONT_HELP_INTRO, "缺字时，将 .ef 阅读字体或 extended-fonts.fontpack 大字库放入 /metalio/e-ink/fonts/。可用 USB 或 AP 传输。官方说明：https://burner.cloudzao.com/zh/font-directory", "When characters are missing, put a .ef reading font or extended-fonts.fontpack in /metalio/e-ink/fonts/. Use USB or AP transfer. Official guide: https://burner.cloudzao.com/zh/font-directory", "缺字時，將 .ef 閱讀字型或 extended-fonts.fontpack 擴展字庫放入 /metalio/e-ink/fonts/。可用 USB 或 AP 傳輸。官方說明：https://burner.cloudzao.com/zh/font-directory") \
+    X(BOOK_FONT_HELP_USB, "USB 传输", "USB transfer", "USB 傳輸") \
+    X(BOOK_FONT_HELP_USB_1_TITLE, "1. 连接电脑", "1. Connect the computer", "1. 連接電腦") \
+    X(BOOK_FONT_HELP_USB_1, "开机后停在主页。用支持数据传输的 USB 线连接设备和电脑，并保持电脑解锁。", "Stay on Home after power-on. Connect the device to the computer with a data USB cable and keep the computer unlocked.", "開機後停在首頁。用支援資料傳輸的 USB 線連接裝置和電腦，並保持電腦解鎖。") \
+    X(BOOK_FONT_HELP_USB_2_TITLE, "2. 启用模拟 U 盘", "2. Enable the USB disk", "2. 啟用模擬隨身碟") \
+    X(BOOK_FONT_HELP_USB_2, "在主页点击「传输」，选择 USB 传输，在「方式一」启用模拟 U 盘。按钮显示「停用模拟 U 盘」后，电脑即可访问设备磁盘。", "On Home, open Transfer, choose USB, and enable the USB disk under method one. When the button says disable, the computer can open the device disk.", "在首頁點按「傳輸」，選擇 USB 傳輸，在「方式一」啟用模擬隨身碟。按鈕顯示「停用模擬隨身碟」後，電腦即可存取裝置磁碟。") \
+    X(BOOK_FONT_HELP_USB_3_TITLE, "3. 复制字体", "3. Copy the font", "3. 複製字型") \
+    X(BOOK_FONT_HELP_USB_3, "在电脑上打开设备磁盘，进入 metalio/e-ink/fonts/，复制 .ef 阅读字体或 extended-fonts.fontpack。", "Open the device disk on the computer, go to metalio/e-ink/fonts/, and copy the .ef reading font or extended-fonts.fontpack.", "在電腦上開啟裝置磁碟，進入 metalio/e-ink/fonts/，複製 .ef 閱讀字型或 extended-fonts.fontpack。") \
+    X(BOOK_FONT_HELP_USB_4_TITLE, "4. 安全退出", "4. Eject safely", "4. 安全退出") \
+    X(BOOK_FONT_HELP_USB_4, "复制完成后，先在电脑上安全弹出磁盘，再回到设备点击「停用模拟 U 盘」，然后拔线。若显示「电脑占用中」或「导出中」，请等待结束。", "After copying, eject the disk on the computer, disable the USB disk on the device, then unplug. If the device says the computer is busy or exporting, wait until it finishes.", "複製完成後，先在電腦上安全退出磁碟，再回到裝置點按「停用模擬隨身碟」，然後拔線。若顯示「電腦佔用中」或「匯出中」，請等待結束。") \
+    X(BOOK_FONT_HELP_AP, "AP 传输", "AP transfer", "AP 傳輸") \
+    X(BOOK_FONT_HELP_AP_1_TITLE, "1. 打开热点", "1. Open the hotspot", "1. 開啟熱點") \
+    X(BOOK_FONT_HELP_AP_1, "在主页点击「传输」，然后选择 AP 传输。", "On Home, open Transfer and choose AP transfer.", "在首頁點按「傳輸」，然後選擇 AP 傳輸。") \
+    X(BOOK_FONT_HELP_AP_2_TITLE, "2. 连接并打开网页", "2. Connect and open the page", "2. 連線並開啟網頁") \
+    X(BOOK_FONT_HELP_AP_2, "手机或电脑连接设备屏幕显示的 Wi-Fi 热点，在浏览器打开设备显示的地址，通常为 http://192.168.4.1/。", "Connect a phone or computer to the Wi-Fi hotspot shown on the device, then open the address it displays, usually http://192.168.4.1/.", "手機或電腦連線裝置螢幕顯示的 Wi-Fi 熱點，在瀏覽器開啟裝置顯示的位址，通常為 http://192.168.4.1/。") \
+    X(BOOK_FONT_HELP_AP_3_TITLE, "3. 上传字体", "3. Upload the font", "3. 上傳字型") \
+    X(BOOK_FONT_HELP_AP_3, "在网页文件管理器中打开 /metalio/e-ink/fonts/，上传 .ef 阅读字体或 extended-fonts.fontpack。", "In the web file manager, open /metalio/e-ink/fonts/ and upload the .ef reading font or extended-fonts.fontpack.", "在網頁檔案管理員中開啟 /metalio/e-ink/fonts/，上傳 .ef 閱讀字型或 extended-fonts.fontpack。") \
+    X(BOOK_FONT_HELP_AP_4_TITLE, "4. 结束传输", "4. Finish the transfer", "4. 結束傳輸") \
+    X(BOOK_FONT_HELP_AP_4, "等待网页显示上传完成并核对位置。退出设备的传输页，然后断开设备热点。", "Wait until the page shows the upload is complete and check the location. Leave Transfer on the device, then disconnect from the hotspot.", "等待網頁顯示上傳完成並核對位置。離開裝置的傳輸頁，然後中斷裝置熱點連線。") \
     X(BOOK_PATH_INVALID, "路径无效", "Invalid path", "路徑無效") \
     X(BOOK_READ_DURATION, "阅读时长", "Total time", "閱讀時長") \
     X(BOOK_READ_FAIL, "读取失败", "Read failed", "讀取失敗") \
     X(BOOK_READ_PCT_FMT, "已阅读%d.%d%%", "Read %d.%d%%", "已閱讀%d.%d%%") \
     X(BOOK_RECENT, "最近阅读", "Recent", "最近閱讀") \
     X(BOOK_SELECTED_FMT, "已选 %d", "Selected %d", "已選 %d") \
+    X(BOOK_READING_SYNC, "上传进度", "Sync progress", "上傳進度") \
+    X(BOOK_READING_SYNC_RUNNING, "本地进度上传云端中", "Syncing progress…", "本機進度上傳雲端中") \
+    X(BOOK_READING_SYNC_DONE, "本地进度上传云端成功", "Progress synced", "本機進度上傳雲端成功") \
+    X(BOOK_READING_SYNC_FAILED_FMT, "本地进度上传云端失败（%d），请重试", "Sync failed (%d). Try again.", "本機進度上傳雲端失敗（%d），請重試") \
     X(BOOK_DELETING, "正在删除，请等待操作结束...", "Deleting. Please wait for the operation to finish...", "正在刪除，請等待操作結束...") \
-    X(BOOK_DELETE_STOPPING, "正在停止，请等待当前文件清理完成...",                                                                                                                               "Stopping. Please wait for the current file cleanup to finish...", "正在停止，請等待目前檔案清理完成...") \
+    X(BOOK_DELETE_STOPPING, "正在停止，请等待当前文件清理完成...", "Stopping. Please wait for the current file cleanup to finish...", "正在停止，請等待目前檔案清理完成...") \
     X(BOOK_SHELF_TITLE, "我的书架", "My bookshelf", "我的書架") \
     X(BOOK_SEARCH_HINT, "搜索全部书籍", "Search all books", "搜尋全部書籍") \
     X(PINYIN_DICT_MISSING, "中文词表不存在，请下载", "Chinese dictionary missing. Download it.", "中文詞表不存在，請放入 SD 詞庫包") \
@@ -1338,7 +1401,6 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_TOC_HOME, "首页", "Home", "首頁") \
     X(BOOK_TOC_EMPTY, "暂无目录", "No contents", "尚無目錄") \
     X(BOOK_TOC_PAGE_FMT, "目录 %d/%d", "Contents %d/%d", "目錄 %d/%d") \
-    X(BOOK_TODAY_DURATION, "今日时长", "Today", "今日時長") \
     X(BOOK_UNDERLINE, "下划线", "Underline", "下畫線") \
     X(BOOK_UNDERLINE_DASHED, "虚线", "Dashed", "虛線") \
     X(BOOK_UNDERLINE_SOLID, "实线", "Solid", "實線") \
@@ -1376,7 +1438,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_REFRESH, "刷新", "Refresh", "重新整理") \
     X(CLOUD_REFRESHING, "刷新中…", "Refreshing…", "重新整理中…") \
     X(CLOUD_REQUEST_FAIL, "请求失败", "Request failed", "請求失敗") \
-    X(CLOUD_FETCH_FAIL, "获取列表失败，请检查网络后重试",                                                                                                                                    "Failed to fetch the list. Check your network and try again.", "取得清單失敗，請檢查網路後重試") \
+    X(CLOUD_FETCH_FAIL, "获取列表失败，请检查网络后重试", "Failed to fetch the list. Check your network and try again.", "取得清單失敗，請檢查網路後重試") \
     X(CLOUD_FILE_EXISTS, "此位置已有同名文件", "A file with this name already exists", "此位置已有同名檔案") \
     X(CLOUD_CONFLICT_FMT, "此位置已有同名文件\n%s\n请选择处理方式", "File already exists\n%s\nChoose an action", "此位置已有同名檔案\n%s\n請選擇處理方式") \
     X(CLOUD_KEEP_BOTH, "保留两份", "Keep both", "保留兩份") \
@@ -1482,10 +1544,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_FONT_UNABLE_TO_PREVIEW_TRY_AGAIN, "暂时无法预览，请重试", "Unable to preview. Try again.", "暫時無法預覽，請重試") \
     X(SETTINGS_FONT_NOT_ENOUGH_MEMORY_TRY_AGAIN_LATER, "内存暂不足，请稍后重试", "Not enough memory. Try again later.", "記憶體暫不足，請稍後重試") \
     X(SETTINGS_FONT_SYSTEM_FONT, "系统字体", "System font", "系統字型") \
-    X(SETTINGS_FONT_UNABLE_TO_APPLY_THE_FONT_TRY_AGAIN, "无法应用字体，请重试", "Unable to apply the font. Try again.", "無法套用字型，請重試") \
-    X(SETTINGS_FONT_FONT_UNAVAILABLE_CHECK_THE_FONT_FILE, "字体不可用，请检查字体文件", "Font unavailable. Check the font file.", "字型不可用，請檢查字型檔案") \
     X(SETTINGS_FONT_UNABLE_TO_READ_THE_FONT_LIST_TRY_AGAIN_LATER, "暂时无法读取字体列表，请稍后重试", "Unable to read the font list. Try again later.", "暫時無法讀取字型清單，請稍後重試") \
     X(SETTINGS_FONT_AVAILABLE_FONTS, "可用字体", "Available fonts", "可用字型") \
+    X(SETTINGS_FONT_OFFICIAL_GUIDE, "补全官方字体说明", "Official font guide", "補齊官方字型說明") \
+    X(SETTINGS_FONT_OPERATION_HELP, "操作说明", "Instructions", "操作說明") \
     X(SETTINGS_SCREEN_CALIBRATION, "屏幕校准", "Screen calibration", "螢幕校準") \
     X(SETTINGS_VCOM_CALIBRATION, "VCOM 校准值", "VCOM calibration", "VCOM 校準值") \
     X(SETTINGS_HAPTIC_SWITCH, "震动开关", "Haptic switch", "震動開關") \
@@ -1656,7 +1718,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_DELETE_FAIL, "删除失败", "Delete failed", "刪除失敗") \
     X(CLOUD_SELECT_FIRST, "请先选择", "Select items first", "請先選擇") \
     X(CLOUD_SELECTED_FMT, "已选 %d", "Selected %d", "已選 %d") \
-    X(CLOUD_SERVICE_NOT_CONFIGURED, "尚未配置服务器地址", "Server address not configured", "尚未設定伺服器位址") \
+    X(CLOUD_SERVICE_NOT_CONFIGURED, "尚未配置服务器地址", "Server address not configured", "尚未設定伺服器位址")
 
 // 构建时导出，网页及协议文案不进入固件运行时语言指针表。
 #define LANG_EXTERNAL_LITERAL_LIST(X) \

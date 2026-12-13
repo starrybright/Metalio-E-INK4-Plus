@@ -28,6 +28,7 @@ enum class ScreenKeyboardKbAction : uint8_t {
     kConfirm,    // 确认当前输入
     kSpace,      // 输入空格
     kDisabled,   // 佔位空格（切換鍵隱藏時保留版面位置，不可點、不繪製）
+    kReturn,     // 輸入換行（上游 90 新增；注音底列維持 v3 版面不加）
     kEmpty,      // 不创建按键
 };
 
@@ -131,7 +132,8 @@ void ScreenKeyboardKeyboard::Fill(ScreenKeyboardKbKeyDesc out[kKbKeysCap]) {
         put(2, 8, "", ScreenKeyboardKbAction::kBackspace);
         put(3, 0, "?123", ScreenKeyboardKbAction::kModeSym);
         put(3, 1, LangString_BT_HID_SPACE, ScreenKeyboardKbAction::kSpace);
-        put(3, 2, "", ScreenKeyboardKbAction::kConfirm);
+        put(3, 2, "", ScreenKeyboardKbAction::kReturn);
+        put(3, 3, "", ScreenKeyboardKbAction::kConfirm);
     } else {
         const bool more = mode == ScreenKeyboardKbMode::kMore;
         chars(0, more ? "[]{}<>^*+=" : "1234567890");
@@ -141,7 +143,8 @@ void ScreenKeyboardKeyboard::Fill(ScreenKeyboardKbKeyDesc out[kKbKeysCap]) {
         put(3, 0, zhuyin_layout && return_label ? return_label : "abc", ScreenKeyboardKbAction::kModeEn);
         put(3, 1, more ? "123" : "#+=", more ? ScreenKeyboardKbAction::kModeSym : ScreenKeyboardKbAction::kModeMore);
         put(3, 2, LangString_BT_HID_SPACE, ScreenKeyboardKbAction::kSpace);
-        put(3, 3, "", ScreenKeyboardKbAction::kConfirm);
+        put(3, 3, "", ScreenKeyboardKbAction::kReturn);
+        put(3, 4, "", ScreenKeyboardKbAction::kConfirm);
     }
 }
 
@@ -158,6 +161,9 @@ void ScreenKeyboardKeyboard::Pressed(lv_event_t* e) {
             break;
         case ScreenKeyboardKbAction::kSpace:
             callback(ScreenKeyboardEvent::kInsert, " ", context);
+            break;
+        case ScreenKeyboardKbAction::kReturn:
+            callback(ScreenKeyboardEvent::kInsert, "\n", context);
             break;
         case ScreenKeyboardKbAction::kChar:
             if (label != nullptr) {
@@ -210,6 +216,9 @@ void ScreenKeyboardKeyboard::Clicked(lv_event_t* e) {
 
 void ScreenKeyboardKeyboard::AddIcon(lv_obj_t* btn, ScreenKeyboardKbAction action) {
     static const lv_point_precise_t check[] = {{0, UiSx(11)}, {UiSx(8), UiSx(19)}, {UiSx(25), 0}};
+    static const lv_point_precise_t ret[] = {{UiSx(8), UiSx(1)}, {UiSx(22), UiSx(1)}, {UiSx(22), UiSx(13)},
+                                             {UiSx(3), UiSx(13)}, {UiSx(10), UiSx(20)}};
+    static const lv_point_precise_t ret_head[] = {{UiSx(3), UiSx(13)}, {UiSx(10), UiSx(6)}};
     static const lv_point_precise_t shift[] = {{0, UiSx(12)},        {UiSx(12), 0},        {UiSx(24), UiSx(12)},
                                                {UiSx(17), UiSx(12)}, {UiSx(17), UiSx(24)}, {UiSx(7), UiSx(24)},
                                                {UiSx(7), UiSx(12)},  {0, UiSx(12)}};
@@ -228,6 +237,10 @@ void ScreenKeyboardKeyboard::AddIcon(lv_obj_t* btn, ScreenKeyboardKbAction actio
     lv_obj_t* icon = nullptr;
     if (action == ScreenKeyboardKbAction::kConfirm) {
         icon = line(btn, check, 3);
+    } else if (action == ScreenKeyboardKbAction::kReturn) {
+        icon = line(btn, ret, 5);
+        lv_obj_t* head = line(icon, ret_head, 2);
+        lv_obj_set_pos(head, 0, 0);
     } else if (action == ScreenKeyboardKbAction::kShift) {
         icon = line(btn, shift, 8);
     } else if (action == ScreenKeyboardKbAction::kBackspace) {
@@ -343,7 +356,7 @@ void ScreenKeyboardKeyboard::Rebuild() {
         lv_obj_set_user_data(btn, reinterpret_cast<void*>(static_cast<uintptr_t>(d.action)));
         // 输入键按下即上屏；切 英/符/大小写 仍 CLICKED，防止重建时销毁按中的键
         if (d.action == ScreenKeyboardKbAction::kChar || d.action == ScreenKeyboardKbAction::kSpace ||
-            d.action == ScreenKeyboardKbAction::kBackspace) {
+            d.action == ScreenKeyboardKbAction::kBackspace || d.action == ScreenKeyboardKbAction::kReturn) {
             lv_obj_add_event_cb(
                 btn, [](lv_event_t* e) { static_cast<ScreenKeyboardKeyboard*>(lv_event_get_user_data(e))->Pressed(e); },
                 LV_EVENT_PRESSED, this);
