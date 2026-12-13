@@ -388,10 +388,7 @@ void RenderReadingHome() {
             BookReaderPrefsSetShowShelfProgress(!BookReaderPrefsShowShelfProgress());
             RequestRenderBookLibrary();
         });
-        auto* sync_button = make_recent_button(LangString_BOOK_READING_SYNC, false, OnReadingSyncClicked,
-                                               "A:ic_app_home_cloud.spng");
-        lv_obj_add_flag(sync_button, LV_OBJ_FLAG_IGNORE_LAYOUT);
-        lv_obj_align(sync_button, LV_ALIGN_LEFT_MID, recent_cell_w + kHomeGap, 0);
+        // 閱讀進度同步已停用（Abel 定案）：書架不放入口，同步碼休眠。
 
         make_vgap(8);
 

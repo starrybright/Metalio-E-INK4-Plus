@@ -28,6 +28,7 @@ extern const char* LangString_SETTINGS_SCREEN_MARGIN_SET_OK;
 extern const char* LangString_SETTINGS_SCREEN_MARGIN_RESET_OK;
 extern const char* LangString_SETTINGS_SCREEN_MARGIN_SET_DEFAULT;
 extern const char* LangString_SETTINGS_SCREEN_MARGIN_RESET;
+extern const char* LangString_SETTINGS_SCREEN_MARGIN_SAVE_FAILED;
 extern const char* LangString_SETTINGS_SCREEN_MARGIN_VALUE_FMT;
 extern const char* LangString_SETTINGS_SCREEN_MARGIN_TOP;
 extern const char* LangString_SETTINGS_SCREEN_MARGIN_BOTTOM;

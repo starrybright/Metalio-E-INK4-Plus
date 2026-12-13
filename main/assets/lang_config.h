@@ -255,6 +255,7 @@ extern const char* LangString_SETTINGS_POWER_30_SEC;
 extern const char* LangString_SETTINGS_POWER_60_SEC;
 extern const char* LangString_SETTINGS_POWER_120_SEC;
 extern const char* LangString_SETTINGS_POWER_OFF_NEVER;
+extern const char* LangString_SETTINGS_CONV_NO_NETWORK;
 extern const char* LangString_SETTINGS_POWER_CPU_MODE_TITLE;
 extern const char* LangString_SETTINGS_POWER_CPU_SAVING;
 extern const char* LangString_SETTINGS_POWER_CPU_NORMAL;

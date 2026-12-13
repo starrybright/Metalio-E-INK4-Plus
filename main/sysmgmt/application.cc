@@ -319,9 +319,7 @@ void Application::DispatchClockTick() {
     if (SystemState::GetInstance().IsReady() && tick % 10 == 0 && !StandbyPresentation::IsActive()) {
         TimeServiceSyncNetwork();
     }
-    if (SystemState::GetInstance().Phase() == SystemPhase::Running && !StandbyPresentation::IsActive()) {
-        UiTryStartBootReadingSync();
-    }
+    // 閱讀進度同步已停用（Abel 定案）：不觸發開機同步，同步碼休眠。
     auto& conversation = ConversationController::GetInstance();
     auto& firmware = FirmwareUpdate::GetInstance();
     auto& polling = ActivationPolling::GetInstance();
