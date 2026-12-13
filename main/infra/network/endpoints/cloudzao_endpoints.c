@@ -6,6 +6,7 @@ const char cloudzao_app_store_url[] = "";
 const char cloudzao_app_store_bug_reports_url[] = "";
 const char cloudzao_host[] = "";
 const char cloudzao_ota_url[] = "";
+const char xiaozhi_ota_url[] = "";
 const char yunxin_binding_url[] = "";
 #if CONFIG_PRODUCT_GLOBAL
 const char yunxin_ota_url[] = "";
