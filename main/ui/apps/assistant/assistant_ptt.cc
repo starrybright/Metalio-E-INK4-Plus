@@ -212,11 +212,11 @@ void AsyncSyncPttOverlay(void* /*arg*/) {
     }
     Assistant_State().ptt.ptt_connecting_hint_shown = connecting;
     Assistant_ApplyPttWave(Assistant_IsPttWaveWanted());
-    // 第 6 項（89.36）：裝置狀態每次翻轉（聆聽／播音／待命／連線中）都會經
-    // UiPresentConversationState → SyncPttOverlay 走到本同步點；C2 常駐提示行
-    // 在此刷新——閱讀語音問會話的聆聽／待命時顯示，其餘隱藏。一般對話不立旗，
-    // 本呼叫在一般對話是 no-op（提示行物件不存在或旗標為 false）。
-    BridgeRefreshPttHoldHint();
+    // 裝置狀態每次翻轉（聆聽／播音／待命／連線中）都會經
+    // UiPresentConversationState → SyncPttOverlay 走到本同步點；指示帶
+    // （指示行＋問候區塊顯隱＋〔看全文〕鈕）在此刷新。一般對話不立旗，
+    // 指示行與〔看全文〕鈕維持隱藏、問候區塊照常顯示。
+    BridgeRefreshHintBand();
 }
 
 // dir: -1 上一页，+1 下一页。已在首页时上一页返回 false；末页下一页 no-op 仍返回 true。

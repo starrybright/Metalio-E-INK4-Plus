@@ -269,7 +269,6 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AI_SESSION_ALIVE_MIN_FMT, "对话进行中（约 %d 分钟后结束）", "Conversation in progress (ends in about %d min)", "對話進行中（約 %d 分鐘後結束）") \
     X(BOOK_AI_SESSION_ALIVE_SEC_FMT, "对话进行中（约 %d 秒后结束）", "Conversation in progress (ends in about %d sec)", "對話進行中（約 %d 秒後結束）") \
     X(BOOK_AI_NO_ANSWER_TEXT, "尚未收到答案文字", "No answer text yet", "尚未收到答案文字") \
-    X(BOOK_AI_HOLD_TO_TALK_HINT, "按住不放，说完再放开", "Hold down while you speak, release when done", "按住不放，說完再放開") \
     X(BOOK_SEL_UNSAVED_TITLE, "有未保存的修改", "Unsaved changes", "有未儲存的修改") \
     X(BOOK_SEL_UNSAVED_SAVE_LEAVE, "保存并离开", "Save and leave", "儲存並離開") \
     X(BOOK_SEL_UNSAVED_DISCARD, "不保存离开", "Discard and leave", "不儲存離開") \

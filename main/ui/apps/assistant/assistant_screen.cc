@@ -128,10 +128,10 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
         if (Assistant_State().chrome.content != nullptr && lv_obj_is_valid(Assistant_State().chrome.content)) {
             a2ui_set_host(Assistant_State().chrome.content);
         }
-        // 語音問一進對話介面就顯示帶入指示行＋PTT 提示行，不等開口
+        // 語音問一進對話介面就顯示帶入指示行，不等開口
         // 說話的 PTT 同步點；SCREEN_LOADED 在首幀 commit 前觸發。
         // 一般對話旗標未立，刷新結果為隱藏。
-        BridgeRefreshPttHoldHint();
+        BridgeRefreshHintBand();
         if (const char* hint = Board::GetInstance().GetNetworkErrorText(nullptr)) {
             ScreenShowToast(hint);
             Assistant_ApplyPttWave(false);
@@ -141,7 +141,7 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
         // 分人記憶：先解析人員（每次詢問時先選人），再啟動工作階段。
         AssistantPerson_OnScreenLoaded(hold_through);
         Assistant_ApplyPttWave(Assistant_IsPttWaveWanted());
-        BridgeRefreshPttHoldHint();  // 人員解析／會話啟動後再刷一次指示行
+        BridgeRefreshHintBand();  // 人員解析／會話啟動後再刷一次指示行
     } else if (code == LV_EVENT_SCREEN_UNLOADED) {
         ESP_LOGD(TAG, "leave -> schedule voice session stop (keep session RAM)");
         Assistant_State().active.store(false, std::memory_order_release);
@@ -352,7 +352,7 @@ lv_obj_t* AssistantScreen::Create() {
     Assistant_State().layout.viewport_w = LV_HOR_RES - kContentPadX * 2;
     Assistant_State().layout.viewport_h = body_h - kContentPadY * 2;
     // S9：閱讀語音問會話時正文 viewport 底部內縮提示帶高度（指示行＋
-    // PTT 提示行＋〔看全文〕鈕帶實際佔高），分頁／跟隨尾端計算連動，
+    // 〔看全文〕鈕帶實際佔高，單行帶），分頁／跟隨尾端計算連動，
     // 字幕尾行不被提示帶遮住；一般對話不內縮。旗標在進頁前由接手立好
     // （BridgeCaptureFromReadingAi），Create 當下即知；會話結束提示收掉
     // 後不即時還原（避免重分頁跳動），重進頁面依當時旗標重算。
@@ -394,7 +394,10 @@ lv_obj_t* AssistantScreen::Create() {
     lv_obj_set_pos(idle_hint, 0, header_h + person_strip_h);
     lv_obj_add_flag(idle_hint, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(idle_hint, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-    Assistant_BuildIdleHint(idle_hint, person_strip_h);
+    // 閱讀語音問會話隱藏問候功能區塊（Abel 2026-12-13 定案）：指示行
+    // 提示帶佔正文底部，區塊清單鋪滿至正文底緣會與
+    // 提示帶重疊；初始顯隱依橋接狀態，之後由 PTT 同步點刷新。
+    Assistant_BuildIdleHint(idle_hint, person_strip_h, BridgeIdleFeaturesVisible());
     lv_obj_move_foreground(status.bar);
     lv_obj_move_foreground(status.overlay);
 
@@ -645,7 +648,7 @@ lv_obj_t* AssistantScreen::Create() {
             ConversationPresentation::SetStandby(false);
             // S8：喚醒是新會話，指示行依宣稱狀態刷新（結束文案或隱藏），
             // 不等裝置狀態翻轉的 PTT 同步點，避免喚醒畫面殘留「已帶入」。
-            BridgeRefreshPttHoldHint();
+            BridgeRefreshHintBand();
         }
     }});
     if (auto* binding = YunxinBindingCreatePanel(scr)) {
@@ -656,13 +659,10 @@ lv_obj_t* AssistantScreen::Create() {
     // 有答案 turn 時才顯示）。放最後建立並抬到最前景，避免被 page_hit／
     // PTT 熱區／綁定面板蓋住；正文底緣 = VER - FooterH - PageIndH。
     BridgeAttachFullTextButton(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
-    // 89.36 第 6 項：C2 常駐提示行「按住不放，說完再放開」（正文區底部、
-    // 〔看全文〕鈕帶之上 8px，全幅一行；初始隱藏，只在閱讀語音問會話的
-    // 聆聽／待命時由 PTT 同步點刷新顯示，一般語音對話不出現）。
-    BridgeAttachPttHoldHint(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
-    // 帶入內容指示行「已帶入選取／本頁文字：《書名》」（PTT 提示行正上方
-    // 8px，全幅一行；初始隱藏，只在閱讀語音問會話由 PTT 同步點刷新顯示，
-    // 一般語音對話不出現）。
+    // 帶入內容指示行「已帶入選取／本頁文字：《書名》」（〔看全文〕鈕帶
+    // 頂緣之上 8px，全幅一行單行提示帶；初始隱藏，只在閱讀語音問會話
+    // 由 PTT 同步點刷新顯示，一般語音對話不出現。PTT 提示行已於
+    // 2026-12-13 定案移除——下方按鈕已寫「按住說話」）。
     BridgeAttachContextHint(scr, LV_VER_RES - kFooterH - kPageIndicatorH);
     FirmwareMemoryCheckpoint("assistant-screen-ready");
     return scr;

@@ -81,7 +81,6 @@ static std::string s_saved_answer_text;            // R6：已存成備註的答
 static lv_timer_t* s_watchdog_timer = nullptr;       // 覆蓋頁專屬看門（隨面板生死）
 static bool s_session_ended = false;                 // 看守二：本覆蓋頁實例是否已轉 S6（冪等旗標）
 static lv_obj_t* s_fulltext_btn = nullptr;           // 對話畫面〔看全文〕鈕（隨畫面生死）
-static lv_obj_t* s_ptt_hint_label = nullptr;         // 第 6 項：C2 常駐提示行（隨畫面生死）
 static lv_obj_t* s_context_hint_label = nullptr;     // 帶入內容指示行（隨畫面生死）
 static BridgeContextClaim s_context_claim = BridgeContextClaim::kGone;  // S8：帶入宣稱狀態
 static int64_t s_last_assistant_append_us = 0;       // S10：最後 assistant 追加時間（串流判斷）
@@ -206,7 +205,7 @@ static void StartWatchdog() {
 // ConversationController::NotifySessionEnded），可直接碰 LVGL 物件與橋接字串。
 // 轉 S6 的條件（純函式 BridgeSessionEndedShouldTransition，主機可測）：
 // 覆蓋頁開著且本實例尚未轉 S6。S8 起另有帶入宣稱轉換：閱讀會話且宣稱
-// 仍成立（kClaimed）→ 轉結束提示（指示行改文案、PTT 提示行隱藏），
+// 仍成立（kClaimed）→ 轉結束提示（指示行改結束文案），
 // 覆蓋頁沒開也要處理——回呼因此在接手時即註冊（見
 // BridgeCaptureFromReadingAi），不再只限覆蓋頁期間。兩者皆已處理
 // （同一會話結束重複投遞：網路錯誤＋通道關閉、goodbye＋通道關閉、
@@ -253,9 +252,9 @@ void BridgeOnSessionEnded(SessionEndedReason reason) {
         SetAskAgainEnabled(false);
         StopWatchdog();
     }
-    // S8：指示行改結束文案、PTT 提示行隱藏（覆蓋頁開著時兩者本就隱藏，
-    // 刷新為 no-op 顯示面，但裝置狀態轉移照跑）。
-    BridgeRefreshPttHoldHint();
+    // S8：指示行改結束文案（覆蓋頁開著時指示行本就隱藏，刷新為
+    // no-op 顯示面，但裝置狀態轉移照跑）。
+    BridgeRefreshHintBand();
 }
 
 // 覆蓋頁掛 LV_EVENT_DELETE 自清（89.35 同款）：只清面板指標與計時器，
@@ -300,8 +299,8 @@ static void CloseOverlayPanelOnly() {
     s_overlay_next_btn = nullptr;
     s_overlay_save_btn = nullptr;
     s_overlay_progress_label = nullptr;
-    // 第 6 項：覆蓋頁關了（〔回對話追問〕跳回同一會話），提示行依目前狀態重新出現。
-    BridgeRefreshPttHoldHint();
+    // 覆蓋頁關了（〔回對話追問〕跳回同一會話），指示行依目前狀態重新出現。
+    BridgeRefreshHintBand();
 }
 
 void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, const std::string& scope_text,
@@ -317,8 +316,8 @@ void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, co
         next.scope_text = scope_text;
         next.book_title = book_title;
         next.person_id = person_id;
-        // 第 6 項：立旗——本輪是閱讀語音問會話，C2 提示行在對話畫面聆聽／
-        // 待命時出現；一般語音對話不經此接手，旗標維持 false。
+        // 立旗——本輪是閱讀語音問會話，指示行在對話畫面常駐出現；
+        // 一般語音對話不經此接手，旗標維持 false。
         next.reading_voice_session = true;
         s_ctx = std::move(next);
         // S8：新一輪帶入宣稱成立；S10 串流／新內容狀態歸零。
@@ -348,6 +347,10 @@ bool BridgeIsReadingVoiceSession() {
     return s_ctx.reading_voice_session;
 }
 
+bool BridgeIdleFeaturesVisible() {
+    return BridgeShowIdleFeatures(s_ctx.reading_voice_session, s_context_claim);
+}
+
 void BridgeReset() {
     StopWatchdog();
     // S6：橋接重置（離書／待機／關覆蓋頁）時取消附加／取代確認框，
@@ -364,15 +367,14 @@ void BridgeReset() {
     s_last_assistant_append_us = 0;
     s_overlay_new_content = false;
     // S8：物件隨對話畫面生死、不刪物件；但待機覆蓋頁路徑畫面不死，
-    // 只歸空指標會讓指示行／提示行／〔看全文〕鈕在喚醒後殘留顯示
+    // 只歸空指標會讓指示行／〔看全文〕鈕在喚醒後殘留顯示
     // （且指標已空、刷新救不回來）。歸空前先隱藏，物件有效才碰。
-    for (lv_obj_t* obj : {s_fulltext_btn, s_ptt_hint_label, s_context_hint_label}) {
+    for (lv_obj_t* obj : {s_fulltext_btn, s_context_hint_label}) {
         if (obj != nullptr && lv_obj_is_valid(obj)) {
             lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
         }
     }
     s_fulltext_btn = nullptr;
-    s_ptt_hint_label = nullptr;
     s_context_hint_label = nullptr;
 }
 
@@ -793,7 +795,9 @@ void BridgeRefreshFullTextButton() {
 lv_coord_t BridgeHintBandHeight() {
     // S9：與 BridgeAttachContextHint 的 y 偏移同一組數字（指示行頂緣距
     // 正文底緣），逐項 UiSy 縮放求和，內縮量與物件實際佔高一致。
-    return UiSy(68) + UiSy(32) + UiSy(8) + UiSy(32);
+    // 單行帶（Abel 2026-12-13 定案移除 PTT 提示行）：〔看全文〕鈕帶
+    // 60＋間距 8＋指示行 32，設計高 100。
+    return UiSy(68) + UiSy(32);
 }
 
 void BridgeNotifyAssistantAppend() {
@@ -810,42 +814,14 @@ void BridgeNotifyAssistantAppend() {
     BridgeRefreshFullTextButton();
 }
 
-// 第 6 項：C2 常駐提示行——「按住不放，說完再放開」。
-// 版面（與〔看全文〕鈕同一組 body_bottom 座標，見 book_voice_bridge.h）：
-// 〔看全文〕鈕帶頂緣在 body_bottom - 60；提示行高 32px、底緣在鈕帶頂緣
-// 之上 8px（y = body_bottom - 100），全幅置中；不透明底色蓋住身後一行
-// 字幕文字，電子紙黑白可讀；不攔截觸控（CLICKABLE 已清），點按落到下方
-// 的 page_hit 翻頁層，不影響翻頁與 PTT 熱區。
-void BridgeAttachPttHoldHint(lv_obj_t* scr, lv_coord_t body_bottom) {
-    if (scr == nullptr || !lv_obj_is_valid(scr)) {
-        return;
-    }
-    if (s_ptt_hint_label != nullptr && lv_obj_is_valid(s_ptt_hint_label)) {
-        return;
-    }
-    auto* hint = lv_label_create(scr);
-    lv_obj_set_size(hint, LV_HOR_RES, UiSy(32));
-    lv_obj_set_pos(hint, 0, body_bottom - UiSy(68) - UiSy(32));
-    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(hint, UiFont(), 0);
-    lv_obj_set_style_text_color(hint, UiColorForeground(), 0);
-    lv_obj_set_style_bg_color(hint, UiColorBackground(), 0);
-    lv_obj_set_style_bg_opa(hint, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(hint, 0, 0);
-    lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
-    lv_label_set_text(hint, LangString_BOOK_AI_HOLD_TO_TALK_HINT);
-    lv_obj_clear_flag(hint, LV_OBJ_FLAG_CLICKABLE);  // 不攔截觸控，點按落到 page_hit
-    lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);  // 初始隱藏；由刷新函式決定
-    s_ptt_hint_label = hint;
-}
-
 // 帶入內容指示行（Abel 2026-12-12 定案）：「已帶入選取文字：《書名》」／
-// 「已帶入本頁文字：《書名》」。版面（與 PTT 提示行同一組 body_bottom 座標）：
-// PTT 提示行 y = body_bottom - 100、高 32px；指示行在其正上方 8px
-// （y = body_bottom - 140、高 32px），全幅置中；不透明底色蓋住身後一行
-// 字幕文字；不攔截觸控（CLICKABLE 已清），點按落到下方 page_hit 翻頁層。
-// 底部區由下而上：PTT 熱區（底 64px）→〔看全文〕鈕帶（body_bottom 上
-// 8～60px）→ PTT 提示行 → 指示行，互不重疊。
+// 「已帶入本頁文字：《書名》」；會話結束改結束文案顯示於同一位置（S8）。
+// 版面（單行提示帶，Abel 2026-12-13 定案移除 PTT 提示行——下方按鈕已寫
+// 「按住說話」，提示行多餘）：指示行高 32px、底緣在〔看全文〕鈕帶頂緣
+// （body_bottom - 60）之上 8px（y = body_bottom - 100），全幅置中；
+// 不透明底色蓋住身後一行字幕文字；不攔截觸控（CLICKABLE 已清），點按
+// 落到下方 page_hit 翻頁層。底部區由下而上：PTT 熱區（底 64px）→
+// 〔看全文〕鈕帶（body_bottom 上 8～60px）→ 指示行，互不重疊。
 void BridgeAttachContextHint(lv_obj_t* scr, lv_coord_t body_bottom) {
     if (scr == nullptr || !lv_obj_is_valid(scr)) {
         return;
@@ -855,7 +831,7 @@ void BridgeAttachContextHint(lv_obj_t* scr, lv_coord_t body_bottom) {
     }
     auto* hint = lv_label_create(scr);
     lv_obj_set_size(hint, LV_HOR_RES, UiSy(32));
-    lv_obj_set_pos(hint, 0, body_bottom - UiSy(68) - UiSy(32) - UiSy(8) - UiSy(32));
+    lv_obj_set_pos(hint, 0, body_bottom - UiSy(68) - UiSy(32));
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(hint, UiFont(), 0);
     lv_obj_set_style_text_color(hint, UiColorForeground(), 0);
@@ -924,28 +900,15 @@ void BridgeRefreshContextHint() {
     lv_obj_move_foreground(s_context_hint_label);
 }
 
-void BridgeRefreshPttHoldHint() {
-    // 帶入內容指示行與 PTT 提示行共用刷新時機（PTT 同步點＋〔回對話追問〕
-    // 跳回＋待機喚醒）；先刷指示行，PTT 提示行物件無效時也不漏刷。
+void BridgeRefreshHintBand() {
+    // 指示帶共用刷新時機（PTT 同步點＋〔回對話追問〕跳回＋待機喚醒）；
+    // 先刷指示行（宣稱狀態機在該刷新內推進）。
     BridgeRefreshContextHint();
+    // 問候功能區塊顯隱與指示帶同一同步點（Abel 2026-12-13 定案）：
+    // 閱讀會話隱藏三塊、結束文案期間維持隱藏、新對話／回一般對話恢復。
+    // 放在指示行刷新之後：宣稱狀態機（kEndedIdle→kGone）在該刷新內
+    // 推進，區塊恢復與指示行收掉同一次同步完成，不晚一拍。
+    Assistant_SetIdleFeaturesVisible(BridgeIdleFeaturesVisible());
     // S10：裝置狀態翻轉（播音結束等）同步〔看全文〕／〔看目前內容〕文案。
     BridgeRefreshFullTextButton();
-    if (s_ptt_hint_label == nullptr || !lv_obj_is_valid(s_ptt_hint_label)) {
-        return;
-    }
-    if (!ConversationPresentation::IsActive()) {
-        lv_obj_add_flag(s_ptt_hint_label, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
-    const auto device = SystemState::GetInstance().Device();
-    // S8：宣稱非 kClaimed（結束／新對話）時隱藏，結束文案已含按住指示。
-    const bool show = BridgeShowPttHoldHint(BridgeIsReadingVoiceSession(), BridgeOverlayIsOpen(),
-                                            device == kDeviceStateListening, device == kDeviceStateIdle,
-                                            s_context_claim);
-    if (show) {
-        lv_obj_remove_flag(s_ptt_hint_label, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_foreground(s_ptt_hint_label);
-    } else {
-        lv_obj_add_flag(s_ptt_hint_label, LV_OBJ_FLAG_HIDDEN);
-    }
 }

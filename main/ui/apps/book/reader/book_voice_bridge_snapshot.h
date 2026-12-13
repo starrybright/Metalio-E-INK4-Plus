@@ -102,20 +102,19 @@ inline std::string BridgeSessionStatusText(bool alive, int64_t last_activity_us,
  * 文字問答案頁（book_reading_ai.cc ApplyAskResult）同閘門。
  */
 /**
- * @brief S8：帶入內容宣稱狀態（指示行／PTT 提示查會話存活）。
+ * @brief S8：帶入內容宣稱狀態（指示行查會話存活）。
  *
  * 純函式狀態機，主機可測。問題（第二輪 review §7）：指示行只看閱讀會話
  * 旗標，會話逾時／拜拜／斷線／待機喚醒後仍宣稱「已帶入」，按住說話開的
  * 其實是新會話、上下文已消耗或過期。
  *  - kClaimed：接手後、會話尚未結束，指示行顯示「已帶入…」。
  *  - kEnded：收到會話結束通知（看守二回呼）或待機暫停，指示行改顯示
- *    「對話已結束，按住說話將開始新對話」，PTT 提示行隱藏（結束文案已
- *    含按住指示，不再兩行一起暗示延續舊會話）。
+ *    「對話已結束，按住說話將開始新對話」（不再暗示延續舊會話）。
  *  - kEndedIdle：結束後已觀察到裝置回待命。與 kEnded 分開是為了分辨
  *    「goodbye 到達但舊答案還在播音」與「使用者已按住開始新對話」：
  *    前者裝置仍 Speaking，不可把結束提示立刻收掉。
- *  - kGone：結束後使用者已開始新對話（裝置聆聽／播音），指示行與 PTT
- *    提示行皆隱藏，回到一般對話樣貌，不再宣稱帶入、也不再掛結束文案。
+ *  - kGone：結束後使用者已開始新對話（裝置聆聽／播音），指示行隱藏，
+ *    回到一般對話樣貌，不再宣稱帶入、也不再掛結束文案。
  * 轉移只由事件驅動（結束回呼／待機／裝置狀態翻轉時的刷新），不輪詢
  * SessionStateForBridge()：連線預開期間通道未開，該查詢會回 kEnded，
  * 輪詢會在進頁初期誤判結束（見 conversation_controller.cc 註解）。
@@ -189,40 +188,12 @@ inline BridgeOverlayNotice BridgeOverlayContentNotice(bool streaming_likely,
 }
 
 // S9：提示帶設計高度（397 邏輯座標）：〔看全文〕鈕帶 60（鈕高 52＋上距 8）
-// ＋ PTT 提示行 40（行高 32＋間距 8）＋ 指示行 40（行高 32＋間距 8）＝ 140，
-// 即指示行頂緣距正文底緣的距離。閱讀會話時正文 viewport 底部內縮此高度，
-// 字幕尾行不被兩行提示＋按鈕帶遮住；韌體端以 UiSy 逐項縮放求和
+// ＋ 指示行 40（行高 32＋間距 8）＝ 100，即指示行頂緣距正文底緣的距離
+// （單行帶：Abel 2026-12-13 定案移除 PTT 提示行，下方按鈕已寫
+// 「按住說話」）。閱讀會話時正文 viewport 底部內縮此高度，字幕尾行
+// 不被指示行＋按鈕帶遮住；韌體端以 UiSy 逐項縮放求和
 // （BridgeHintBandHeight），與各物件實際位置同一組數字。
-constexpr int kBridgeHintBandDesignH = (52 + 8) + (32 + 8) + (32 + 8);
-
-/**
- * @brief 第 6 項：C2 常駐提示行顯示判斷（UX 評估建議 6、設計 §2.1 S3／S7）。
- *
- * 純函式，主機可測；唯一顯示條件是「本輪是閱讀語音問會話，且覆蓋頁沒開，
- * 且裝置正處於可按住說話的狀態」：
- *  - 閱讀語音問會話（reading_voice_session）：BridgeCaptureFromReadingAi()
- *    在 S2 成功接手時立旗（BridgeContext::reading_voice_session），
- *    BridgeReset() 歸零。一般語音對話（首頁／其他入口進對話畫面）從不立旗，
- *    提示行不出現——對話畫面的聆聽 UI 雖共用，提示行只掛在閱讀問 AI 的會話上。
- *  - 聆聽中（is_listening，S3）或待命等待說話（is_idle，S7）時顯示：
- *    常駐＝只要處於這兩個狀態就顯示，不是 Toast。播音中（S4）與連線中不顯示——
- *    播音時使用者該聽答案、不是按住說話；連線中按住尚未生效（已有
- *    ASSISTANT_CONNECTING_HOLD 的 Toast 管那一段）。
- *  - 覆蓋頁開著時不顯示：覆蓋頁是閱讀狀態、PTT 已停用（設計 §2.4），
- *    且全屏面板本來就蓋住提示行。
- * 放開後提示行不消失（Idle 仍屬「等待說話」）：播音開始才隱藏，播完回
- * 待命又出現；實機重測卡按此寫明。
- * S8：帶入宣稱不再成立（claim 非 kClaimed）時隱藏——會話結束後指示行
- * 改顯示結束文案（含按住指示），PTT 提示行再常駐只會暗示延續舊會話；
- * 新對話開始（kGone）後回到一般對話樣貌，同樣不顯示。
- */
-inline bool BridgeShowPttHoldHint(bool reading_voice_session, bool overlay_open, bool is_listening,
-                                  bool is_idle, BridgeContextClaim claim) {
-    if (!reading_voice_session || overlay_open || claim != BridgeContextClaim::kClaimed) {
-        return false;
-    }
-    return is_listening || is_idle;
-}
+constexpr int kBridgeHintBandDesignH = (52 + 8) + (32 + 8);
 
 /**
  * @brief 帶入內容指示行顯示判斷（Abel 2026-12-12 定案）。
@@ -231,7 +202,7 @@ inline bool BridgeShowPttHoldHint(bool reading_voice_session, bool overlay_open,
  * 看不出選取／本頁文字已帶入；指示行（「已帶入選取文字：《書名》」／
  * 「已帶入本頁文字：《書名》」）只掛在閱讀語音問會話上：
  *  - reading_voice_session 立旗才顯示，一般語音對話不顯示。
- *  - 與 PTT 提示行不同，不看裝置狀態：聆聽／播音／待命皆常駐，讓使用者
+ *  - 不看裝置狀態：聆聽／播音／待命皆常駐，讓使用者
  *    隨時確認本輪帶了什麼進來；離開經 BridgeReset() 歸零旗標，
  *    不殘留到下次一般對話。
  *  - 覆蓋頁開著時不顯示（全屏面板本來就蓋住，且覆蓋頁自有原文／範圍標示）。
@@ -243,6 +214,27 @@ inline bool BridgeShowPttHoldHint(bool reading_voice_session, bool overlay_open,
  */
 inline bool BridgeShowContextHint(bool reading_voice_session, bool overlay_open, BridgeContextClaim claim) {
     return reading_voice_session && !overlay_open && claim != BridgeContextClaim::kGone;
+}
+
+/**
+ * @brief 問候畫面功能區塊（旅遊助手／探索世界／陪伴聊天）顯示判斷
+ * （Abel 2026-12-13 定案）。
+ *
+ * 純函式，主機可測。閱讀語音問會話跳到對話介面時，指示行所在提示帶
+ * （正文底緣上 100px 設計高）與問候清單最後一區塊重疊（S9 viewport
+ * 內縮只作用於字幕分頁，問候清單鋪滿至正文底緣）。
+ * 修法不是遮蓋：閱讀會話中問候功能區塊本就不需要呈現，直接隱藏，
+ * 畫面只留人員條、問候標題、指示行、按住說話鈕與字幕區。
+ *  - 一般對話（未立旗）照常顯示三塊。
+ *  - 閱讀會話進行中（kClaimed）與結束改結束文案後（kEnded／kEndedIdle）
+ *    皆隱藏：結束文案仍佔指示行位置，版面保持一致不跳動。
+ *  - 新對話開始（kGone，指示行已收掉、回到一般對話樣貌）或離開閱讀
+ *    會話（BridgeReset 歸零旗標）後恢復顯示。
+ * 覆蓋頁開著時不另判斷：全屏面板蓋住問候畫面，隱藏狀態維持即可，
+ * 〔回對話追問〕跳回時仍與會話狀態一致。
+ */
+inline bool BridgeShowIdleFeatures(bool reading_voice_session, BridgeContextClaim claim) {
+    return !reading_voice_session || claim == BridgeContextClaim::kGone;
 }
 
 /**

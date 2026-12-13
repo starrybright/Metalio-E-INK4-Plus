@@ -181,6 +181,7 @@ struct AssistantUiState {
         lv_obj_t* photo_action = nullptr;        // 底栏猫爪或发送按钮。
         lv_obj_t* photo_action_label = nullptr;  // 有照片时显示的发送文案。
         lv_obj_t* idle_hint = nullptr;           // 无会话时 LVGL 欢迎页
+        lv_obj_t* idle_features = nullptr;       // 欢迎页功能區塊容器（閱讀語音問會話隱藏）
         lv_obj_t* status_label = nullptr;        // 状态栏居中时钟/文案
         lv_obj_t* notification_label = nullptr;
     } chrome;
@@ -253,8 +254,16 @@ void Assistant_HideIdleHint();
 /** @brief 显示空状态欢迎页 */
 void Assistant_ShowIdleHint();
 
-/** @brief 创建空状态 LVGL 欢迎页 */
-void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h);
+/**
+ * @brief 创建空状态 LVGL 欢迎页
+ * @param show_features 功能區塊（旅遊助手／探索世界／陪伴聊天）初始顯隱；
+ *        閱讀語音問會話傳 false（指示行提示帶佔正文底部，
+ *        區塊鋪滿至正文底緣會與提示帶重疊，Abel 2026-12-13 定案隱藏）。
+ */
+void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h, bool show_features);
+
+/** @brief 顯示／隱藏歡迎頁功能區塊（狀態沒變不重設，避免電子紙局部刷新） */
+void Assistant_SetIdleFeaturesVisible(bool visible);
 
 /** @brief BOOT 或屏触任一源仍按住 */
 bool Assistant_IsAnyPttHeld();

@@ -103,7 +103,6 @@ extern const char* LangString_BOOK_AI_BACK_TO_BOOK_ENDED;
 extern const char* LangString_BOOK_AI_SESSION_ALIVE_MIN_FMT;
 extern const char* LangString_BOOK_AI_SESSION_ALIVE_SEC_FMT;
 extern const char* LangString_BOOK_AI_NO_ANSWER_TEXT;
-extern const char* LangString_BOOK_AI_HOLD_TO_TALK_HINT;
 extern const char* LangString_BOOK_SEL_UNSAVED_TITLE;
 extern const char* LangString_BOOK_SEL_UNSAVED_SAVE_LEAVE;
 extern const char* LangString_BOOK_SEL_UNSAVED_DISCARD;

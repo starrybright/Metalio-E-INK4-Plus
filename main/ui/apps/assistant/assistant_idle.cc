@@ -167,7 +167,20 @@ void Assistant_ShowIdleHint() {
     }
 }
 
-void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h) {
+void Assistant_SetIdleFeaturesVisible(bool visible) {
+    lv_obj_t* features = Assistant_State().chrome.idle_features;
+    if (features == nullptr || !lv_obj_is_valid(features)) {
+        return;
+    }
+    const bool hidden = lv_obj_has_flag(features, LV_OBJ_FLAG_HIDDEN);
+    if (visible && hidden) {
+        lv_obj_remove_flag(features, LV_OBJ_FLAG_HIDDEN);
+    } else if (!visible && !hidden) {
+        lv_obj_add_flag(features, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h, bool show_features) {
     const auto provider = ChatCloudActiveProvider();
     const bool baiwen = provider == ChatCloudProvider::Baiwen;
     lv_obj_update_layout(host);
@@ -228,11 +241,25 @@ void Assistant_BuildIdleHint(lv_obj_t* host, int person_strip_h) {
     int top = lv_obj_get_y(prompt) + lv_obj_get_height(prompt) + gap;
     const int list_bottom = height - kFooterH - kPageIndicatorH - y(8);
     const int minimum_row = std::max(1, (list_bottom - top) / count);
+    // 功能區塊整組包進容器（Abel 2026-12-13 定案）：閱讀語音問會話時
+    // 指示行提示帶佔正文底部，區塊清單鋪滿至正文底緣會與
+    // 提示帶重疊（S9 viewport 內縮只作用於字幕分頁，未涵蓋問候清單）；
+    // 閱讀會話中三塊本就不需要呈現，整組隱藏，版面只留問候標題與
+    // 提示帶。一般對話照常顯示。顯隱由 BridgeRefreshHintBand 同步點
+    // 經 Assistant_SetIdleFeaturesVisible 刷新（結束文案期間維持隱藏、
+    // 回一般對話恢復），此處只立初始狀態避免進頁閃現。
+    auto* features = PlainObject(host, width, std::max(1, height - top));
+    lv_obj_set_pos(features, 0, top);
+    Assistant_State().chrome.idle_features = features;
+    if (!show_features) {
+        lv_obj_add_flag(features, LV_OBJ_FLAG_HIDDEN);
+    }
+    const int features_top = top;
     for (int row = 0; row < count; ++row) {
         const int i = first + row;
         const int item_width = width - 2 * pad;
-        auto* item = PlainObject(host, item_width, LV_SIZE_CONTENT);
-        lv_obj_set_pos(item, pad, top);
+        auto* item = PlainObject(features, item_width, LV_SIZE_CONTENT);
+        lv_obj_set_pos(item, pad, top - features_top);
         lv_obj_set_style_min_height(item, minimum_row, 0);
         lv_obj_set_style_pad_ver(item, gap, 0);
         lv_obj_set_style_pad_column(item, x(24), 0);

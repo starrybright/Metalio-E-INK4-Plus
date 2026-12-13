@@ -270,28 +270,6 @@ int main() {
     Check("readaloud gate playing shows stop", BridgeShowReadAloudStopButton(true));
     Check("readaloud gate stopped hides again", !BridgeShowReadAloudStopButton(false));
 
-    // 第 6 項：C2 常駐提示行顯示判斷（BridgeShowPttHoldHint）。
-    // 閱讀語音問會話的聆聽（S3）／待命等待說話（S7）時顯示；播音中不顯示
-    // （參數皆 false＝非聆聽非待命）；一般語音對話不立旗→不顯示；
-    // 覆蓋頁開著時不顯示（覆蓋頁是閱讀狀態、PTT 已停用）。
-    auto Hint = [](bool reading, bool overlay, bool listening, bool idle) {
-        return BridgeShowPttHoldHint(reading, overlay, listening, idle, BridgeContextClaim::kClaimed);
-    };
-    Check("hint reading listening shows", Hint(true, false, true, false));
-    Check("hint reading idle-waiting shows", Hint(true, false, false, true));
-    Check("hint reading speaking hides", !Hint(true, false, false, false));
-    Check("hint general conversation hidden", !Hint(false, false, true, false));
-    Check("hint general idle hidden", !Hint(false, false, false, true));
-    Check("hint overlay open hides", !Hint(true, true, true, false));
-    // S8：會話結束後 PTT 提示行隱藏（結束文案已含按住指示）；
-    // 新對話開始（kGone）同樣不顯示。
-    Check("S8 hint ended hides",
-          !BridgeShowPttHoldHint(true, false, false, true, BridgeContextClaim::kEnded));
-    Check("S8 hint ended-idle hides",
-          !BridgeShowPttHoldHint(true, false, false, true, BridgeContextClaim::kEndedIdle));
-    Check("S8 hint gone hides",
-          !BridgeShowPttHoldHint(true, false, true, false, BridgeContextClaim::kGone));
-
     // 帶入內容指示行顯示判斷（BridgeShowContextHint，Abel 2026-12-12 定案）。
     // 閱讀語音問會話常駐顯示；一般對話不顯示；
     // 覆蓋頁開著時不顯示（覆蓋頁自有原文／範圍標示）。
@@ -311,6 +289,22 @@ int main() {
     Check("S8 context hint gone hides", !BridgeShowContextHint(true, false, BridgeContextClaim::kGone));
     Check("S8 context hint ended overlay hides",
           !BridgeShowContextHint(true, true, BridgeContextClaim::kEnded));
+
+    // 問候功能區塊顯示判斷（BridgeShowIdleFeatures，Abel 2026-12-13 定案）。
+    // 閱讀語音問會話隱藏三塊（提示帶佔正文底部、區塊鋪滿會重疊）；
+    // 結束改結束文案後維持隱藏；新對話開始（kGone）與一般對話恢復顯示。
+    Check("idle features general conversation shows",
+          BridgeShowIdleFeatures(false, BridgeContextClaim::kGone));
+    Check("idle features general claimed shows",
+          BridgeShowIdleFeatures(false, BridgeContextClaim::kClaimed));
+    Check("idle features reading session hides",
+          !BridgeShowIdleFeatures(true, BridgeContextClaim::kClaimed));
+    Check("idle features ended stays hidden",
+          !BridgeShowIdleFeatures(true, BridgeContextClaim::kEnded));
+    Check("idle features ended-idle stays hidden",
+          !BridgeShowIdleFeatures(true, BridgeContextClaim::kEndedIdle));
+    Check("idle features new conversation restores",
+          BridgeShowIdleFeatures(true, BridgeContextClaim::kGone));
 
     // S8：帶入宣稱狀態機（BridgeContextClaimOnSessionEnded／OnDeviceState）。
     {
@@ -364,8 +358,8 @@ int main() {
               BridgeOverlayContentNotice(false, true) == BridgeOverlayNotice::kNewContent);
     }
 
-    // S9：提示帶設計高度＝鈕帶 60＋PTT 行 40＋指示行 40。
-    Check("S9 hint band design height", kBridgeHintBandDesignH == 140);
+    // S9：提示帶設計高度＝鈕帶 60＋指示行 40（單行帶，PTT 提示行已移除）。
+    Check("S9 hint band design height", kBridgeHintBandDesignH == 100);
 
     // 〔看全文〕鈕顯示判斷（BridgeShowFullTextButton，Abel 2026-12-12 定案：
     // 限閱讀語音問會話）。一般對話即使有答案 turn 也不出現。

@@ -60,12 +60,13 @@ struct BridgeContext {
     // 0 表示拿不到（控制器尚未記錄），狀態行顯示不帶估算的「對話進行中」。
     // BridgeReset() 歸零。
     int64_t last_activity_us = 0;
-    // 第 6 項：本輪是否為閱讀語音問會話（C2 提示行的出現條件，見
-    // BridgeIsReadingVoiceSession）。只由 BridgeCaptureFromReadingAi()
-    // 在 S2 成功接手時立旗；BridgeReset()（UNLOADED／關覆蓋頁／待機）
-    // 以全新 BridgeContext{} 覆寫歸零。一般語音對話從不立旗，提示行不出現。
+    // 本輪是否為閱讀語音問會話（指示行／〔看全文〕鈕／問候區塊顯隱的
+    // 出現條件，見 BridgeIsReadingVoiceSession）。只由
+    // BridgeCaptureFromReadingAi() 在 S2 成功接手時立旗；BridgeReset()
+    // （UNLOADED／關覆蓋頁／待機）以全新 BridgeContext{} 覆寫歸零。
+    // 一般語音對話從不立旗，指示行不出現。
     // 注意：AI 鍵長按自閱讀頁直開對話（RequestOpenAssistantFromBook，不經
-    // S2、不送上下文）不立旗——該路徑不在 C 流程內，提示行不出現（已知邊界，
+    // S2、不送上下文）不立旗——該路徑不在 C 流程內，指示行不出現（已知邊界，
     // 見實機重測卡 §12）。
     bool reading_voice_session = false;
     bool overlay_open = false;
@@ -99,40 +100,31 @@ void BridgeCaptureFromReadingAi(const BookSourceRange& range, bool has_range, co
  */
 void BridgeSetReadAloudPlaying(bool playing);
 
-/** @brief 第 6 項：本輪是否為閱讀語音問會話（C2 提示行的出現條件） */
+/** @brief 本輪是否為閱讀語音問會話（指示行等閱讀會話 UI 的出現條件） */
 bool BridgeIsReadingVoiceSession();
 
 /**
- * @brief 第 6 項：在對話畫面建立 C2 常駐提示行（AssistantScreen::Create
- * 末尾、〔看全文〕鈕之後呼叫）。
+ * @brief 指示帶同步刷新：指示行文案／顯隱＋問候功能區塊顯隱＋
+ * 〔看全文〕鈕文案／顯隱一次同步。
  *
- * 位置：正文區底部、〔看全文〕鈕帶（body_bottom 上 8～60px）之上 8px，
- * 全幅一行置中；底緣高於 PTT 熱區頂緣（VER - 68）約 92px，不蓋 PTT 熱區、
- * 不被它吃掉；不透明底色蓋住身後一行字幕文字，電子紙黑白可讀。
- * 初始隱藏；由 BridgeRefreshPttHoldHint() 依 BridgeShowPttHoldHint()
- * 顯示／隱藏。防重：已建立即返回。不攔截觸控（CLICKABLE 已清），點按落到
- * 下方的 page_hit 翻頁層。
+ * 呼叫點：對話畫面 PTT 同步（AsyncSyncPttOverlay，裝置狀態每次翻轉
+ * 經 UiPresentConversationState → SyncPttOverlay 走到）、SCREEN_LOADED、
+ * 〔回對話追問〕跳回（CloseOverlayPanelOnly）、待機喚醒、會話結束回呼。
+ * 各物件無效（畫面已卸載）時為 no-op。一般對話旗標未立，指示行與
+ * 〔看全文〕鈕維持隱藏、問候區塊照常顯示。
  */
-void BridgeAttachPttHoldHint(lv_obj_t* scr, lv_coord_t body_bottom);
-
-/**
- * @brief 第 6 項：依目前狀態顯示／隱藏 C2 常駐提示行。
- *
- * 唯一呼叫點是對話畫面 PTT 同步（AsyncSyncPttOverlay）：裝置狀態每次翻轉
- * （聆聽／播音／待命／連線中）都會經 UiPresentConversationState →
- * SyncPttOverlay 走到該同步點，故本函式不需另掛計時器或狀態回呼。
- * 〔回對話追問〕跳回（CloseOverlayPanelOnly）後亦呼叫一次（覆蓋頁關了，提示行
- * 依狀態重新出現）。提示行物件無效（畫面已卸載）時為 no-op。
- */
-void BridgeRefreshPttHoldHint();
+void BridgeRefreshHintBand();
 
 /**
  * @brief 帶入內容指示行（Abel 2026-12-12 定案）：在對話畫面建立
  * 「已帶入選取文字：《書名》」／「已帶入本頁文字：《書名》」一行
- * （AssistantScreen::Create 末尾、PTT 提示行之後呼叫）。
+ * （AssistantScreen::Create 末尾、〔看全文〕鈕之後呼叫）；會話結束
+ * 改結束文案顯示於同一位置（S8）。單行提示帶（Abel 2026-12-13 定案
+ * 移除 PTT 提示行，下方按鈕已寫「按住說話」）。
  *
- * 位置：PTT 提示行正上方 8px（body_bottom 上 140～108px），全幅一行置中；
- * 底緣高於 PTT 熱區頂緣（VER - 68）約 132px，不蓋 PTT 熱區、不被它吃掉；
+ * 位置：〔看全文〕鈕帶頂緣之上 8px（body_bottom 上 100～68px），
+ * 全幅一行置中；底緣高於 PTT 熱區頂緣（VER - 68）約 92px，
+ * 不蓋 PTT 熱區、不被它吃掉；
  * 不透明底色蓋住身後一行字幕文字。初始隱藏；由 BridgeRefreshContextHint()
  * 依 BridgeShowContextHint() 顯示／隱藏。防重：已建立即返回。不攔截觸控
  * （CLICKABLE 已清），點按落到下方的 page_hit 翻頁層。
@@ -146,8 +138,8 @@ void BridgeAttachContextHint(lv_obj_t* scr, lv_coord_t body_bottom);
  * 離開經 BridgeReset() 歸零旗標與快取指標，不殘留。S8：文案依帶入宣稱
  * 狀態切換——會話活著顯示「已帶入…」，結束／待機喚醒後改「對話已結束，
  * 按住說話將開始新對話」，新對話開始後隱藏（狀態機見
- * book_voice_bridge_snapshot.h BridgeContextClaim）。呼叫點與 PTT 提示行
- * 共用：BridgeRefreshPttHoldHint() 內一併刷新（PTT 同步點＋〔回對話
+ * book_voice_bridge_snapshot.h BridgeContextClaim）。呼叫點：
+ * BridgeRefreshHintBand() 內一併刷新（PTT 同步點＋〔回對話
  * 追問〕跳回＋待機喚醒皆涵蓋）。指示行物件無效（畫面已卸載）時為 no-op。
  */
 void BridgeRefreshContextHint();
@@ -173,7 +165,7 @@ void BridgeReset();
  * 在接手（BridgeCaptureFromReadingAi）時即註冊、BridgeReset() 才註銷，
  * 不再只限覆蓋頁開著期間。收到時：覆蓋頁開著且尚未轉 S6 → 轉 S6
  * （狀態行「對話已結束」、〔回對話追問〕變灰、看門計時器停）；閱讀
- * 會話帶入宣稱仍成立 → 轉結束提示（指示行改文案、PTT 提示行隱藏）；
+ * 會話帶入宣稱仍成立 → 轉結束提示（指示行改結束文案）；
  * 兩者皆已處理 → 什麼都不做（冪等）。原因僅記 log。
  */
 void BridgeOnSessionEnded(SessionEndedReason reason);
@@ -246,11 +238,21 @@ void BridgeRefreshFullTextButton();
  * @brief S9：提示帶實際高度（指示行頂緣距正文底緣，UiSy 逐項縮放求和）。
  *
  * 對話畫面 Create 時若為閱讀語音問會話，正文 viewport_h 扣除此高度，
- * 分頁／跟隨尾端計算連動，字幕尾行不被指示行＋PTT 提示行＋〔看全文〕
- * 鈕帶遮住；一般對話不扣。會話結束提示收掉後不即時還原高度（避免
+ * 分頁／跟隨尾端計算連動，字幕尾行不被指示行＋〔看全文〕鈕帶
+ * （單行帶設計高 100）遮住；一般對話不扣。會話結束提示收掉後不即時還原高度（避免
  * 重分頁跳動），離開對話畫面重進即依當時旗標重算。
  */
 lv_coord_t BridgeHintBandHeight();
+
+/**
+ * @brief 問候畫面功能區塊目前是否應顯示（Abel 2026-12-13 定案）。
+ *
+ * 依 BridgeShowIdleFeatures()：閱讀語音問會話（指示行提示帶佔正文
+ * 底部）隱藏旅遊助手／探索世界／陪伴聊天三塊，避免與提示帶重疊；會話結束改結束文案後仍隱藏；新對話開始或離開閱讀
+ * 會話回一般對話後恢復。對話畫面 Create 建問候畫面時取初始值，
+ * 之後由 BridgeRefreshHintBand() 同步點刷新顯隱。
+ */
+bool BridgeIdleFeaturesVisible();
 
 /**
  * @brief S10：assistant 文字追加通知（flow 追加路徑呼叫，顯示鎖內）。
