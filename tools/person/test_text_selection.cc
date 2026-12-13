@@ -1,16 +1,18 @@
 // Host tests for P2 text selection (word/sentence/paragraph expansion,
 // item byte spans) and .bmk v2 (round-trip, v1 migration, checksum guard),
 // plus P3 notes (AI note save, edit, clear-to-highlight, remove, caps).
-// Build:
+// Build (upstream v2.0.90 removed the emulator LVGL/esp_compat copies;
+// LVGL headers come from managed_components after a firmware build):
 //   python3 tools/assets/gen_lang.py --source main/assets/lang_home.cc \
 //       --output /tmp/p2test/lang_literals.h
-//   g++ -std=c++17 -DEBOOK_EMULATOR -I main -I /tmp/p2test \
-//       -I tools/ebook/emulator -I tools/ebook/emulator/lvgl \
-//       -I tools/user_config/host_stubs -I tools/ebook/emulator/src/esp_compat \
+//   g++ -std=c++17 -DEBOOK_EMULATOR -DLV_CONF_SKIP -I main -I /tmp/p2test \
+//       -I managed_components/lvgl__lvgl -I managed_components/lvgl__lvgl/src \
+//       -I tools/person/host_stubs -I tools/user_config/host_stubs \
 //       tools/person/test_text_selection.cc \
 //       main/business/reader/book_text_selection.cc \
 //       main/business/reader/book_bookmarks.cc \
 //       main/business/reader/text_encoding.cc \
+//       tools/person/host_stubs/host_link_stubs.cc \
 //       -o /tmp/test_text_selection
 #include <cstdio>
 #include <cstring>
@@ -217,7 +219,7 @@ int main() {
     Put32(v1, Fnv1a(v1, v1.size()));
     Check("write v1 fixture", WriteFile(bmk, v1));
     BookBookmarkStore store;
-    store.Load(book, 12345, 1700000000, 1);
+    store.Load(book, 12345, 1700000000, 1, false);
     Check("v1 loads", store.Error().empty() && store.Entries().size() == 1);
     if (store.Entries().size() == 1) {
         const auto& e = store.Entries()[0];
@@ -238,7 +240,7 @@ int main() {
     Check("add highlight", store.Add(hl, error));
     Check("saved as v2", ReadU32(bmk, 4) == 2);
     BookBookmarkStore reloaded;
-    reloaded.Load(book, 12345, 1700000000, 1);
+    reloaded.Load(book, 12345, 1700000000, 1, false);
     Check("v2 reloads", reloaded.Error().empty() && reloaded.Entries().size() == 2);
     const BookBookmark* found = nullptr;
     for (const auto& e : reloaded.Entries()) {
@@ -254,7 +256,7 @@ int main() {
         updated.note = "改過的備註";
         Check("update note", reloaded.Update(found->id, updated, error));
         BookBookmarkStore reloaded2;
-        reloaded2.Load(book, 12345, 1700000000, 1);
+        reloaded2.Load(book, 12345, 1700000000, 1, false);
         bool note_ok = false;
         for (const auto& e : reloaded2.Entries()) {
             if (e.id == found->id && e.note == "改過的備註") {
@@ -265,7 +267,7 @@ int main() {
     }
     // ---- P3 备註：AI 答案存成备註（type=kNote, source=kAi）、改寫、清空回畫線、刪除 ----
     BookBookmarkStore p3base;
-    p3base.Load(book, 12345, 1700000000, 1);
+    p3base.Load(book, 12345, 1700000000, 1, false);
     Check("p3 base loads", p3base.Error().empty() && p3base.Entries().size() == 2);
     BookBookmark ai_note;
     ai_note.start = {0, 0, 400};
@@ -279,7 +281,7 @@ int main() {
     ai_note.person_id = "p1";
     Check("add ai note", p3base.Add(ai_note, error));
     BookBookmarkStore reloaded3;
-    reloaded3.Load(book, 12345, 1700000000, 1);
+    reloaded3.Load(book, 12345, 1700000000, 1, false);
     const BookBookmark* ai_found = nullptr;
     for (const auto& e : reloaded3.Entries()) {
         if (e.type == BookBookmarkType::kNote && e.note_source == BookNoteSource::kAi) {
@@ -302,7 +304,7 @@ int main() {
         cleared.note_source = BookNoteSource::kManual;
         Check("clear note back to highlight", reloaded3.Update(ai_id, cleared, error));
         BookBookmarkStore reloaded4;
-        reloaded4.Load(book, 12345, 1700000000, 1);
+        reloaded4.Load(book, 12345, 1700000000, 1, false);
         bool cleared_ok = false;
         for (const auto& e : reloaded4.Entries()) {
             if (e.id == ai_id && e.type == BookBookmarkType::kHighlight && e.note.empty()) {
@@ -312,7 +314,7 @@ int main() {
         Check("cleared note persisted", cleared_ok);
         Check("remove note", reloaded4.Remove({ai_id}, error));
         BookBookmarkStore reloaded5;
-        reloaded5.Load(book, 12345, 1700000000, 1);
+        reloaded5.Load(book, 12345, 1700000000, 1, false);
         Check("removed note gone", reloaded5.Entries().size() == 2);
     }
     BookBookmark too_long;
@@ -377,7 +379,7 @@ int main() {
         std::fclose(corrupt);
     }
     BookBookmarkStore broken;
-    broken.Load(book, 12345, 1700000000, 1);
+    broken.Load(book, 12345, 1700000000, 1, false);
     Check("corrupt load fails", !broken.Error().empty());
     BookBookmark extra;
     extra.start = {0, 0, 300};
