@@ -7,10 +7,10 @@
 #include <esp_log.h>
 #include <sys/stat.h>
 #include "business/wallpaper/wallpaper_active.h"
+#include "business/wallpaper/wallpaper_selection_guard.h"
 #include "assets/lang_config.h"
 #include "assets/lang_screen.h"
 #include "boards/common/storage/SdCardManager.hpp"
-#include "boards/common/storage/sd_access.h"
 #include "infra/storage/sd_paths.h"
 #include "infra/storage/settings.h"
 #include "sysmgmt/tasks/task_executor.h"
@@ -147,20 +147,12 @@ static bool PersistSlotToNvs(WallpaperActiveSlot slot, const char* name,
     return settings.Commit();
 }
 
-// 读取 NVS 值并做合法性校验；非法值返回空并要求清理。
-static std::string ReadSlotNameFromNvs(Settings& settings, WallpaperActiveSlot slot, bool* should_erase) {
-    if (should_erase != nullptr) {
-        *should_erase = false;
-    }
+// 讀取 NVS 選擇原文並標記合法性；不合法也不清除（見 guard 判定），
+// 只有使用者明確清除／刪檔（ClearSlot／ClearSlotIfMatches）才清 NVS。
+static std::string ReadSlotNameFromNvs(Settings& settings, WallpaperActiveSlot slot, bool* name_valid) {
     const std::string name = settings.GetString(NvsKeyFor(slot), "");
-    if (name.empty()) {
-        return {};
-    }
-    if (!IsSafeWallpaperBasename(name.c_str())) {
-        if (should_erase != nullptr) {
-            *should_erase = true;
-        }
-        return {};
+    if (name_valid != nullptr) {
+        *name_valid = !name.empty() && IsSafeWallpaperBasename(name.c_str());
     }
     return name;
 }
@@ -187,33 +179,35 @@ static void LoadAllFromNvsIntoCache() {
         const bool legacy_overlay = overlay_key && settings.GetBool(overlay_key, false);
         const int32_t stored_mode = mode_key ? settings.GetInt(mode_key, -1) : -1;
         s_mode[s].store(static_cast<uint8_t>(WallpaperModeFromStored(stored_mode, legacy_overlay)));
-        bool erase = false;
-        const std::string name = ReadSlotNameFromNvs(settings, slot, &erase);
-        if (erase) {
-            PersistSlotToNvs(slot, nullptr);
-            SetSlotCache(slot, "");
-            continue;
-        }
+        bool name_valid = false;
+        const std::string name = ReadSlotNameFromNvs(settings, slot, &name_valid);
         if (name.empty()) {
             SetSlotCache(slot, "");
             continue;
         }
-        const std::string path = AbsPathForName(name);
-        if (FileExistsRegular(path.c_str())) {
+        const bool file_available = name_valid && FileExistsRegular(AbsPathForName(name).c_str());
+        const WallpaperHydrateAction action =
+            WallpaperHydrateDecide(true, name_valid, file_available, false);
+        if (action == WallpaperHydrateAction::UseSelection) {
             SetSlotCache(slot, name.c_str());
             ESP_LOGI(kLogTag, "hydrate wallpaper slot=%s selected=1", SlotTag(slot));
             continue;
         }
-        if (SdCardManager::GetInstance().IsMounted() && !SdAccessIsQuiescing()) {
-            ESP_LOGW(kLogTag, "hydrate wallpaper unavailable slot=%s action=clear", SlotTag(slot));
-            PersistSlotToNvs(slot, nullptr);
-            SetSlotCache(slot, "");
-        } else {
-            // 尚未挂载不等于没有选择；保留配置供待机入口判断，稍后再验证文件。
+        // 檔案暫時不可用（掛載競態、卡片暫離、外部刪檔）或檔名不合法：
+        // 絕不永久清除 NVS 選擇與模式，否則清除動作還會經鏡像同步把
+        // JSON 檔名洗成空字串、連還原來源一起消失（2026-12-13 實機 bug）。
+        // 保留快取選擇供待機入口判斷（解碼失敗退回經典），defer ready
+        // 讓下次 hydrate 在檔案回來後自動恢復。
+        if (name_valid) {
             SetSlotCache(slot, name.c_str());
-            defer_ready = true;
-            ESP_LOGW(kLogTag, "hydrate SD unmounted slot=%s action=keep", SlotTag(slot));
+        } else {
+            SetSlotCache(slot, "");
+            // SetSlotCache 空名會把模式快取重置；還原 NVS 模式供還原後使用。
+            s_mode[s].store(static_cast<uint8_t>(WallpaperModeFromStored(stored_mode, legacy_overlay)));
         }
+        defer_ready = true;
+        ESP_LOGW(kLogTag, "hydrate wallpaper unavailable slot=%s valid=%d mounted=%d action=keep", SlotTag(slot),
+                 name_valid ? 1 : 0, SdCardManager::GetInstance().IsMounted() ? 1 : 0);
     }
     if (!defer_ready) {
         MarkCacheReady();
@@ -504,8 +498,8 @@ bool Wallpaper_TryResolveStandbyWallpaperPath(char* out_path, size_t out_len) {
 
 void Wallpaper_HydrateFromNvsNow() {
     std::lock_guard<std::mutex> lock(s_operation_mutex);
-    if (s_cache_ready.load(std::memory_order_acquire)) {
-        return;
-    }
+    // 不因 cache_ready 提早返回：鏡像同步可能在開機後才把 JSON 還原的
+    // 選擇寫回 NVS，進桌布 App 時重灌才能看見已選用狀態。待寫的封面/
+    // 清單卡值在 LoadAll 內有 pending 保護，不會被舊 NVS 蓋回。
     LoadAllFromNvsIntoCache();
 }

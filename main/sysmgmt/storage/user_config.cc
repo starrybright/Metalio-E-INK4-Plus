@@ -23,6 +23,7 @@
 #include "boards/common/bluetooth/ble_page_turner.h"
 #include "boards/common/storage/sd_access.h"
 #include "business/reader/book_reader_prefs.h"
+#include "business/wallpaper/wallpaper_selection_guard.h"
 #include "business/reader/book_home_snapshot.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "infra/platform/system_info.h"
@@ -137,6 +138,12 @@ static const ConfigField kFields[] = {
     CFG_TEXT("wallpaper", "reading", "", SD_FILE_NAME_MAX_BYTES),
     CFG_BOOL("wallpaper", "off_overlay", false),
     CFG_BOOL("wallpaper", "stb_overlay", false),
+    // 待機模式（89.12 起）／資訊卡清單開關／閱讀封面版面：未登記時
+    // MarkChanged 找不到欄位、不觸發同步，模式也不進鏡像（2026-12-13 bug）。
+    // 預設與 wallpaper_active 語意一致；舊 JSON 缺鍵時保留 NVS 現值。
+    CFG_INT("wallpaper", "stb_mode", 0, 0, 2),
+    CFG_BOOL("wallpaper", "stb_info_todos", true),
+    CFG_INT("wallpaper", "stb_read_cover", 2, 0, 3),
     CFG_INT("clock", "offset", 28800, -50400, 1000000),
     CFG_TEXT("clock", "timezone", "", 96),
     CFG_BOOL("clock", "auto_time", true),
@@ -879,6 +886,20 @@ static bool ImportJson(cJSON* root, bool reading, bool defaults) {
                 use_default = false;
             }
         }
+        // 桌布檔名：JSON 空字串（舊鏡像）不得覆寫 NVS 現行選擇；
+        // JSON 有檔名而 NVS 空時照常匯入，即受害選擇的自動還原路徑。
+        if (!defaults && !missing_key && field.kind == ConfigKind::String && !std::strcmp(field.ns, "wallpaper") &&
+            cJSON_IsString(value) && value->valuestring[0] == '\0') {
+            ConfigJson current(NvsValue(field, batch), cJSON_Delete);
+            const bool nvs_empty = !current || !cJSON_IsString(current.get()) || current->valuestring[0] == '\0';
+            if (WallpaperMirrorNameDecide(true, true, nvs_empty) ==
+                WallpaperMirrorNameAction::KeepNvsBackfill) {
+                fallback = std::move(current);
+                value = fallback.get();
+                use_default = false;
+                ESP_LOGW(TAG, "operation=import field=wallpaper.%s json=empty action=keep_nvs", field.key);
+            }
+        }
         if (use_default) {
             if (!defaults && (value || s_invalid_structure)) {
                 ++invalid;
@@ -1023,13 +1044,27 @@ static bool SyncFile(bool reading) {
         for (size_t i = 0; i < kFieldCount; ++i) {
             const auto& field = kFields[i];
             // 既有鏡像缺鍵時以 NVS 現值補齊，避免不完整鏡像長期缺鍵並在匯入時覆寫設定。
+            // 桌布檔名 JSON 空字串而 NVS 有選擇時同樣回填修復鏡像。
             bool missing_key = false;
             if (fresh && !created && !restoring && IsReading(field) == reading) {
                 s_invalid_structure = false;
                 cJSON* group = FieldGroup(root.get(), field, false);
-                missing_key = ConfigItem(group, field.key) == nullptr && !s_invalid_structure;
+                const cJSON* json_value = ConfigItem(group, field.key);
+                missing_key = json_value == nullptr && !s_invalid_structure;
+                if (!missing_key && field.kind == ConfigKind::String && !std::strcmp(field.ns, "wallpaper") &&
+                    cJSON_IsString(json_value) && json_value->valuestring[0] == '\0') {
+                    ConfigJson current(NvsValue(field, batch), cJSON_Delete);
+                    const bool nvs_empty =
+                        !current || !cJSON_IsString(current.get()) || current->valuestring[0] == '\0';
+                    missing_key = WallpaperMirrorNameDecide(true, true, nvs_empty) ==
+                                  WallpaperMirrorNameAction::KeepNvsBackfill;
+                }
             }
-            if (IsReading(field) != reading || !(created || restoring || missing_key || seed[static_cast<size_t>(field.scope)] || (!fresh && dirty[i]))) {
+            // dirty（本機待寫變更）即使 fresh 也先匯出，否則隨後 ImportJson
+            // 以舊 JSON 覆寫 NVS 且 saved=revision 把待寫變更永久丟棄。
+            if (IsReading(field) != reading ||
+                !WallpaperMirrorShouldExport(created, restoring, missing_key,
+                                             seed[static_cast<size_t>(field.scope)], dirty[i])) {
                 continue;
             }
             s_failure_stage = "export_nvs";
