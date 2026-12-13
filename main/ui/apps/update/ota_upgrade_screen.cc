@@ -239,6 +239,9 @@ static void BuildUi(const char* current_ver, const char* new_ver) {
     s_hint_lbl = hint;
     s_shown_percent = 0;
     s_ui_alive.store(true, std::memory_order_release);
+    // 進度 overlay 已在前景，同一 LVGL callback 內移除確認框保留的 backdrop，
+    // 下一次 flush 只畫進度頁，不會先畫出底層頁面。
+    OtaConfirmDialog::CompleteHandoff();
     ESP_LOGI(TAG, "overlay shown cur=%s new=%s", current_ver, new_ver);
 }
 
@@ -408,6 +411,9 @@ void OtaUpgradeScreen::SetHint(const char* hint) {
 }
 
 void OtaUpgradeScreen::Dismiss() {
+    // 失敗路徑統一釋放：進度頁未建好時確認框 backdrop 可能仍在交接狀態，
+    // 一併移除避免 overlay 卡住或輸入鎖死（無交接時為 no-op）。
+    OtaConfirmDialog::Dismiss();
     if (!s_input_locked.load(std::memory_order_acquire) && !s_ui_alive.load(std::memory_order_acquire)) {
         return;
     }

@@ -36,8 +36,13 @@ static constexpr lv_coord_t kColRowGap = UiSy(10);
 static std::atomic<bool> s_input_locked{false};
 static std::atomic<bool> s_ui_alive{false};
 static std::atomic<uint32_t> s_gen{0};
+// 已選擇升級、確認框 backdrop 保留交接給進度頁期間為 true：輸入維持鎖定、
+// 選擇不可重複，backdrop 直到進度 overlay 建好（CompleteHandoff）或失敗
+// 路徑 Dismiss 才移除，底層頁面不會在交接空檔被畫出。
+static std::atomic<bool> s_handoff{false};
 
 static lv_obj_t* s_root = nullptr;
+static lv_obj_t* s_msg_lbl = nullptr;
 static bool s_power_held = false;
 
 static SemaphoreHandle_t s_choice_done = nullptr;
@@ -109,6 +114,7 @@ static void TeardownUi() {
     }
     lv_obj_t* root = s_root;
     s_root = nullptr;
+    s_msg_lbl = nullptr;
     s_ui_alive.store(false, std::memory_order_release);
     if (root != nullptr && lv_obj_is_valid(root)) {
         lv_obj_delete(root);
@@ -118,8 +124,21 @@ static void TeardownUi() {
     }
 }
 
+// 進入升級交接狀態：保留全屏 backdrop 與輸入鎖，文案改為升級中，
+// modal 改 Locked 使返回／Home 不再觸發取消。須在 LVGL 上下文或持 UI 鎖時呼叫。
+static void BeginHandoffUi() {
+    s_handoff.store(true, std::memory_order_release);
+    if (s_msg_lbl != nullptr && lv_obj_is_valid(s_msg_lbl)) {
+        lv_label_set_text(s_msg_lbl, LangString_UPGRADING);
+    }
+    if (s_root != nullptr && lv_obj_is_valid(s_root)) {
+        s_window_modal.Bind(s_root, nullptr, nullptr, UiModalPolicy::Locked);
+    }
+    ESP_LOGI(TAG, "upgrade handoff: backdrop retained until progress screen");
+}
+
 void FinishChoice(OtaConfirmDialog::Choice choice) {
-    if (!s_input_locked.load(std::memory_order_acquire)) {
+    if (!s_input_locked.load(std::memory_order_acquire) || s_handoff.load(std::memory_order_acquire)) {
         return;
     }
     const uint32_t gen = s_gen.load(std::memory_order_acquire);
@@ -129,8 +148,13 @@ void FinishChoice(OtaConfirmDialog::Choice choice) {
 
     ESP_LOGD(TAG, "user choice=%d", static_cast<int>(choice));
     s_sync.choice = choice;
-    TeardownUi();
-    s_input_locked.store(false, std::memory_order_release);
+    if (choice == OtaConfirmDialog::Choice::Upgrade) {
+        // 不先拆框：backdrop 保留到進度 overlay 建好才移除，避免閃回底層頁面。
+        BeginHandoffUi();
+    } else {
+        TeardownUi();
+        s_input_locked.store(false, std::memory_order_release);
+    }
 
     auto cb = std::move(s_async_cb);
     s_async_cb.reset();
@@ -239,7 +263,9 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
     }
 
     lv_obj_t* lbl = lv_label_create(card);
-    lv_label_set_text(lbl, msg);
+    // 自動升級逾時可能先於建頁進入交接狀態，此時直接顯示升級中文案。
+    lv_label_set_text(lbl, s_handoff.load(std::memory_order_acquire) ? LangString_UPGRADING : msg);
+    s_msg_lbl = lbl;
     lv_obj_set_width(lbl, lv_pct(100));
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(lbl, UiFont(), 0);
@@ -286,7 +312,11 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
     PowerPolicy::GetInstance().Acquire(PowerNeed::OtaDownload);
     s_power_held = true;
     s_root = root;
-    s_window_modal.Bind(root, [](void*) { FinishChoice(OtaConfirmDialog::Choice::RemindLater); });
+    if (s_handoff.load(std::memory_order_acquire)) {
+        s_window_modal.Bind(root, nullptr, nullptr, UiModalPolicy::Locked);
+    } else {
+        s_window_modal.Bind(root, [](void*) { FinishChoice(OtaConfirmDialog::Choice::RemindLater); });
+    }
     s_ui_alive.store(true, std::memory_order_release);
     ESP_LOGI(TAG, "shown mode=%s cur=%s new=%s", boot ? "boot" : (sd ? "sd" : (manual ? "manual" : "about")),
              current_ver, new_ver);
@@ -310,7 +340,9 @@ static void AsyncBuild(void* p) {
     if (still) {
         BuildUi(msg->current, msg->next, msg->mode, msg->auto_seconds);
     }
-    if (s_choice_done != nullptr && (!still || !s_ui_alive.load(std::memory_order_acquire))) {
+    // 世代已失效的遲到建頁不得改寫新一代的 choice／輸入鎖狀態。
+    if (s_choice_done != nullptr && msg->gen == s_gen.load(std::memory_order_acquire) &&
+        (!still || !s_ui_alive.load(std::memory_order_acquire))) {
         // 建页失败：通知调用方重试，不伪造用户选择
         s_sync.choice = OtaConfirmDialog::Choice::Failed;
         s_input_locked.store(false, std::memory_order_release);
@@ -391,6 +423,29 @@ OtaConfirmDialog::Choice OtaConfirmDialog::ShowBlocking(const char* current_vers
     }
     const uint32_t wait_ms = auto_upgrade_ms > 0 ? auto_upgrade_ms : kUserChoiceTimeoutMs;
     if (xSemaphoreTake(s_choice_done, pdMS_TO_TICKS(wait_ms)) != pdTRUE) {
+        // 逾時與使用者點按可能同時發生：持 UI 鎖與 LVGL 回調序列化後再定案，
+        // 已決定的選擇（取消／升級／建頁失敗）優先於逾時預設值。
+        auto* adapter = LVAdapterDisplay::Instance();
+        if (adapter != nullptr && adapter->IsReady() && adapter->LockUi(-1)) {
+            Choice result;
+            if (s_handoff.load(std::memory_order_acquire)) {
+                result = Choice::Upgrade;
+            } else if (!s_input_locked.load(std::memory_order_acquire)) {
+                result = s_sync.choice;
+            } else if (auto_upgrade_ms > 0) {
+                s_sync.choice = Choice::Upgrade;
+                BeginHandoffUi();
+                result = Choice::Upgrade;
+            } else {
+                s_sync.choice = Choice::RemindLater;
+                TeardownUi();
+                s_input_locked.store(false, std::memory_order_release);
+                result = Choice::RemindLater;
+            }
+            adapter->UnlockUi();
+            ESP_LOGI(TAG, "confirmation timeout resolved choice=%d", static_cast<int>(result));
+            return result;
+        }
         Dismiss();
         if (auto_upgrade_ms > 0) {
             ESP_LOGI(TAG, "auto upgrade after %u ms without cancel", static_cast<unsigned>(auto_upgrade_ms));
@@ -417,6 +472,7 @@ void OtaConfirmDialog::Dismiss() {
 
     auto finish = []() {
         TeardownUi();
+        s_handoff.store(false, std::memory_order_release);
         s_input_locked.store(false, std::memory_order_release);
         s_async_cb.reset();
         if (s_choice_done != nullptr) {
@@ -439,6 +495,19 @@ void OtaConfirmDialog::Dismiss() {
 
     finish();
     ESP_LOGI(TAG, "dismissed");
+}
+
+void OtaConfirmDialog::CompleteHandoff() {
+    if (!s_handoff.exchange(false, std::memory_order_acq_rel)) {
+        return;
+    }
+    // 進度 overlay 已建好並位於前景，現在才移除確認框 backdrop：
+    // 兩者在同一 LVGL callback 內交接，下一次 flush 只會畫進度頁。
+    // 世代推進使任何遲到的確認框建頁失效。
+    s_gen.fetch_add(1, std::memory_order_acq_rel);
+    TeardownUi();
+    s_input_locked.store(false, std::memory_order_release);
+    ESP_LOGI(TAG, "upgrade handoff complete: progress screen in foreground");
 }
 
 bool OtaConfirmDialog::IsActive() {

@@ -33,10 +33,22 @@ public:
     /** @brief 非阻塞展示并在用户选择后回调，适合关于页场景。 */
     static bool ShowAsync(const char* current_version, const char* new_version, Mode mode, ChoiceCallback cb);
 
-    /** @brief 关闭升级页并解锁按键（失败路径） */
+    /**
+     * @brief 关闭确认框并解锁按键（取消或失败路径）。
+     * @note 選擇升級後確認框會保留全屏 backdrop 交接給進度頁（見 CompleteHandoff）；
+     *       升級未被接納或進度頁建立前失敗時，呼叫端必須呼叫本函式釋放交接狀態。
+     *       可在 LVGL 回調或工作執行緒呼叫。
+     */
     static void Dismiss();
 
-    /** @brief 是否处于激活/门禁状态 */
+    /**
+     * @brief 進度 overlay 已在 LVGL 上下文建好，移除保留中的確認框 backdrop。
+     * @note 僅供 OtaUpgradeScreen 在同一 LVGL callback 內呼叫，確保確認框與進度頁
+     *       之間不曾畫出底層頁面；無交接狀態時為 no-op。
+     */
+    static void CompleteHandoff();
+
+    /** @brief 是否处于激活/门禁状态（含升級交接中） */
     static bool IsActive();
 };
 

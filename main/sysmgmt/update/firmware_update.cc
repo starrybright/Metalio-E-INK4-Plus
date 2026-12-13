@@ -184,11 +184,16 @@ bool FirmwareUpdate::CheckVersion() try {
             if (background) {
                 if (!RequestFromUrl(offer.url, offer.current, offer.version)) {
                     ESP_LOGE(TAG, "operation=request_upgrade result=not_accepted");
+                    // 升級未被接納：釋放確認框交接 backdrop，回到可操作狀態。
+                    OtaConfirmDialog::Dismiss();
                 }
             } else {
                 bool idle_upgrade = false;
                 if (busy_.compare_exchange_strong(idle_upgrade, true)) {
                     UpgradeFromUrl(offer.url, offer.current, offer.version);
+                } else {
+                    ESP_LOGE(TAG, "operation=request_upgrade result=busy");
+                    OtaConfirmDialog::Dismiss();
                 }
             }
         } else if (choice == OtaConfirmDialog::Choice::IgnorePersist) {
@@ -198,6 +203,8 @@ bool FirmwareUpdate::CheckVersion() try {
     version_checked_.store(true, std::memory_order_release);
     return true;
 } catch (const std::bad_alloc&) {
+    // 若已選擇升級，釋放確認框交接 backdrop，避免 overlay 卡住。
+    OtaConfirmDialog::Dismiss();
     ESP_LOGE(TAG, "operation=check_firmware result=no_memory");
     return false;
 }
@@ -303,16 +310,21 @@ bool FirmwareUpdate::TrySdCard(bool only_newer) try {
     }
 
     PowerNeedHold download(PowerNeed::OtaDownload);
-    if (!PrepareExecution()) {
-        return false;
-    }
-
     InputSamplingPause touch_pause;
+    // 先顯示進度頁完成確認框交接，再做可能耗時的準備收尾，
+    // 交接空檔不畫底層頁面，準備期間進度頁停在 0%。
     // 进度页顯示 SD 韌體版本（空串隐藏「最新版本」行）
     if (!OtaUpgradeScreen::Show(current_version.c_str(), sd_version.c_str())) {
         ESP_LOGW(TAG, "SD OTA upgrade UI show incomplete; continuing with keys locked");
     }
     OtaUpgradeScreen::SetProgress(0);
+    if (!PrepareExecution()) {
+        ESP_LOGE(TAG, "operation=sd_upgrade result=prepare_failed");
+        OtaUpgradeScreen::Dismiss();
+        UiShowSystemAlert(LangString_ERROR, LangString_UPGRADE_FAILED, "circle_xmark");
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        return false;
+    }
     UiShowSystemAlert(LangString_OTA_UPGRADE, LangString_UPGRADING, "download");
     vTaskDelay(pdMS_TO_TICKS(800));
 
@@ -379,16 +391,21 @@ bool FirmwareUpdate::UpgradeFromUrl(const std::string& url, const std::string& c
             return false;
         }
     }
-    if (!PrepareExecution()) {
-        return false;
-    }
-
     InputSamplingPause touch_pause;
+    // 先顯示進度頁完成確認框交接，再做可能耗時的準備收尾，
+    // 交接空檔不畫底層頁面，準備期間進度頁停在 0%。
     // 全屏升级页：锁键 + 版本/进度；须在非 LVGL 线程调用
     if (!OtaUpgradeScreen::Show(cur.c_str(), next.c_str())) {
         ESP_LOGW(TAG, "OTA upgrade UI show incomplete; continuing with keys locked");
     }
     OtaUpgradeScreen::SetProgress(0);
+    if (!PrepareExecution()) {
+        ESP_LOGE(TAG, "operation=url_upgrade result=prepare_failed");
+        OtaUpgradeScreen::Dismiss();
+        UiShowSystemAlert(LangString_ERROR, LangString_UPGRADE_FAILED, "circle_xmark");
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        return false;
+    }
 
     // 顶栏文案 + 提示音；进度改由全屏页展示（墨水屏 SetChatMessage 在非百问页无效）
     UiShowSystemAlert(LangString_OTA_UPGRADE, LangString_UPGRADING, "download");

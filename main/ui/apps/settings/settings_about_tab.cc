@@ -163,13 +163,21 @@ static void AsyncApplyCheckResult(void* p) try {
         cur.c_str(), next.c_str(), OtaConfirmDialog::Mode::About,
         [url = std::move(url), cur, next, gen](OtaConfirmDialog::Choice choice) {
             if (gen != s_check_gen.load(std::memory_order_acquire)) {
+                // 世代失效不啟動升級；已選擇升級時須釋放確認框交接 backdrop。
+                if (choice == OtaConfirmDialog::Choice::Upgrade) {
+                    OtaConfirmDialog::Dismiss();
+                }
                 return;
             }
             s_about_prompt = false;
             s_check_busy.store(false, std::memory_order_release);
-            if (choice == OtaConfirmDialog::Choice::Upgrade && s_tab_alive.load(std::memory_order_acquire) &&
-                !FirmwareUpdate::GetInstance().RequestFromUrl(url, cur, next)) {
-                SetStatusTip(LangString_UPGRADE_FAILED);
+            if (choice == OtaConfirmDialog::Choice::Upgrade) {
+                if (!s_tab_alive.load(std::memory_order_acquire)) {
+                    OtaConfirmDialog::Dismiss();
+                } else if (!FirmwareUpdate::GetInstance().RequestFromUrl(url, cur, next)) {
+                    OtaConfirmDialog::Dismiss();
+                    SetStatusTip(LangString_UPGRADE_FAILED);
+                }
             }
         });
 
