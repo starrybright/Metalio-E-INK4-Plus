@@ -3304,6 +3304,12 @@ bool EpdRefreshInit() {
     return s_refresh_ctx && s_refresh_ctx->panel;
 }
 
+static void (*s_after_submit)() = nullptr;  // 下一次提交後的單次回呼（恢復）
+
+void EpdAfterNextSubmit(void (*callback)()) {
+    s_after_submit = callback;
+}
+
 uint32_t EpdSubmit(bool full, bool, bool, bool) {
     auto* display = LvAdapterSsd1677::Instance();
     if (!display || !display->LockUi(1000)) {
@@ -3316,6 +3322,11 @@ uint32_t EpdSubmit(bool full, bool, bool, bool) {
     lv_refr_now(nullptr);
     const auto sequence = s_submitted.load();
     display->UnlockUi();
+    void (*fn)() = s_after_submit;
+    s_after_submit = nullptr;
+    if (fn) {
+        fn();
+    }
     return sequence;
 }
 

@@ -88,6 +88,7 @@ static constexpr unsigned kFullGc = 2;
 static constexpr unsigned kBlackEqualize = 4;
 static std::atomic<unsigned> next_screen_change{0};
 static unsigned pending_screen_change = 0;
+void (*after_submit)() = nullptr;  // 下一次提交後的單次回呼（恢復）
 static int64_t pending_at = 0;
 static std::atomic<bool> busy{false}, test_active{false}, stop_test{false};
 static std::atomic<unsigned> render_owner{0};              // 0 为空闲，1 为 UI 构建/绘制，2 为物理更新。
@@ -942,7 +943,16 @@ uint32_t EpdSubmit(bool full, bool stream, bool restore_light, bool details) {
     uint32_t seq = ++submitted;
     xSemaphoreGive(mailbox);
     xTaskNotifyGive(worker);
+    void (*fn)() = after_submit;
+    after_submit = nullptr;
+    if (fn) {
+        fn();
+    }
     return seq;
+}
+
+void EpdAfterNextSubmit(void (*fn)()) {
+    after_submit = fn;
 }
 
 bool EpdWait(uint32_t sequence, uint32_t timeout_ms) {

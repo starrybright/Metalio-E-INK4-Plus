@@ -121,6 +121,9 @@ EpdFrameBuffer EpdGetFrameBuffer();
  */
 uint32_t EpdSubmit(bool full, bool stream = false, bool restore_light = false, bool details = false);
 
+/** @brief 下一次提交後執行一次回呼（上游 v2.0.90 刪除，我方桌布縮圖補填仍用，恢復）。 */
+void EpdAfterNextSubmit(void (*fn)());
+
 /** @brief 等待指定提交物理完成，失败或超时返回false。 */
 bool EpdWait(uint32_t sequence, uint32_t timeout_ms = 10000);
 
