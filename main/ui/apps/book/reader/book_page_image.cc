@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
@@ -273,10 +274,13 @@ static void PageImageWorker(void* arg) {
                                             kFirmwarePsramReserveBytes);
                 auto img = std::make_unique<RasterImage>();
                 bool ok = false;
+                const int64_t decode_start = esp_timer_get_time();
                 {
                     SdAccessPermit permit;
                     ok = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, *img) && !img->empty();
                 }
+                ESP_LOGI(TAG, "operation=page_image stage=current_decode ok=%d cost=%lldms", ok ? 1 : 0,
+                         static_cast<long long>((esp_timer_get_time() - decode_start) / 1000));
                 if (st.reader.page_image_abort.load(std::memory_order_relaxed) ||
                     ctx->token != st.reader.page_image_token.load()) {
                     break;
@@ -306,51 +310,51 @@ static void PageImageWorker(void* arg) {
             }
             bool exhausted[2] = {!ctx->prefetch, !ctx->prefetch};
             const size_t frame = size_t(std::max(0, ctx->frame_w)) * std::max(0, ctx->frame_h);
+            // 連續翻頁時解碼是瓶頸：先沿閱讀方向連預取 3 頁再顧反方向，
+            // 避免前後交替讓前方永遠只領先一頁、翻頁即取消重解。
+            const int primary = ctx->direction < 0 ? 1 : 0;
+            int step = 0;
             while (!exhausted[0] || !exhausted[1]) {
                 if (PageImageCancelled(*ctx) || !FirmwarePrefetchAllowed()) {
                     break;
                 }
-                bool admitted = false;
-                for (int turn = 0; turn < 2; ++turn) {
-                    const int side = ctx->direction < 0 ? 1 - turn : turn;
-                    if (exhausted[side]) {
-                        continue;
-                    }
-                    FirmwarePrefetchScope prefetch(frame + kFirmwarePsramReserveBytes);
-                    if (!prefetch.Valid()) {
-                        break;
-                    }
-                    admitted = true;
-                    const uint32_t reclaim_generation = FirmwareMemoryReclaimGeneration();
-                    PageImageWorkItem item;
-                    if (!NextImageNeighbor(*ctx, epub_doc, ebook_doc.get(), cbz_doc, side == 0 ? 1 : -1,
-                                           neighbors[side], item)) {
-                        exhausted[side] = true;
-                        continue;
-                    }
-                    if (ctx->session->HasCachedPageImage(item.href, item.max_w, item.max_h)) {
-                        continue;
-                    }
-                    if (!ctx->session->CanPrefetchPageImage()) {
-                        exhausted[0] = exhausted[1] = true;
-                        break;
-                    }
-                    RasterImage image;
-                    bool decoded = false;
-                    {
-                        SdAccessPermit permit;
-                        decoded = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, image);
-                    }
-                    if (!decoded || image.empty() || PageImageCancelled(*ctx) || !prefetch.Valid()) {
-                        exhausted[0] = exhausted[1] = true;
-                        break;
-                    }
-                    ctx->session->SetCachedPageImage(item.href, item.max_w, item.max_h, std::move(image),
-                                                     reclaim_generation);
+                int side = step < 3 ? primary : (step % 2 ? 1 - primary : primary);
+                if (exhausted[side]) {
+                    side = 1 - side;
                 }
-                if (!admitted) {
+                ++step;
+                FirmwarePrefetchScope prefetch(frame + kFirmwarePsramReserveBytes);
+                if (!prefetch.Valid()) {
                     break;
                 }
+                const uint32_t reclaim_generation = FirmwareMemoryReclaimGeneration();
+                PageImageWorkItem item;
+                if (!NextImageNeighbor(*ctx, epub_doc, ebook_doc.get(), cbz_doc, side == 0 ? 1 : -1,
+                                       neighbors[side], item)) {
+                    exhausted[side] = true;
+                    continue;
+                }
+                if (ctx->session->HasCachedPageImage(item.href, item.max_w, item.max_h)) {
+                    continue;
+                }
+                if (!ctx->session->CanPrefetchPageImage()) {
+                    break;
+                }
+                RasterImage image;
+                bool decoded = false;
+                const int64_t decode_start = esp_timer_get_time();
+                {
+                    SdAccessPermit permit;
+                    decoded = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, image);
+                }
+                ESP_LOGI(TAG, "operation=page_image stage=prefetch_decode side=%d ok=%d cost=%lldms",
+                         side == 0 ? 1 : -1, decoded ? 1 : 0,
+                         static_cast<long long>((esp_timer_get_time() - decode_start) / 1000));
+                if (!decoded || image.empty() || PageImageCancelled(*ctx) || !prefetch.Valid()) {
+                    break;
+                }
+                ctx->session->SetCachedPageImage(item.href, item.max_w, item.max_h, std::move(image),
+                                                 reclaim_generation);
                 vTaskDelay(1);
             }
         } catch (const std::bad_alloc&) {

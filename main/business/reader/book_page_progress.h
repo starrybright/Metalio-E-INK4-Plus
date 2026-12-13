@@ -49,6 +49,30 @@ inline BookAnswerNavState BookComputeAnswerNavState(int scroll_top, int scroll_b
  * @param scroll_bottom 底端剩餘可捲距離（px，負值視為 0）
  * @param step 一次翻頁的步長（px，<=0 視為單頁）
  */
+/**
+ * @brief 底欄頁碼（純函式，主機可測）。
+ *
+ * 整頁圖模式（CBZ／整頁圖 EPUB）一章一頁，章內頁碼恆為 1/1，
+ * 改顯示全書頁序（章序號+1 / 章總數）；一般文字書維持章內頁碼。
+ */
+struct BookFooterPages {
+    int current = 1;
+    int total = 1;
+};
+
+inline BookFooterPages BookComputeFooterPages(bool page_images_mode, int chapter_index, int chapter_count,
+                                              int current_page, int page_count) {
+    BookFooterPages pages;
+    if (page_images_mode && chapter_count > 0) {
+        pages.total = chapter_count;
+        pages.current = std::min(std::max(0, chapter_index) + 1, pages.total);
+    } else {
+        pages.total = std::max(1, page_count);
+        pages.current = std::min(std::max(0, current_page) + 1, pages.total);
+    }
+    return pages;
+}
+
 inline BookPageProgress BookComputePageProgress(int scroll_top, int scroll_bottom, int step) {
     if (step <= 0) {
         return BookPageProgress{};

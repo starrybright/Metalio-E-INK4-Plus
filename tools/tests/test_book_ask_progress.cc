@@ -91,6 +91,18 @@ int main() {
     retry.Clear();
     CheckBool("clear drops resend", !retry.CanResend(false) && !retry.has_last, true);
 
+    // Footer pages: page-images mode shows book-wide page order, text books chapter pages.
+    {
+        const auto cbz = BookComputeFooterPages(true, 1, 12, 0, 1);
+        CheckBool("footer cbz page 2 of 12", cbz.current == 2 && cbz.total == 12, true);
+        const auto cbz_first = BookComputeFooterPages(true, 0, 12, 0, 1);
+        CheckBool("footer cbz first page", cbz_first.current == 1 && cbz_first.total == 12, true);
+        const auto text = BookComputeFooterPages(false, 3, 20, 4, 9);
+        CheckBool("footer text chapter pages", text.current == 5 && text.total == 9, true);
+        const auto clamp = BookComputeFooterPages(true, 99, 12, 0, 1);
+        CheckBool("footer cbz clamp", clamp.current == 12 && clamp.total == 12, true);
+    }
+
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

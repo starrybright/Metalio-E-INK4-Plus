@@ -26,6 +26,7 @@
 #include "ui/apps/book/reader/book_layout_debounce.h"
 #include "ui/apps/book/reader/book_layout_worker.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
+#include "business/reader/book_page_progress.h"
 #include "business/reader/book_reader_prefs.h"
 #include "ui/common/drawing/ui_theme.h"
 
@@ -50,8 +51,11 @@ static BookInformationText ReadBookInformationText(int mask) {
     if ((session->Info().format == BookFormat::kTxt && session->TocCount() == 0) || session->PageCountsEstimated()) {
         std::memcpy(result.values[kBookInformationPages], "--/--", 6);
     } else {
+        const auto footer_pages = BookComputeFooterPages(session->IsPageImagesMode(), session->ChapterIndex(),
+                                                         session->ChapterCount(), session->CurrentPage(),
+                                                         session->PageCount());
         std::snprintf(result.values[kBookInformationPages], sizeof(result.values[0]), "%d / %d",
-                      session->CurrentPage() + 1, std::max(1, session->PageCount()));
+                      footer_pages.current, footer_pages.total);
     }
     if (mask & kBookReaderFooterTitle) {
         result.title = session->CurrentTocTitle();
