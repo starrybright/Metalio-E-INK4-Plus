@@ -53,7 +53,12 @@ check("TeardownUi()" in segment(finish, "} else {", "auto cb"), "non-upgrade cho
 
 handoff = segment(confirm, "static void BeginHandoffUi", "void FinishChoice")
 check("UiModalPolicy::Locked" in handoff, "handoff modal is Locked (Back/Home cannot cancel)")
-check("LangString_UPGRADING" in handoff, "handoff shows upgrading text")
+# The confirm card must not change visibly during handoff: swapping the
+# message to the upgrading text invalidates that line and commits an
+# intermediate frame (a flash of the upgrading text) before the progress
+# card replaces it. The card stays as-is until CompleteHandoff.
+check("lv_label_set_text" not in handoff and "LangString_UPGRADING" not in confirm,
+      "handoff does not change confirm card text (no intermediate frame)")
 
 complete = segment(confirm, "void OtaConfirmDialog::CompleteHandoff", "bool OtaConfirmDialog::IsActive")
 check("s_handoff.exchange(false" in complete and "TeardownUi(false)" in complete,

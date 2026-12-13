@@ -42,7 +42,6 @@ static std::atomic<uint32_t> s_gen{0};
 static std::atomic<bool> s_handoff{false};
 
 static lv_obj_t* s_root = nullptr;
-static lv_obj_t* s_msg_lbl = nullptr;
 static bool s_power_held = false;
 
 static SemaphoreHandle_t s_choice_done = nullptr;
@@ -117,7 +116,6 @@ static void TeardownUi(bool full_refresh = true) {
     }
     lv_obj_t* root = s_root;
     s_root = nullptr;
-    s_msg_lbl = nullptr;
     s_ui_alive.store(false, std::memory_order_release);
     if (root != nullptr && lv_obj_is_valid(root)) {
         lv_obj_delete(root);
@@ -129,13 +127,13 @@ static void TeardownUi(bool full_refresh = true) {
     }
 }
 
-// 進入升級交接狀態：保留全屏 backdrop 與輸入鎖，文案改為升級中，
-// modal 改 Locked 使返回／Home 不再觸發取消。須在 LVGL 上下文或持 UI 鎖時呼叫。
+// 進入升級交接狀態：保留全屏 backdrop 與輸入鎖，modal 改 Locked 使
+// 返回／Home 不再觸發取消。確認框外觀原樣不動：改文案會使該行失效、
+// 下一個 tick 先 commit 一次中間幀（閃一下升級字眼），之後才換進度卡；
+// 交接空檔只剩喚醒／排程延遲，一次轉場直接到進度畫面即可。
+// 須在 LVGL 上下文或持 UI 鎖時呼叫。
 static void BeginHandoffUi() {
     s_handoff.store(true, std::memory_order_release);
-    if (s_msg_lbl != nullptr && lv_obj_is_valid(s_msg_lbl)) {
-        lv_label_set_text(s_msg_lbl, LangString_UPGRADING);
-    }
     if (s_root != nullptr && lv_obj_is_valid(s_root)) {
         s_window_modal.Bind(s_root, nullptr, nullptr, UiModalPolicy::Locked);
     }
@@ -269,9 +267,9 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
     }
 
     lv_obj_t* lbl = lv_label_create(card);
-    // 自動升級逾時可能先於建頁進入交接狀態，此時直接顯示升級中文案。
-    lv_label_set_text(lbl, s_handoff.load(std::memory_order_acquire) ? LangString_UPGRADING : msg);
-    s_msg_lbl = lbl;
+    // 交接期間確認框外觀不變（見 BeginHandoffUi）：自動升級逾時可能先於
+    // 建頁進入交接狀態，建頁仍顯示原確認文案，進度 overlay 建好才一次換掉。
+    lv_label_set_text(lbl, msg);
     lv_obj_set_width(lbl, lv_pct(100));
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(lbl, UiFont(), 0);
