@@ -8,6 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "ntp_server.h"
+#include "assets/lang_config.h"
 #include "infra/storage/settings.h"
 
 static constexpr const char* TAG = "NtpServer";
@@ -80,8 +81,15 @@ bool NtpServer::SetTimezoneLocked(int offset, const std::string& timezone) {
 bool NtpServer::SyncTime(timeval& result) {
     std::lock_guard<std::mutex> lock(sync_mutex_);
     result = {};
-    constexpr const char* servers[] = {"ntp.aliyun.com", "pool.ntp.org", "time.cloudflare.com"};
-    for (unsigned i = 0; i < sizeof(servers) / sizeof(servers[0]); ++i) {
+    // 正體中文版用台灣國家標準時間實驗室與台灣 NTP Pool，不走阿里雲；
+    // 簡體／英文維持上游清單，減少與上游的合併差異。
+    static constexpr const char* kServersTw[] = {"time.stdtime.gov.tw", "tw.pool.ntp.org", "time.cloudflare.com"};
+    static constexpr const char* kServersUpstream[] = {"ntp.aliyun.com", "pool.ntp.org", "time.cloudflare.com"};
+    const bool traditional = LangIsTraditional();
+    const char* const* servers = traditional ? kServersTw : kServersUpstream;
+    const unsigned server_count = traditional ? sizeof(kServersTw) / sizeof(kServersTw[0])
+                                              : sizeof(kServersUpstream) / sizeof(kServersUpstream[0]);
+    for (unsigned i = 0; i < server_count; ++i) {
         esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(servers[i]);
         time_received.store(false);
         config.wait_for_sync = false;

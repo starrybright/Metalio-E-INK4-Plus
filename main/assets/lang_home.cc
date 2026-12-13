@@ -829,7 +829,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_DATETIME_SYNC_TIME_OK, "校准时间成功", "Time calibrated", "校準時間成功") \
     X(SETTINGS_DATETIME_SYNC_FAIL, "校准失败，请稍后重试", "Sync failed. Try again later", "校準失敗，請稍後重試") \
     X(SETTINGS_DATETIME_SET_RTC_WARN, "时间已设置，重启后可能无法保留", "Time set, but it may not keep after reboot", "時間已設定，重新啟動後可能無法保留") \
-    X(SETTINGS_DATETIME_BEIJING, "北京时间", "Beijing time", "北京時間") \
+    X(SETTINGS_DATETIME_BEIJING, "北京时间", "Beijing time", "台北時間") \
     X(SETTINGS_DATETIME_YEAR, "年", "Year", "年") \
     X(SETTINGS_DATETIME_MONTH, "月", "Month", "月") \
     X(SETTINGS_DATETIME_DAY, "日", "Day", "日") \
