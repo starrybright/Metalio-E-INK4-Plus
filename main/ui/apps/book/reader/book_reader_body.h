@@ -40,7 +40,7 @@ void DetachReadBodyInput(lv_obj_t* obj);
 void OnReadContentClicked(lv_event_t* e);
 
 /** @brief 与进百问同源：open_token 失效 worker 回调；opening 时 deferred_cleanup，避免 UAF/泄漏 */
-void ReleaseReaderSessionForLeave();
+void ReleaseReaderSessionForLeave(bool preserve_voice_bridge);
 
 /** @brief 完成离开正文后的延迟清理 */
 void FinishDeferredCleanup();

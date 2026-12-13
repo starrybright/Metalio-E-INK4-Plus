@@ -30,17 +30,21 @@ bool ReaderWorkersBusy();
 /** @brief 阅读相关 worker 占线时打一条，便于串口对照「点了继续阅读却无 StartOpenWorker」 */
 void WarnReaderWorkersBusy(const char* where);
 
-/** @brief 与进百问同源：open_token 失效 worker 回调；opening 时 deferred_cleanup，避免 UAF/泄漏 */
-void ReleaseReaderSessionForLeave();
+/**
+ * @brief 与进百问同源：open_token 失效 worker 回调；opening 时 deferred_cleanup，避免 UAF/泄漏
+ * @param preserve_voice_bridge true＝離開閱讀器是進小智對話（語音問交接），
+ *        保留橋接上下文與選取恢復暫存；false＝回首頁／書架等，照常清理。
+ */
+void ReleaseReaderSessionForLeave(bool preserve_voice_bridge = false);
 
 /** @brief 导航真正执行前清理当前活动阅读屏；须在 LVGL 任务调用。 */
-void ReleaseReaderForSystemHome();
+void ReleaseReaderForSystemHome(bool preserve_voice_bridge = false);
 
 /** @brief 从目录/设置等返回已有正文屏 */
 lv_obj_t* ResumeReaderScreen();
 
-/** @brief 从正文请求打开百问 */
-void RequestOpenAssistantFromReader();
+/** @brief 从正文请求打开百问（urgent 佇列）；投遞成功回傳 true */
+bool RequestOpenAssistantFromReader();
 
 /** @brief 打开壁纸应用，并在退出后恢复当前书籍的阅读设置。 */
 void OpenReadingWallpaper();
@@ -72,8 +76,11 @@ void AttachReadBodyInput(lv_obj_t* obj);
 /** @brief 异步退回系统首页 */
 void GoHomeFromBookAsync(void* user_data);
 
-/** @brief 异步打开百问（LVGL 任务） */
-void OpenAssistantFromReaderAsync(void* user_data);
+/**
+ * @brief 打开百问（LVGL 任务；可經佇列或同步呼叫）。
+ * @return true＝導覽已請求（可能延後執行）；false＝對話已在前台未導覽。
+ */
+bool OpenAssistantFromReaderAsync(void* user_data);
 
 /** @brief 清空详情封面控件指针 */
 void ClearDetailCoverUiPtrs();

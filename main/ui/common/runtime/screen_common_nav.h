@@ -22,7 +22,7 @@ void ScreenCommon_CancelPendingNavigation();
 
 struct ScreenNavigationConfig {
     ScreenFactory create_home = nullptr; // 首页工厂，构建前由应用入口绑定
-    void (*prepare)() = nullptr; // 切页前释放应用独占的显示资源
+    void (*prepare)(ScreenFactory target) = nullptr; // 切页前释放应用独占的显示资源；target 为目标工厂，返回/回首页为 nullptr
     bool (*is_standby)() = nullptr; // 待机状态查询，不暴露页面对象
     void (*open_network)() = nullptr; // 状态栏网络操作入口
     void (*poll_navigation)() = nullptr; // 应用装配提供的延后导航入口

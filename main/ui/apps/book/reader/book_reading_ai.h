@@ -44,8 +44,11 @@ bool BookReadingAiIsOpen();
  * @param restore_selection S4：關閉回閱讀頁時恢復進問 AI 前的選取
  *        （僅選取模式入口有暫存；編輯器入口、整頁問自動 no-op）。
  *        離開閱讀器路徑傳 false，暫存由呼叫端另行丟棄。
+ * @param force_handoff 語音問交接中面板被鎖定保留（不拆面板、不畫
+ *        閱讀頁，等對話介面直接交接）；一般關閉請求在此期間被忽略，
+ *        只有導覽真正執行前的離開閱讀器清理傳 true 強制關閉。
  */
-void BookReadingAiClose(bool restore_selection = true);
+void BookReadingAiClose(bool restore_selection = true, bool force_handoff = false);
 
 /** @brief P2：以選取文字為固定範圍開問答頁（範圍不顯示切換列） */
 void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRange& range);
@@ -76,6 +79,24 @@ lv_obj_t* BookReadingAiAddSelectedTextBlock(lv_obj_t* panel, const std::string& 
  */
 lv_obj_t* BookReadingAiAddProgressLabel(lv_obj_t* row);
 void BookReadingAiUpdateProgressLabel(lv_obj_t* progress, lv_obj_t* scroll);
+
+/**
+ * @brief 更新答案翻頁鈕與進度（文字答案頁／語音覆蓋頁共用）。
+ *
+ * 單頁時隱藏整個翻頁列（上一頁／下一頁／進度），答案捲動區
+ * 擴高、底部動作列位置不跳動；多頁時顯示翻頁列，捲到邊界的
+ * 一側維持 DISABLED＋半透明變灰。
+ */
+void BookReadingAiUpdateAnswerNavButtons(lv_obj_t* prev, lv_obj_t* next, lv_obj_t* progress, lv_obj_t* scroll);
+
+/**
+ * @brief 已存成備註狀態呈現（文字答案頁／語音覆蓋頁共用）。
+ *
+ * 電子紙上 DISABLED＋半透明與可按狀態太接近（Abel 實機回報），
+ * 已存改為純文字呈現：去邊框、背景透明、文字半透明變灰並禁用，
+ * 一看就知道不能再按；版面寬度不變，標籤先適配按鈕內容寬。
+ */
+void BookReadingAiSetSavedNoteButtonState(lv_obj_t* button);
 
 /** @brief S6：翻譯語言選單卡是否開著（返回鍵層級判定用） */
 bool BookReadingAiTranslateMenuOpen();

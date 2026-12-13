@@ -128,6 +128,10 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
         if (Assistant_State().chrome.content != nullptr && lv_obj_is_valid(Assistant_State().chrome.content)) {
             a2ui_set_host(Assistant_State().chrome.content);
         }
+        // 語音問一進對話介面就顯示帶入指示行＋PTT 提示行，不等開口
+        // 說話的 PTT 同步點；SCREEN_LOADED 在首幀 commit 前觸發。
+        // 一般對話旗標未立，刷新結果為隱藏。
+        BridgeRefreshPttHoldHint();
         if (const char* hint = Board::GetInstance().GetNetworkErrorText(nullptr)) {
             ScreenShowToast(hint);
             Assistant_ApplyPttWave(false);
@@ -137,6 +141,7 @@ void Assistant_OnAssistantLifecycle(lv_event_t* e) {
         // 分人記憶：先解析人員（每次詢問時先選人），再啟動工作階段。
         AssistantPerson_OnScreenLoaded(hold_through);
         Assistant_ApplyPttWave(Assistant_IsPttWaveWanted());
+        BridgeRefreshPttHoldHint();  // 人員解析／會話啟動後再刷一次指示行
     } else if (code == LV_EVENT_SCREEN_UNLOADED) {
         ESP_LOGD(TAG, "leave -> schedule voice session stop (keep session RAM)");
         Assistant_State().active.store(false, std::memory_order_release);

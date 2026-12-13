@@ -288,7 +288,6 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_BOOKMARK_GO, "前往", "Go", "前往") \
     X(BOOK_BOOKMARK_SORT_NEWEST, "按添加", "Newest", "依新增") \
     X(BOOK_BOOKMARK_SORT_POSITION, "按页码", "By page", "依頁碼") \
-    X(BOOK_SEL_HINT, "长按文字可选取、画线、问 AI", "Long-press text to select, highlight, ask AI", "長按文字可選取、畫線、問 AI") \
     X(BOOK_AI_SHOW_ALL, "显示全部语言", "Show all languages", "顯示全部語言") \
     X(BOOK_AI_LAST_SUFFIX, "（上次）", " (last)", "（上次）") \
     X(BOOK_AI_SERVER_ERROR, "伺服器回应异常，请稍后再试", "Server error. Try again later.", "伺服器回應異常，請稍後再試") \

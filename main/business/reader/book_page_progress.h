@@ -19,6 +19,31 @@ struct BookPageProgress {
 };
 
 /**
+ * @brief 答案翻頁鈕狀態（純函式，主機可測）。
+ *
+ * show=false 代表答案只有一頁，呼叫端隱藏整個翻頁列（動作列仍
+ * 釘底、捲動區擴高）；多頁時再依 can_prev／can_next 決定邊界變灰。
+ */
+struct BookAnswerNavState {
+    bool show = false;
+    bool can_prev = false;
+    bool can_next = false;
+};
+
+/**
+ * @brief 由捲動邊界換算翻頁鈕顯示與可用狀態。
+ * @param scroll_top 已捲過的距離（px，負值視為 0）
+ * @param scroll_bottom 底端剩餘可捲距離（px，負值視為 0）
+ */
+inline BookAnswerNavState BookComputeAnswerNavState(int scroll_top, int scroll_bottom) {
+    BookAnswerNavState state;
+    state.can_prev = std::max(0, scroll_top) > 0;
+    state.can_next = std::max(0, scroll_bottom) > 0;
+    state.show = state.can_prev || state.can_next;
+    return state;
+}
+
+/**
  * @brief 由捲動位置換算進度。
  * @param scroll_top 已捲過的距離（px，負值視為 0）
  * @param scroll_bottom 底端剩餘可捲距離（px，負值視為 0）

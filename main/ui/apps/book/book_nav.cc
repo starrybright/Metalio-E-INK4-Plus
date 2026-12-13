@@ -447,18 +447,28 @@ void WarnReaderWorkersBusy(const char* where) {
              static_cast<unsigned>(st.reader.open_token.load()), st.shelf.selected);
 }
 
-void ReleaseReaderSessionForLeave() {
+void ReleaseReaderSessionForLeave(bool preserve_voice_bridge) {
     // 89.35：問 AI／備註覆蓋頁是 read_scr 的子物件、靜態指標為行程級全域。
     // 先關面板清靜態指標，再拆閱讀器；否則面板隨舊畫面釋放後 s_panel 懸空，
     // 重進書後問 AI 入口在防重檢查靜默返回、唯重開機可清。ClosePanel 內的
     // RequestRenderReaderPage() 只是合併一次重繪請求，隨後拆畫面即被取代。
     // 所有離開閱讀器的路徑（回書單／回書架／回系統首頁）皆經此函式，一次覆蓋。
-    BookReadingAiClose(false);  // S4：離開閱讀器不恢復選取，暫存下方丟棄
-    BookSelectionDiscardPendingRestore(false);
+    // S4：離開閱讀器不恢復選取；force_handoff=true 強制關閉語音交接
+    // 保留中的傳輸中面板（導覽已真正執行，對話建屏緊接在後不閃回）。
+    BookReadingAiClose(false, true);
+    if (!preserve_voice_bridge) {
+        BookSelectionDiscardPendingRestore(false);
+    }
     BookNoteEditorClose();
-    // 89.36（§9）：橋接狀態與 BookReadingAiClose() 並列清掉（先關面板、再清
-    // 橋接，順序固定）；BridgeReset() 冪等，正常流程到這裡橋接已空。
-    BridgeReset();
+    if (!preserve_voice_bridge) {
+        // 89.36（§9）：橋接狀態與 BookReadingAiClose() 並列清掉（先關面板、
+        // 再清橋接，順序固定）；BridgeReset() 冪等。
+        BridgeReset();
+    }
+    // preserve_voice_bridge：語音問交接進對話介面，BridgeContext
+    // （reading_voice_session／帶入宣稱／書名／選取範圍）與選取恢復
+    // 暫存跨導覽保留；舊路徑在此 BridgeReset() 把旗標與宣稱清掉，
+    // 對話介面指示行／PTT 提示／看全文永遠不顯示（Abel 實機回報）。
     CancelReaderPageWork();
     EndReadingTimeTracking();
     StopReaderAutoOrient();
@@ -532,10 +542,10 @@ void ReleaseReaderSessionForLeave() {
 }
 
 // 导航确定执行后清理当前正文；等待或取消导航时保留活动页面的会话和字库。
-void ReleaseReaderForSystemHome() {
+void ReleaseReaderForSystemHome(bool preserve_voice_bridge) {
     auto* read_scr = Book_State().reader.read_scr;
     if (read_scr != nullptr && read_scr == lv_screen_active()) {
-        ReleaseReaderSessionForLeave();
+        ReleaseReaderSessionForLeave(preserve_voice_bridge);
     }
 }
 
@@ -560,10 +570,12 @@ lv_obj_t* ResumeReaderScreen() {
     return CreateReaderScreen(st.shelf.books[static_cast<size_t>(st.shelf.selected)]);
 }
 
-void RequestOpenAssistantFromReader() {
-    if (!ScreenLvAsyncUrgent(OpenAssistantFromReaderAsync)) {
+bool RequestOpenAssistantFromReader() {
+    const bool queued = ScreenLvAsyncUrgent([](void* arg) { OpenAssistantFromReaderAsync(arg); });
+    if (!queued) {
         ESP_LOGW(TAG, "assistant navigation queue full");
     }
+    return queued;
 }
 
 void OpenReadingWallpaper() {
@@ -648,14 +660,15 @@ void GoHomeFromBookAsync(void* /*user_data*/) {
     ScreenRequestHome();
 }
 
-void OpenAssistantFromReaderAsync(void* /*user_data*/) {
+bool OpenAssistantFromReaderAsync(void* /*user_data*/) {
     if (ConversationPresentation::IsActive()) {
         ESP_LOGI(TAG, "assistant from reader: already active");
-        return;
+        return false;
     }
     HapticPulseIfEnabled();
     ESP_LOGI(TAG, "assistant from reader -> ScreenNavigateTo (resume via .pos)");
     ScreenNavigateTo(AssistantScreen::Create);
+    return true;
 }
 
 void ClearDetailCoverUiPtrs() {

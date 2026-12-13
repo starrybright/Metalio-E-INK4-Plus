@@ -6,7 +6,7 @@
 void RequestOpenAssistantFromBook();
 
 /** @brief 从正文请求打开百问 */
-void RequestOpenAssistantFromReader();
+bool RequestOpenAssistantFromReader();
 
 /** @brief 请求退回阅读应用首页 */
 void RequestBackHome();

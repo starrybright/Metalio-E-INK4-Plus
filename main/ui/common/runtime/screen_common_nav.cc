@@ -78,7 +78,7 @@ static void GoHomeNow() {
 static void ExecuteNavigation(const ScreenCommonPendingNavigation& target) {
     PowerCpuWorkHold cpu_work;
     if (s_navigation.prepare != nullptr) {
-        s_navigation.prepare();
+        s_navigation.prepare(target.kind == ScreenCommonNavigationKind::To ? target.factory : nullptr);
     }
     if (target.kind == ScreenCommonNavigationKind::To) {
         const char* cur = VkKey_ActiveScreen();

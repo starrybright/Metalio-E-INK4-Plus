@@ -158,9 +158,12 @@ static bool IsPageWaveVisible() {
     return ConversationPresentation::IsPttWaveVisible() || WorkBuddyScreen::IsPttWaveVisible();
 }
 
-static void PrepareApplicationNavigation() {
+static void PrepareApplicationNavigation(ScreenFactory target) {
     AppStoreScreen::PrepareNavigation();
-    ReleaseReaderForSystemHome();
+    // 閱讀器→小智對話是語音問交接：橋接上下文（帶入指示行／PTT 提示／
+    // 看全文／選取恢復暫存）必須跨導覽保留，不可在此清掉；其他目標
+    // （首頁／書架／返回）照常清理。
+    ReleaseReaderForSystemHome(target == AssistantScreen::Create);
 }
 
 void UiInitializeApplications() {

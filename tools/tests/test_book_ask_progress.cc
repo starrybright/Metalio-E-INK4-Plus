@@ -17,6 +17,17 @@ static void CheckProgress(const char* name, BookPageProgress got, int current, i
                     got.show ? 1 : 0, current, total, show ? 1 : 0);
     }
 }
+static void CheckNav(const char* name, BookAnswerNavState got, bool show, bool can_prev, bool can_next) {
+    if (got.show == show && got.can_prev == can_prev && got.can_next == can_next) {
+        ++g_pass;
+        std::printf("PASS: %s\n", name);
+    } else {
+        ++g_fail;
+        std::printf("FAIL: %s got=show:%d prev:%d next:%d want=show:%d prev:%d next:%d\n", name,
+                    got.show ? 1 : 0, got.can_prev ? 1 : 0, got.can_next ? 1 : 0, show ? 1 : 0,
+                    can_prev ? 1 : 0, can_next ? 1 : 0);
+    }
+}
 static void CheckBool(const char* name, bool got, bool want) {
     if (got == want) {
         ++g_pass;
@@ -45,6 +56,15 @@ int main() {
     CheckProgress("one step range", BookComputePageProgress(0, 100, 100), 1, 2, true);
     // Negative inputs clamp to zero.
     CheckProgress("negative clamp", BookComputePageProgress(-10, -5, 100), 1, 1, false);
+
+    // Answer nav buttons: single page hides both; multi-page keeps the
+    // boundary side disabled/grey and the other side enabled.
+    CheckNav("nav single page hidden", BookComputeAnswerNavState(0, 0), false, false, false);
+    CheckNav("nav negative clamp hidden", BookComputeAnswerNavState(-10, -5), false, false, false);
+    CheckNav("nav top next only", BookComputeAnswerNavState(0, 250), true, false, true);
+    CheckNav("nav middle both", BookComputeAnswerNavState(200, 50), true, true, true);
+    CheckNav("nav bottom prev only", BookComputeAnswerNavState(250, 0), true, true, false);
+    CheckNav("nav tiny overflow shown", BookComputeAnswerNavState(0, 1), true, false, true);
 
     // Retry state: nothing to resend before any submit/failure.
     BookAskRetry retry;

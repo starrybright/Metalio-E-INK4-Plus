@@ -7,6 +7,7 @@
 #include <esp_log.h>
 #include <lvgl.h>
 #include "assets/lang_reader.h"
+#include "business/conversation/conversation_presentation.h"
 #include "business/conversation/person_store.h"
 #include "business/conversation/reading_ai.h"
 #include "business/reader/book_ask_retry.h"
@@ -23,6 +24,7 @@
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/runtime/haptic_feedback.h"
+#include "ui/common/runtime/screen_common_nav.h"
 #include "ui/common/widgets/ime/zh_CN/screen_pinyin_input.h"
 #include "ui/common/widgets/screen_common.h"
 #include "ui/common/widgets/screen_text.h"
@@ -33,7 +35,7 @@ static lv_obj_t* s_scroll = nullptr;     // 答案頁可捲動正文容器
 static lv_obj_t* s_answer_label = nullptr;
 static lv_obj_t* s_textarea = nullptr;
 static lv_obj_t* s_status = nullptr;
-static lv_obj_t* s_prev_btn = nullptr;  // 答案頁〔上一頁〕鈕（第 5 項：留存以便按邊界變灰）
+static lv_obj_t* s_prev_btn = nullptr;  // 答案頁〔上一頁〕鈕（第 5 項：留存以便單頁隱藏／邊界變灰）
 static lv_obj_t* s_next_btn = nullptr;  // 答案頁〔下一頁〕鈕（第 5 項）
 static lv_timer_t* s_poll_timer = nullptr;  // 輪詢背景請求完成（比照記憶服務）
 static ReadingAiRequest s_pending_request;
@@ -59,6 +61,10 @@ static std::string s_saved_answer;       // R6：已存成備註的答案文字�
 static BookAskRetry s_retry;             // S12：上一題記錄（失敗後重送原樣）
 static const char* s_last_error = nullptr;  // S12：上一題錯誤文案（狀態行常駐，語言字串指標）
 static lv_obj_t* s_resend_btn = nullptr;    // S12：〔重送上一題〕鈕（失敗才顯示）
+static lv_obj_t* s_close_btn = nullptr;     // 問題頁〔關閉〕鈕（語音交接鎖定用）
+static bool s_voice_handoff_pending = false;  // 語音交接中：保留傳輸中面板等對話介面
+static lv_timer_t* s_voice_handoff_timer = nullptr;  // 交接看門（導覽被取消時解鎖）
+static int s_voice_handoff_ticks = 0;
 
 static void OpenPanel();
 static void SubmitTextAsk(const std::string& question);  // S12：重送鈕回呼用
@@ -66,6 +72,15 @@ static void SubmitVoiceAsk();                            // S12：重送鈕回�
 static void BackToQuestionPage();  // 答案頁關閉／返回：回問題頁（定義在 OpenPanel 後）
 static void DeleteKeyboardLayer();  // 第 7 項：刪鍵盤全屏層（定義在 AttachPanelDeleteGuard 後）
 static void CloseTranslateLangCard();  // 翻譯選單收起（定義在翻譯選單段）
+static void ShowAskError(const char* text);  // S12：交接看門失敗解鎖用（定義在 SetBusy 後）
+
+static void StopVoiceHandoffWatchdog() {
+    if (s_voice_handoff_timer != nullptr) {
+        lv_timer_delete(s_voice_handoff_timer);
+        s_voice_handoff_timer = nullptr;
+    }
+    s_voice_handoff_ticks = 0;
+}
 
 static void StopPoll() {
     if (s_poll_timer != nullptr) {
@@ -78,7 +93,15 @@ static void StopPoll() {
 // restore_selection：S4 關閉回閱讀頁恢復進問 AI 前的選取（文字
 // 路徑）。語音成功轉對話介面傳 false——選取暫存保留，等回書
 // 重開完成再恢復；離開閱讀器亦傳 false（暫存另行丟棄）。
-static void ClosePanel(bool restore_selection = true) {
+static void ClosePanel(bool restore_selection = true, bool force_handoff = false) {
+    // 語音交接中不拆面板：傳輸中畫面保留到對話介面就緒直接交接，
+    // 中間不畫閱讀頁（比照升級交接 overlay 原則）。一般關閉／返回
+    // 在此期間忽略；導覽真正執行前的離開清理以 force_handoff 強制。
+    if (s_voice_handoff_pending && !force_handoff) {
+        return;
+    }
+    s_voice_handoff_pending = false;
+    StopVoiceHandoffWatchdog();
     s_busy = false;
     StopPoll();
     // S6：面板程式關閉（離開閱讀器等）時取消附加／取代確認框，
@@ -94,7 +117,7 @@ static void ClosePanel(bool restore_selection = true) {
         lv_obj_delete(s_panel);
     }
     s_panel = s_keyboard_layer = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn =
-        s_quick_row = s_lang_card = s_save_note_btn = s_progress_label = s_resend_btn = nullptr;
+        s_quick_row = s_lang_card = s_save_note_btn = s_progress_label = s_resend_btn = s_close_btn = nullptr;
     for (auto*& btn : s_busy_btns) btn = nullptr;
     s_retry.Clear();  // S12：重送狀態不跨工作階段
     s_last_error = nullptr;
@@ -133,12 +156,15 @@ bool BookReadingAiCanOpenOrToast() {
     return true;
 }
 
-void BookReadingAiClose(bool restore_selection) {
+void BookReadingAiClose(bool restore_selection, bool force_handoff) {
+    if (s_voice_handoff_pending && !force_handoff) {
+        return;  // 交接中保留傳輸中面板，見 ClosePanel
+    }
     if (s_panel == nullptr && !s_busy && s_poll_timer == nullptr) {
         CloseTranslateLangCard();  // 面板已不在但選單孤兒時一併清掉
         return;
     }
-    ClosePanel(restore_selection);
+    ClosePanel(restore_selection, force_handoff);
 }
 
 /**
@@ -154,6 +180,9 @@ static void AttachPanelDeleteGuard() {
         [](lv_event_t* event) {
             if (lv_event_get_target(event) == s_panel) {
                 s_panel = nullptr;
+                // 面板被外部刪樹：交接鎖與看門一併清，不留卡住狀態。
+                s_voice_handoff_pending = false;
+                StopVoiceHandoffWatchdog();
             }
         },
         LV_EVENT_DELETE, nullptr);
@@ -225,8 +254,10 @@ static void ClearStalePanel() {
         // 第 7 項：面板被外部刪樹時，鍵盤層是 read_scr 下的兄弟節點、不會
         // 跟著刪，須一併清掉，否則鍵盤孤兒殘留。
         DeleteKeyboardLayer();
+        s_voice_handoff_pending = false;
+        StopVoiceHandoffWatchdog();
         s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
-        s_lang_card = s_save_note_btn = s_resend_btn = nullptr;
+        s_lang_card = s_save_note_btn = s_progress_label = s_resend_btn = s_close_btn = nullptr;
         for (auto*& btn : s_busy_btns) btn = nullptr;
         s_retry.Clear();  // S12：面板被外部刪樹，重送狀態一併清
         s_last_error = nullptr;
@@ -285,7 +316,7 @@ static void OnSaveAnswerAsNote() {
             if (label != nullptr) {
                 lv_label_set_text(label, LangString_BOOK_AI_NOTE_SAVED);
             }
-            lv_obj_add_state(s_save_note_btn, LV_STATE_DISABLED);
+            BookReadingAiSetSavedNoteButtonState(s_save_note_btn);
         }
         // S7(c)：摘錄截斷也要明示，不被「已存成備註」蓋掉。
         ScreenShowToast(excerpt_truncated ? LangString_BOOK_SEL_EXCERPT_TRUNCATED_SAVED
@@ -313,9 +344,30 @@ static lv_obj_t* AiButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, 
     auto* label = lv_label_create(button);
     lv_label_set_text(label, text);
     lv_obj_center(label);
+    // 尺寸確定後依實際字型適配標籤（放得下維持原字級，過寬縮至
+    // caption），底部列標籤不再被按鈕邊框硬裁切。
+    lv_obj_add_event_cb(button, ScreenFitButtonLabelOnSize, LV_EVENT_SIZE_CHANGED, label);
     HapticAttachClick(button);
     lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, user_data);
     return button;
+}
+
+void BookReadingAiSetSavedNoteButtonState(lv_obj_t* button) {
+    if (button == nullptr || !lv_obj_is_valid(button)) {
+        return;
+    }
+    // 純文字呈現：去邊框、背景透明、半透明變灰＋禁用。電子紙上
+    // 只靠 DISABLED 半透明與可按狀態太接近，必須一眼可辨。
+    lv_obj_set_style_border_width(button, 0, 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_opa(button, LV_OPA_50, LV_STATE_DISABLED);
+    lv_obj_add_state(button, LV_STATE_DISABLED);
+    auto* label = lv_obj_get_child(button, 0);
+    if (label != nullptr && lv_obj_get_content_width(button) > 0) {
+        ScreenFitLabel(label, lv_obj_get_content_width(button), lv_obj_get_content_height(button));
+        lv_obj_center(label);
+    }
+    lv_obj_invalidate(button);
 }
 
 /**
@@ -357,34 +409,50 @@ void BookReadingAiUpdateProgressLabel(lv_obj_t* progress, lv_obj_t* scroll) {
     }
 }
 
-// 第 5 項：按捲動邊界更新答案頁〔上一頁〕／〔下一頁〕可用狀態。
-// can_prev ＝ 頂端還有內容（scroll_top > 0）；can_next ＝ 底端還有內容
-// （scroll_bottom > 0）；兩者皆為 0 即只有一頁，兩顆全灰。判據與
-// settings_common.cc 的無捲動檢查（scroll_top + scroll_bottom <= 0）同款。
-// 變灰用 LV_STATE_DISABLED＋LV_OPA_50（SetAskAgainEnabled 同款）。
-static void UpdateAnswerNavButtons() {
-    if (s_scroll == nullptr || !lv_obj_is_valid(s_scroll)) {
+static void SetAnswerNavButtonState(lv_obj_t* button, bool enabled) {
+    if (button == nullptr || !lv_obj_is_valid(button)) {
         return;
     }
-    const bool can_prev = lv_obj_get_scroll_top(s_scroll) > 0;
-    const bool can_next = lv_obj_get_scroll_bottom(s_scroll) > 0;
-    if (s_prev_btn != nullptr && lv_obj_is_valid(s_prev_btn)) {
-        if (can_prev) {
-            lv_obj_remove_state(s_prev_btn, LV_STATE_DISABLED);
-        } else {
-            lv_obj_add_state(s_prev_btn, LV_STATE_DISABLED);
+    lv_obj_set_style_opa(button, LV_OPA_50, LV_STATE_DISABLED);
+    if (enabled) {
+        lv_obj_remove_state(button, LV_STATE_DISABLED);
+    } else {
+        lv_obj_add_state(button, LV_STATE_DISABLED);
+    }
+}
+
+// 答案翻頁鈕共用更新：can_prev ＝ 頂端還有內容（scroll_top > 0）；
+// can_next ＝ 底端還有內容（scroll_bottom > 0）；兩者皆為 0 即只有
+// 一頁，隱藏兩顆翻頁鈕。判據與 settings_common.cc 的無捲動檢查
+// （scroll_top + scroll_bottom <= 0）同款，狀態計算走純函式
+// BookComputeAnswerNavState（主機可測）。
+void BookReadingAiUpdateAnswerNavButtons(lv_obj_t* prev, lv_obj_t* next, lv_obj_t* progress, lv_obj_t* scroll) {
+    if (scroll == nullptr || !lv_obj_is_valid(scroll)) {
+        return;
+    }
+    const BookAnswerNavState nav =
+        BookComputeAnswerNavState(lv_obj_get_scroll_top(scroll), lv_obj_get_scroll_bottom(scroll));
+    // 單頁隱藏整個翻頁列：面板 flex 讓答案捲動區擴高，底部動作列
+    // 仍釘底不跳位；翻頁列與動作列分列後，存成備註／回問題頁有
+    // 足夠寬度，標籤不裁切（舊版四鈕同列每顆僅約 109px）。
+    if (prev != nullptr && lv_obj_is_valid(prev)) {
+        if (auto* nav_row = lv_obj_get_parent(prev); nav_row != nullptr) {
+            if (nav.show) {
+                lv_obj_clear_flag(nav_row, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_add_flag(nav_row, LV_OBJ_FLAG_HIDDEN);
+            }
         }
     }
-    if (s_next_btn != nullptr && lv_obj_is_valid(s_next_btn)) {
-        if (can_next) {
-            lv_obj_remove_state(s_next_btn, LV_STATE_DISABLED);
-        } else {
-            lv_obj_add_state(s_next_btn, LV_STATE_DISABLED);
-        }
-    }
+    SetAnswerNavButtonState(prev, nav.can_prev);
+    SetAnswerNavButtonState(next, nav.can_next);
     // R16＋S13：進度指示（估算，標「約」）；捲到底 current=total、
     // 單頁不顯示（BookComputePageProgress，固定寬標籤見 AddProgressLabel）。
-    BookReadingAiUpdateProgressLabel(s_progress_label, s_scroll);
+    BookReadingAiUpdateProgressLabel(progress, scroll);
+}
+
+static void UpdateAnswerNavButtons() {
+    BookReadingAiUpdateAnswerNavButtons(s_prev_btn, s_next_btn, s_progress_label, s_scroll);
 }
 
 /**
@@ -529,6 +597,51 @@ static void ShowAskError(const char* text) {
     ScreenShowToast(text);
 }
 
+// 語音交接鎖定：傳輸中面板保留，關閉鈕與輸入框禁用（快捷／送出／
+// 語音問已由 SetBusy 變灰守門），避免交接空檔拆面板閃回閱讀頁。
+static void SetVoiceHandoffLocked(bool locked) {
+    if (s_close_btn != nullptr && lv_obj_is_valid(s_close_btn)) {
+        lv_obj_set_style_opa(s_close_btn, LV_OPA_50, LV_STATE_DISABLED);
+        if (locked) {
+            lv_obj_add_state(s_close_btn, LV_STATE_DISABLED);
+        } else {
+            lv_obj_remove_state(s_close_btn, LV_STATE_DISABLED);
+        }
+    }
+    if (s_textarea != nullptr && lv_obj_is_valid(s_textarea)) {
+        if (locked) {
+            lv_obj_add_state(s_textarea, LV_STATE_DISABLED);
+        } else {
+            lv_obj_remove_state(s_textarea, LV_STATE_DISABLED);
+        }
+    }
+}
+
+// 交接看門：導覽正常執行時離開清理會強制關面板並停看門；若導覽被
+// 取消（待機狀態改變、來源畫面已換等）或長時間未執行，逾時解鎖回
+// 問題頁並取消待處理導覽，不留卡住的傳輸中畫面。
+static void OnVoiceHandoffWatchdog(lv_timer_t*) {
+    if (!s_voice_handoff_pending) {
+        StopVoiceHandoffWatchdog();
+        return;
+    }
+    if (s_panel == nullptr || !lv_obj_is_valid(s_panel) || ConversationPresentation::IsActive()) {
+        s_voice_handoff_pending = false;
+        StopVoiceHandoffWatchdog();
+        return;
+    }
+    if (++s_voice_handoff_ticks < 40) {  // 40 × 500ms ＝ 20 秒
+        return;
+    }
+    ESP_LOGW(TAG, "voice handoff timeout, unlocking question panel");
+    s_voice_handoff_pending = false;
+    StopVoiceHandoffWatchdog();
+    ScreenCommon_CancelPendingNavigation();
+    BridgeReset();
+    SetVoiceHandoffLocked(false);
+    ShowAskError(LangString_BOOK_AI_OFFLINE);
+}
+
 static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     if (s_panel == nullptr || !lv_obj_is_valid(s_panel)) {
         return;
@@ -539,16 +652,40 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
             ShowAskError(request ? ErrorText(request->error) : LangString_BOOK_AI_OFFLINE);
             return;
         }
+        if (ConversationPresentation::IsActive()) {
+            // 對話介面已在前台（異常競態）：不接手、不導覽，留在問題頁。
+            ShowAskError(LangString_BOOK_AI_OFFLINE);
+            return;
+        }
         s_retry.MarkSucceeded();
-        SetBusy(false, "");
-        // 上下文已暫存：關閉問答頁，沿用長按 AI 鍵的現成路徑開語音會話。
-        // D4 接手點（89.36）：ClosePanel() 會清 s_sel_range，必須先把選取
+        // D4 接手點（89.36）：離開清理會清 s_sel_range，必須先把選取
         // 拷貝進 BridgeContext，否則語音問答的〔存成備註〕永遠拿不到範圍。
         BridgeCaptureFromReadingAi(s_sel_range, s_has_sel_range, s_scope_text, s_book_title, s_person_id);
-        // S4：語音路徑不即時恢復選取——人要進對話介面，選取暫存保留，
-        // 回書（關覆蓋頁／返回鍵標記＋閱讀器重開完成）時再恢復。
-        ClosePanel(false);
-        RequestOpenAssistantFromReader();
+        // 交接不閃回閱讀頁（Abel 實機回報）：舊路徑先 ClosePanel()
+        // 拆面板並排閱讀頁重繪，再經 urgent 佇列開對話介面，中間
+        // commit 出閱讀頁。改為保留傳輸中面板＋鍵盤（全屏覆蓋）並
+        // 鎖定操作，同步請求導覽；導覽延後執行期間面板不拆、不畫
+        // 閱讀頁，真正執行時離開清理與對話建屏在同一呼叫堆疊完成，
+        // 直接交接。選取／整頁／備註編輯器三入口皆匯入此處。
+        s_voice_handoff_pending = true;
+        s_voice_handoff_ticks = 0;
+        s_voice_handoff_timer = lv_timer_create(OnVoiceHandoffWatchdog, 500, nullptr);
+        if (s_voice_handoff_timer == nullptr) {
+            s_voice_handoff_pending = false;
+            BridgeReset();
+            ShowAskError(LangString_BOOK_AI_OFFLINE);
+            return;
+        }
+        SetBusy(true, LangString_BOOK_AI_SENDING);
+        SetVoiceHandoffLocked(true);
+        if (!OpenAssistantFromReaderAsync(nullptr) && s_panel != nullptr && lv_obj_is_valid(s_panel)) {
+            // 導覽未被接納（對話已在前台的競態）：解鎖留問題頁。
+            s_voice_handoff_pending = false;
+            StopVoiceHandoffWatchdog();
+            BridgeReset();
+            SetVoiceHandoffLocked(false);
+            ShowAskError(LangString_BOOK_AI_OFFLINE);
+        }
         return;
     }
     if (!ok) {
@@ -572,7 +709,7 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
         lv_obj_delete(s_panel);
     }
     s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
-        s_lang_card = s_save_note_btn = s_resend_btn = nullptr;
+        s_lang_card = s_save_note_btn = s_progress_label = s_resend_btn = s_close_btn = nullptr;
         for (auto*& btn : s_busy_btns) btn = nullptr;
     s_on_answer_page = true;
     auto& st = Book_State();
@@ -639,22 +776,27 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     lv_obj_set_style_text_line_space(label, UiSy(6), 0);
     // 第 5 項：捲動即更新翻頁鈕狀態（手勢／硬體鍵捲動也走這裡）。
     lv_obj_add_event_cb(scroll, [](lv_event_t*) { UpdateAnswerNavButtons(); }, LV_EVENT_SCROLL, nullptr);
-    auto* row = lv_obj_create(panel);
-    lv_obj_remove_style_all(row);
-    lv_obj_set_width(row, lv_pct(100));
-    lv_obj_set_height(row, UiSy(52));
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(row, UiSx(8), 0);
+    // 底部兩列（比照語音覆蓋頁）：翻頁列＋動作列。舊版四鈕＋進度
+    // 同列，470 上每顆僅約 109px，「存成備註／回問題頁」120px、
+    // 「已存成備註」150px 標籤被裁切（Abel 實機回報）；分列後翻頁
+    // 鈕約 229px、動作鈕約 311px，標籤完整顯示。單頁隱藏翻頁列，
+    // 捲動區擴高、動作列釘底不跳位。
+    auto* nav_row = lv_obj_create(panel);
+    lv_obj_remove_style_all(nav_row);
+    lv_obj_set_width(nav_row, lv_pct(100));
+    lv_obj_set_height(nav_row, UiSy(52));
+    lv_obj_set_flex_flow(nav_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(nav_row, UiSx(8), 0);
     // 第 5 項：翻頁改有界捲動——lv_obj_scroll_by() 不 clamp，單頁答案點
     // 下一頁會把內容整個移出視口（空頁）；lv_obj_scroll_by_bounded()  clamp
     // 在 scroll_max 內，翻不出空頁。翻完更新按鈕狀態。
-    auto* prev = AiButton(row, LangString_BOOK_AI_PREV, [](lv_event_t*) {
+    auto* prev = AiButton(nav_row, LangString_BOOK_AI_PREV, [](lv_event_t*) {
         if (s_scroll != nullptr && lv_obj_is_valid(s_scroll)) {
             lv_obj_scroll_by_bounded(s_scroll, 0, lv_obj_get_height(s_scroll) - (UiFont()->line_height + UiSy(6)), LV_ANIM_OFF);  // R16 保留一行重疊
             UpdateAnswerNavButtons();
         }
     });
-    auto* next = AiButton(row, LangString_BOOK_AI_NEXT, [](lv_event_t*) {
+    auto* next = AiButton(nav_row, LangString_BOOK_AI_NEXT, [](lv_event_t*) {
         if (s_scroll != nullptr && lv_obj_is_valid(s_scroll)) {
             lv_obj_scroll_by_bounded(s_scroll, 0, -(lv_obj_get_height(s_scroll) - (UiFont()->line_height + UiSy(6))), LV_ANIM_OFF);
             UpdateAnswerNavButtons();
@@ -662,18 +804,26 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     });
     s_prev_btn = prev;
     s_next_btn = next;
-    // R16＋S13：進度標籤置於上一頁／下一頁之間（固定寬，建頁後由
-    // UpdateAnswerNavButtons 填字；單頁不顯示文字）。
-    // 注意 flex 順序：標籤在 save/close 之前建立，視覺上位於翻頁鈕之後。
-    s_progress_label = BookReadingAiAddProgressLabel(row);
+    // R16＋S13：進度標籤固定寬，建頁後由 UpdateAnswerNavButtons
+    // 填字；單頁整個翻頁列隱藏，進度一併不顯示。
+    s_progress_label = BookReadingAiAddProgressLabel(nav_row);
+    lv_obj_set_flex_grow(prev, 1);
+    lv_obj_set_flex_grow(next, 1);
+    auto* action_row = lv_obj_create(panel);
+    lv_obj_remove_style_all(action_row);
+    lv_obj_set_width(action_row, lv_pct(100));
+    lv_obj_set_height(action_row, UiSy(52));
+    lv_obj_set_flex_flow(action_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(action_row, UiSx(8), 0);
     // P3：選區問答才有〔存成備註〕（整頁問答沒有固定選取範圍可寫回）。
     lv_obj_t* save_note = nullptr;
     if (s_has_sel_range) {
         const bool already_saved = !s_saved_answer.empty() && s_saved_answer == s_last_answer;
-        save_note = AiButton(row, already_saved ? LangString_BOOK_AI_NOTE_SAVED : LangString_BOOK_AI_SAVE_NOTE,
+        save_note = AiButton(action_row,
+                             already_saved ? LangString_BOOK_AI_NOTE_SAVED : LangString_BOOK_AI_SAVE_NOTE,
                              [](lv_event_t*) { OnSaveAnswerAsNote(); });
         if (already_saved) {
-            lv_obj_add_state(save_note, LV_STATE_DISABLED);  // R6：同答案已存
+            BookReadingAiSetSavedNoteButtonState(save_note);  // R6：同答案已存，純文字呈現
         }
         s_save_note_btn = save_note;
         lv_obj_set_flex_grow(save_note, 1);
@@ -681,11 +831,10 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     // 關閉分層：答案頁〔關閉〕回問題頁（選取原文／快捷列／自訂問題
     // 都還在，可馬上再問）；問題頁〔關閉〕才離開面板。返回鍵同分層
     // （BookReadingAiHandleBackKey），兩者行為一致。
-    auto* close = AiButton(row, LangString_BOOK_AI_BACK_QUESTION, [](lv_event_t*) { BackToQuestionPage(); });  // R5：標籤對齊分層行為
-    lv_obj_set_flex_grow(prev, 1);
-    lv_obj_set_flex_grow(next, 1);
+    auto* close =
+        AiButton(action_row, LangString_BOOK_AI_BACK_QUESTION, [](lv_event_t*) { BackToQuestionPage(); });  // R5
     lv_obj_set_flex_grow(close, 1);
-    // 第 5 項：建頁即上漆一次翻頁鈕狀態——單頁答案開頁即兩顆全灰。
+    // 第 5 項：建頁即上漆一次翻頁鈕狀態——單頁答案開頁即隱藏兩顆翻頁鈕。
     // 先強制排版，否則 flex 尚未算出捲動區尺寸、scroll_bottom 讀到 0，
     // 多頁答案也會被誤判為單頁。
     lv_obj_update_layout(panel);
@@ -763,6 +912,9 @@ bool BookReadingAiOnAnswerPage() {
 }
 
 bool BookReadingAiHandleBackKey() {
+    if (s_voice_handoff_pending) {
+        return true;  // 交接中吃掉返回鍵，保留傳輸中面板等對話介面
+    }
     // 關閉分層（與〔關閉〕鈕一致）：翻譯選單開著先關選單；答案頁
     // 先回問題頁；問題頁才由呼叫端關面板離開（一般入口回閱讀畫面，
     // 備註編輯器入口回編輯器）。S6：確認框在更上層，由 UiModal／
@@ -1212,6 +1364,7 @@ static void OpenPanel() {
     auto* send = AiButton(action_row, LangString_BOOK_AI_SEND, [](lv_event_t*) { OnCustomQuestion(); });
     auto* voice = AiButton(action_row, LangString_BOOK_AI_VOICE_ASK, [](lv_event_t*) { SubmitVoiceAsk(); });
     auto* close = AiButton(action_row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { ClosePanel(); });
+    s_close_btn = close;
     lv_obj_set_flex_grow(send, 1);
     lv_obj_set_flex_grow(voice, 1);
     lv_obj_set_flex_grow(close, 1);
@@ -1254,7 +1407,7 @@ static void BackToQuestionPage() {
     }
     lv_obj_delete(s_panel);
     s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
-        s_lang_card = s_save_note_btn = s_resend_btn = nullptr;
+        s_lang_card = s_save_note_btn = s_progress_label = s_resend_btn = s_close_btn = nullptr;
         for (auto*& btn : s_busy_btns) btn = nullptr;
     s_last_answer.clear();
     OpenPanel();  // 內部標記 s_on_answer_page=false 並還原自訂問題

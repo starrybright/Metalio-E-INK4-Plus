@@ -26,7 +26,7 @@
 // C 混合橋接第 1 項（voice-c-bridge-lifecycle-design.md）：
 //  - D1：答案覆蓋頁掛在對話畫面 scr 之下（與閱讀頁 s_panel 不同棵樹）。
 //  - D4：BridgeContext 持有選取拷貝；接手點在 ApplyAskResult(voice) 成功
-//    分支、ClosePanel() 之前（book_reading_ai.cc）。
+//    分支、交接導覽之前（book_reading_ai.cc；面板保留到對話介面就緒）。
 //  - D5：答案快照拷貝自 flow（點〔看全文〕時一次快照，不引用）。
 //  - D2/D3：覆蓋頁專屬 1 秒看門計時器（隨面板生死，不常駐）。
 // 看守二（本檔後補，設計 §3.2）：ConversationController::SetSessionEndedCallback
@@ -131,32 +131,11 @@ static void SetAskAgainEnabled(bool enabled) {
     }
 }
 
-// 第 5 項：按捲動邊界更新覆蓋頁〔上一頁〕／〔下一頁〕可用狀態（SetAskAgainEnabled
-// 同款寫法）。can_prev ＝ 頂端還有內容（scroll_top > 0）；can_next ＝ 底端
-// 還有內容（scroll_bottom > 0）；兩者皆為 0 即只有一頁，兩顆全灰。
+// 與文字答案頁共用翻頁鈕／進度更新：單頁隱藏整個翻頁列、動作列
+// 釘底不跳位，多頁捲到邊界的一側變灰，兩處行為不分岔。
 static void UpdateOverlayNavButtons() {
-    if (s_overlay_scroll == nullptr || !lv_obj_is_valid(s_overlay_scroll)) {
-        return;
-    }
-    const bool can_prev = lv_obj_get_scroll_top(s_overlay_scroll) > 0;
-    const bool can_next = lv_obj_get_scroll_bottom(s_overlay_scroll) > 0;
-    if (s_overlay_prev_btn != nullptr && lv_obj_is_valid(s_overlay_prev_btn)) {
-        if (can_prev) {
-            lv_obj_remove_state(s_overlay_prev_btn, LV_STATE_DISABLED);
-        } else {
-            lv_obj_add_state(s_overlay_prev_btn, LV_STATE_DISABLED);
-        }
-    }
-    if (s_overlay_next_btn != nullptr && lv_obj_is_valid(s_overlay_next_btn)) {
-        if (can_next) {
-            lv_obj_remove_state(s_overlay_next_btn, LV_STATE_DISABLED);
-        } else {
-            lv_obj_add_state(s_overlay_next_btn, LV_STATE_DISABLED);
-        }
-    }
-    // S13：與文字答案頁共用進度計算／標籤（捲到底 current=total、
-    // 單頁不顯示、固定寬），兩處行為不分岔。
-    BookReadingAiUpdateProgressLabel(s_overlay_progress_label, s_overlay_scroll);
+    BookReadingAiUpdateAnswerNavButtons(s_overlay_prev_btn, s_overlay_next_btn, s_overlay_progress_label,
+                                        s_overlay_scroll);
 }
 
 // 第 3 項：更新會話狀態行＋〔回對話追問〕可用狀態，回傳本 tick 的權威狀態。
@@ -439,6 +418,9 @@ static lv_obj_t* BridgeButton(lv_obj_t* parent, const char* text, lv_event_cb_t 
     auto* label = lv_label_create(button);
     lv_label_set_text(label, text);
     lv_obj_center(label);
+    // 尺寸確定後依實際字型適配標籤，與文字答案頁 AiButton 一致，
+    // 底部列標籤不被按鈕邊框硬裁切。
+    lv_obj_add_event_cb(button, ScreenFitButtonLabelOnSize, LV_EVENT_SIZE_CHANGED, label);
     HapticAttachClick(button);
     lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, user_data);
     return button;
@@ -495,12 +477,23 @@ static void OnSaveAnswerAsNote() {
             if (label != nullptr) {
                 lv_label_set_text(label, LangString_BOOK_AI_NOTE_SAVED);
             }
-            lv_obj_add_state(s_overlay_save_btn, LV_STATE_DISABLED);
+            BookReadingAiSetSavedNoteButtonState(s_overlay_save_btn);
         }
         // S7(c)：摘錄截斷也要明示，不被「已存成備註」蓋掉。
         ScreenShowToast(excerpt_truncated ? LangString_BOOK_SEL_EXCERPT_TRUNCATED_SAVED
                                           : LangString_BOOK_AI_NOTE_SAVED);
     });
+}
+
+// 動作列 flex 權重依標籤實際寬度分配：三鈕等寬時 397 英文
+// 「Saved as note」162px 塞不進約 144px 按鈕；依文案加權後
+// 存成備註／回對話追問分得較寬、關閉較窄，各語言皆完整顯示。
+static int BridgeActionGrow(const char* text, const char* alt_text = nullptr) {
+    lv_coord_t width = ScreenMeasureTextWidth(UiFont(), text);
+    if (alt_text != nullptr) {
+        width = std::max(width, ScreenMeasureTextWidth(UiFont(), alt_text));
+    }
+    return std::max(1, static_cast<int>(width + UiSx(24)));
 }
 
 void BridgeOverlayOpen() {
@@ -647,17 +640,19 @@ void BridgeOverlayOpen() {
             action_row, already_saved ? LangString_BOOK_AI_NOTE_SAVED : LangString_BOOK_AI_SAVE_NOTE,
             [](lv_event_t*) { OnSaveAnswerAsNote(); });
         if (already_saved) {
-            lv_obj_add_state(save_note, LV_STATE_DISABLED);
+            BookReadingAiSetSavedNoteButtonState(save_note);
         }
         s_overlay_save_btn = save_note;
-        lv_obj_set_flex_grow(save_note, 1);
+        // 權重以較寬的已存標籤為準，存完改字也不裁切。
+        lv_obj_set_flex_grow(save_note,
+                             BridgeActionGrow(LangString_BOOK_AI_SAVE_NOTE, LangString_BOOK_AI_NOTE_SAVED));
     }
     auto* ask_again =
         BridgeButton(action_row, LangString_BOOK_AI_ASK_AGAIN, [](lv_event_t*) { OnAskAgain(); });
     s_overlay_ask_again_btn = ask_again;
     auto* close = BridgeButton(action_row, LangString_BOOK_AI_CLOSE, [](lv_event_t*) { BridgeCloseOverlay(); });
-    lv_obj_set_flex_grow(ask_again, 1);
-    lv_obj_set_flex_grow(close, 1);
+    lv_obj_set_flex_grow(ask_again, BridgeActionGrow(LangString_BOOK_AI_ASK_AGAIN));
+    lv_obj_set_flex_grow(close, BridgeActionGrow(LangString_BOOK_AI_CLOSE));
 
     // 第 3 項：開頁先上漆一次狀態行＋〔回對話追問〕可用狀態（S6 開頁即變灰），
     // 再決定是否啟動看門——會話已結束（S6）即不啟動（已無需再查）。
@@ -670,7 +665,7 @@ void BridgeOverlayOpen() {
     if (overlay_alive) {
         StartWatchdog();
     }
-    // 第 5 項：建頁即上漆一次翻頁鈕狀態——單頁答案開頁即兩顆全灰。
+    // 第 5 項：建頁即上漆一次翻頁鈕狀態——單頁答案開頁即隱藏兩顆翻頁鈕。
     // 先強制排版，否則 flex 尚未算出捲動區尺寸、scroll_bottom 讀到 0，
     // 多頁答案也會被誤判為單頁。
     lv_obj_update_layout(panel);
