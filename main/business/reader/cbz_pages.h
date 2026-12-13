@@ -40,8 +40,13 @@ inline bool IsPageImageEntry(const std::string& name) {
     }
     const size_t slash = lower.find_last_of('/');
     const std::string base = slash == std::string::npos ? lower : lower.substr(slash + 1);
+    // cover.jpg is the server pack's duplicate of page 1 (for cover
+    // extraction), not an extra page; in ordinary CBZ it likewise denotes
+    // the cover rather than an inner page. Matched on the basename at any
+    // depth, like manifest.json above. Only the exact name is excluded:
+    // cover.jpeg/png remain pages (they are usually the actual first page).
     if (base.empty() || base[0] == '.' || base == "comicinfo.xml" || base == "thumbs.db" ||
-        base == "desktop.ini" || base == "manifest.json") {
+        base == "desktop.ini" || base == "manifest.json" || base == "cover.jpg") {
         return false;
     }
     const std::string ext = ExtensionOf(lower);

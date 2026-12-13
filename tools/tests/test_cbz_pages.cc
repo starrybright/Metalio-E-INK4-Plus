@@ -18,7 +18,8 @@ int main() {
     using namespace cbz_pages;
     auto pages = SelectPages({"10.jpg", "2.jpg", "1.jpg", "ComicInfo.xml", "__MACOSX/._1.jpg",
                               ".DS_Store", "manifest.json", "notes.txt", "sub/3.PNG", "sub/20.webp",
-                              "cover.jpeg", "Thumbs.db", "x/.hidden.jpg"});
+                              "cover.jpeg", "cover.jpg", "sub/Cover.JPG", "Thumbs.db",
+                              "x/.hidden.jpg"});
     Check("filter count", pages.size() == 6);
     Check("natural 1<2<10", pages.size() >= 3 && pages[0] == "1.jpg" && pages[1] == "2.jpg");
     bool has10 = false, has_webp = false;
@@ -40,6 +41,15 @@ int main() {
     auto m3 = ParseManifest(R"({"title":"x"})");
     Check("manifest none", !m3.has_direction && m3.page_count == 0);
     Check("empty select", SelectPages({"a.txt", "ComicInfo.xml"}).empty());
+    // Server-normalized pack: cover.jpg duplicates 0001.jpg, must not count
+    // as an extra page; first page (cover source) stays 0001.jpg.
+    auto pack = SelectPages({"cover.jpg", "0002.jpg", "manifest.json", "0001.jpg"});
+    Check("server pack cover excluded", pack.size() == 2 && pack[0] == "0001.jpg" &&
+                                            pack[1] == "0002.jpg");
+    Check("cover.jpg any depth/case", !IsPageImageEntry("cover.jpg") &&
+                                          !IsPageImageEntry("book/COVER.JPG") &&
+                                          IsPageImageEntry("cover.jpeg") &&
+                                          IsPageImageEntry("mycover.jpg"));
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail;
 }
