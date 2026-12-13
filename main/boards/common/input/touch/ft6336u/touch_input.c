@@ -493,6 +493,8 @@ void touch_input_discard_pending(void) {
     portEXIT_CRITICAL(&s_mux);
 }
 
+// 觸控診斷（恢復）：上游 v2.0.90 刪除 touch_input_ok/touch_input_stats，
+// 我方觸控測試頁 raw 讀數仍用，下次合併 upstream 勿誤刪。
 bool touch_input_ok(void) {
     return s_ok;
 }

@@ -1,4 +1,8 @@
 #pragma once
+// zh-TW fork 形狀：本檔保留四服務商（0 百問／1 小智／2 網易／3 小智自架），
+// 含人員記憶與 xz/sh 位址推導，未吸收上游 v2.0.90 刪小智後的二分重構
+// （ChatCloudIsYunxin 二分判斷＋SubmitSettings 統一請求）。下次合併 upstream
+// 時以本檔形狀為準，人工逐項吸收上游語意變更，勿整檔取上游版。
 #include <atomic>
 #include <memory>
 #include <string>

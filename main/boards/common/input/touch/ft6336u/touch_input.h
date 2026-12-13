@@ -17,6 +17,7 @@ typedef struct {
     uint32_t context; // 与该次按压对应的早震状态
 } touch_input_point_t;
 
+// 觸控診斷（恢復）：上游 v2.0.90 刪除，我方觸控測試頁 raw 讀數仍用，合併時保留。
 typedef struct {
     bool ok;
     uint32_t samples, read_errors, irqs;
