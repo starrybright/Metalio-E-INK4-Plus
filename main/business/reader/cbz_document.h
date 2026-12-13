@@ -1,0 +1,56 @@
+#pragma once
+
+#include <atomic>
+#include <string>
+#include <vector>
+#include "cbz_pages.h"
+#include "reader_types.h"
+#include "zip_reader.h"
+
+// CBZ (zip of page images) document. One page = one chapter with a single
+// kImage block, feeding the existing page-images pipeline.
+class CbzDocument {
+public:
+    bool Open(const char* path);
+    void Close();
+    bool IsOpen() const {
+        return zip_.IsOpen();
+    }
+    void DetachSd() {
+        zip_.DetachFile();
+    }
+    bool ReattachSd() {
+        return zip_.ReattachFile();
+    }
+    const std::string& Path() const {
+        return path_;
+    }
+    const std::string& Title() const {
+        return title_;
+    }
+    int PageCount() const {
+        return static_cast<int>(pages_.size());
+    }
+    // manifest.json direction; false when absent (default left-to-right).
+    bool ManifestRightToLeft() const {
+        return manifest_.has_direction && manifest_.right_to_left;
+    }
+    // Emits exactly one kImage block (href = entry name). Never decodes:
+    // structure scan and neighbor prefetch call this for every page.
+    bool StreamChapterBlocks(int page_index, const ContentBlockSink& sink);
+    bool DecodeItemImageToL8(const char* href, int max_w, int max_h, RasterImage& out,
+                             const std::atomic<bool>* abort = nullptr);
+    bool DecodeCoverImageToL8(int max_w, int max_h, RasterImage& out,
+                              const std::atomic<bool>* abort = nullptr);
+    BookReadError Error() const {
+        return error_;
+    }
+
+private:
+    BookReadError error_ = BookReadError::kInvalidData;
+    ZipReader zip_;
+    std::string path_;
+    std::string title_;
+    std::vector<std::string> pages_;
+    cbz_pages::Manifest manifest_;
+};

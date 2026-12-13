@@ -13,6 +13,7 @@
 #include "book_bookmarks.h"
 #include "book_disk_cache.h"
 #include "book_toc.h"
+#include "cbz_document.h"
 #include "ebook_document.h"
 #include "epub_document.h"
 #include "reader_types.h"
@@ -233,6 +234,17 @@ public:
      * @note 仅由串行图片工作任务调用；调用期间会话关闭和 SD 卸载必须等待任务结束。
      */
     EpubDocument* AcquirePageImageEpub();
+
+    /** @brief 按需建立並複用會話專用的 CBZ 圖片讀取物件，失敗回空指標 */
+    CbzDocument* AcquirePageImageCbz();
+
+    /** @brief 頁面圖翻頁方向：true=右到左（manifest 預設、每書切換記憶） */
+    bool RightToLeft() const {
+        return page_images_mode_ && right_to_left_;
+    }
+
+    /** @brief 切換本書翻頁方向並寫入 per-book 記錄（.pdir） */
+    void SetRightToLeft(bool rtl);
 
     /** @brief 按资源路径和目标框匹配页图缓存，命中后拷贝到 out，不读盘 */
     bool TryCopyCachedPageImage(const std::string& href, int max_w, int max_h, RasterImage& out) const;
@@ -466,6 +478,7 @@ private:
     bool OpenTxt(const char* path, size_t known_size, const PosFileData& position);
     bool OpenEpub(const char* path);
     bool OpenEbook(const char* path);
+    bool OpenCbz(const char* path);
     bool PaginateChapter(int chapter, BookPageStore& built, uint32_t generation, const LayoutAnchor* preview = nullptr,
                          const std::atomic<bool>* cancelled = nullptr) const;
     struct ReadingChapter {
@@ -556,6 +569,9 @@ private:
     std::unique_ptr<EpubDocument> epub_;
     std::unique_ptr<EpubDocument> page_image_epub_; // 图片任务独占，跨批次复用索引和文件句柄
     std::unique_ptr<EbookDocument> ebook_;
+    std::unique_ptr<CbzDocument> cbz_;
+    std::unique_ptr<CbzDocument> page_image_cbz_;  // 圖片任務獨占，跨批次複用索引
+    bool right_to_left_ = false;
     // .ebook 可见章 → 文件章下标（跳过空章）
     std::vector<int> ebook_spine_;
     bool page_images_mode_ = false;

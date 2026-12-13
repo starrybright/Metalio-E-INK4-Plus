@@ -1540,6 +1540,12 @@ void BookSession::DetachSdHandles() {
     if (ebook_) {
         ebook_->DetachSd();
     }
+    if (cbz_) {
+        cbz_->DetachSd();
+    }
+    if (page_image_cbz_) {
+        page_image_cbz_->DetachSd();
+    }
 }
 
 bool BookSession::ReattachSdHandles() {
@@ -1557,6 +1563,10 @@ bool BookSession::ReattachSdHandles() {
     }
     if (ebook_ != nullptr && !ebook_->ReattachSd()) {
         ESP_LOGW(TAG, "reattach ebook fail");
+        ok = false;
+    }
+    if (cbz_ != nullptr && !cbz_->ReattachSd()) {
+        ESP_LOGW(TAG, "reattach cbz fail");
         ok = false;
     }
     return ok;
@@ -1594,6 +1604,12 @@ void BookSession::Close() {
         ebook_->Close();
         ebook_.reset();
     }
+    page_image_cbz_.reset();
+    if (cbz_) {
+        cbz_->Close();
+        cbz_.reset();
+    }
+    right_to_left_ = false;
     ebook_spine_.clear();
     page_images_mode_ = false;
     ClearTxtIndex();
@@ -1849,6 +1865,8 @@ bool BookSession::OpenImpl(const BookInfo& info) {
         ok = OpenEpub(info.path.c_str());
     } else if (info.format == BookFormat::kEbook) {
         ok = OpenEbook(info.path.c_str());
+    } else if (info.format == BookFormat::kCbz) {
+        ok = OpenCbz(info.path.c_str());
     } else {
         error_ = BookReadError::kUnsupported;
         ESP_LOGE(TAG, "book open failed stage=format");
@@ -2151,6 +2169,65 @@ bool BookSession::OpenEbook(const char* path) {
     return true;
 }
 
+
+bool BookSession::OpenCbz(const char* path) {
+    ReportOpenProgress(10);
+    cbz_ = std::make_unique<CbzDocument>();
+    if (!cbz_->Open(path)) {
+        error_ = cbz_->Error();
+        cbz_.reset();
+        return false;
+    }
+    ReportOpenProgress(40);
+    if (!cbz_->Title().empty()) {
+        display_title_ = cbz_->Title();
+    }
+    page_images_mode_ = true;
+    SetVerticalWriting(false);
+    SetLineSpacing(0, 0);
+    chapter_count_ = cbz_->PageCount();
+    chapter_index_ = 0;
+    // Direction: manifest default, per-book .pdir override wins.
+    right_to_left_ = cbz_->ManifestRightToLeft();
+    const std::string pdir = SdDataBookPath(path, ".pdir");
+    if (!pdir.empty()) {
+        if (FILE* fp = std::fopen(pdir.c_str(), "rb")) {
+            char buf[8] = {};
+            const size_t n = std::fread(buf, 1, sizeof(buf) - 1, fp);
+            std::fclose(fp);
+            if (n >= 3 && std::strncmp(buf, "rtl", 3) == 0) {
+                right_to_left_ = true;
+            } else if (n >= 3 && std::strncmp(buf, "ltr", 3) == 0) {
+                right_to_left_ = false;
+            }
+        }
+    }
+    ClearToc();
+    for (int i = 0; i < chapter_count_; ++i) {
+        TocEntry item;
+        char title[48];
+        std::snprintf(title, sizeof(title), LangString_BOOK_PAGE_FMT, i + 1);
+        item.title = title;
+        toc_.push_back(std::move(item));
+    }
+    return true;
+}
+
+void BookSession::SetRightToLeft(bool rtl) {
+    right_to_left_ = rtl;
+    if (info_.path.empty()) {
+        return;
+    }
+    const std::string pdir = SdDataBookPath(info_.path.c_str(), ".pdir");
+    if (pdir.empty()) {
+        return;
+    }
+    if (FILE* fp = std::fopen(pdir.c_str(), "wb")) {
+        std::fputs(rtl ? "rtl\n" : "ltr\n", fp);
+        std::fclose(fp);
+    }
+}
+
 uint32_t BookSession::StructureFingerprint() const {
     uint32_t hash = kSourcePositionVersion;
     if (info_.format != BookFormat::kTxt) {
@@ -2258,6 +2335,8 @@ bool BookSession::ResolveTocPreview(int index) {
     target.source_para_start = true;
     if (info_.format == BookFormat::kEbook) {
         target.source_chapter = ebook_spine_[index];
+    } else if (info_.format == BookFormat::kCbz) {
+        target.source_chapter = index;
     } else if (owner->epub_) {
         if (owner->epub_->Toc().empty()) {
             target.source_chapter = index;
@@ -2493,6 +2572,7 @@ bool BookSession::BuildReadingChapters(uint32_t generation) {
     const auto* owner = navigation_source_ ? navigation_source_ : this;
     auto* epub = owner->epub_.get();
     auto* ebook = owner->ebook_.get();
+    auto* cbz = owner->cbz_.get();
     const size_t chapter_capacity = std::max(toc_.size() + 1, static_cast<size_t>(chapter_count_));
     const size_t metadata_bytes = chapter_capacity * (sizeof(ReadingChapter) + sizeof(BookSourcePosition) +
                                   sizeof(int) + sizeof(uint64_t)) + (static_cast<size_t>(chapter_count_) + 1) * sizeof(uint64_t);
@@ -2630,10 +2710,12 @@ bool BookSession::BuildReadingChapters(uint32_t generation) {
                 if (StructureScanInterrupted(generation)) {
                     return false;
                 }
-                ok = epub ? epub->StreamChapterBlocks(chapter, sink, anchors) :
-                            ebook->StreamChapterBlocks(ebook_spine_[chapter], sink);
+                ok = epub ? epub->StreamChapterBlocks(chapter, sink, anchors)
+                          : ebook ? ebook->StreamChapterBlocks(ebook_spine_[chapter], sink)
+                                  : cbz && cbz->StreamChapterBlocks(chapter, sink);
                 if (!ok) {
-                    stream_error = epub ? epub->Error() : ebook->Error();
+                    stream_error = epub ? epub->Error() : ebook ? ebook->Error()
+                                         : cbz ? cbz->Error() : BookReadError::kInvalidData;
                 }
             }
             if (!ok) {
@@ -2840,6 +2922,7 @@ bool BookSession::PaginateSourceChapter(int chapter, BookPageStore& built, uint3
     const auto* owner = navigation_source_ ? navigation_source_ : this;
     auto* epub = owner->epub_.get();
     auto* ebook = owner->ebook_.get();
+    auto* cbz = owner->cbz_.get();
     if (preview_has_more) {
         *preview_has_more = false;
     }
@@ -3003,7 +3086,8 @@ bool BookSession::PaginateSourceChapter(int chapter, BookPageStore& built, uint3
                 return true;
             }
         }
-        illustration_placeholder = block.kind == ContentKind::kImage && !text_style_.inline_images;
+        illustration_placeholder =
+            block.kind == ContentKind::kImage && !text_style_.inline_images && !page_images_mode_;
         if (illustration_placeholder) {
             block.kind = ContentKind::kText;
             block.text = LangString_BOOK_ILLUSTRATION;
@@ -3285,6 +3369,8 @@ bool BookSession::PaginateSourceChapter(int chapter, BookPageStore& built, uint3
             ok = ebook->StreamChapterBlocks(ebook_spine_[chapter], sink);
         } else if (epub) {
             ok = epub->StreamChapterBlocks(chapter, sink, anchors, cancelled);
+        } else if (cbz) {
+            ok = cbz->StreamChapterBlocks(chapter, sink);
         }
         if ((page_limit_reached || range_complete) && !interrupted()) {
             ok = true;
@@ -3306,7 +3392,8 @@ bool BookSession::PaginateSourceChapter(int chapter, BookPageStore& built, uint3
     if (!built.Good()) {
         error_ = built.Error();
     } else if (!ok && error_ == BookReadError::kInvalidData) {
-        const auto doc_error = ebook ? ebook->Error() : epub->Error();
+        const auto doc_error = ebook ? ebook->Error() : epub ? epub->Error()
+                                     : cbz ? cbz->Error() : BookReadError::kInvalidData;
         if (doc_error != BookReadError::kNone) {
             error_ = doc_error;
         }
@@ -3372,6 +3459,28 @@ EpubDocument* BookSession::AcquirePageImageEpub() {
     }
     page_image_epub_ = std::move(document);
     return page_image_epub_.get();
+}
+
+
+CbzDocument* BookSession::AcquirePageImageCbz() {
+    if (!open_ || sd_handles_detached_ || info_.format != BookFormat::kCbz) {
+        return nullptr;
+    }
+    if (page_image_cbz_) {
+        if (!page_image_cbz_->ReattachSd()) {
+            page_image_cbz_.reset();
+            return nullptr;
+        }
+        return page_image_cbz_.get();
+    }
+    auto document = std::make_unique<CbzDocument>();
+    if (!document->Open(info_.path.c_str())) {
+        ESP_LOGW(TAG, "operation=page_image stage=open_cbz result=failed error=%d",
+                 static_cast<int>(document->Error()));
+        return nullptr;
+    }
+    page_image_cbz_ = std::move(document);
+    return page_image_cbz_.get();
 }
 
 bool BookSession::TryCopyCachedPageImage(const std::string& href, int max_w, int max_h, RasterImage& out) const try {

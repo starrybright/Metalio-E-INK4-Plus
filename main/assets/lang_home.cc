@@ -1338,6 +1338,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_ORIENT_PORTRAIT, "竖屏", "Port.", "直向") \
     X(BOOK_OUT_OF_MEMORY, "内存不足", "Out of memory", "記憶體不足") \
     X(BOOK_PAGE_LOAD_FAILED, "无法加载页面", "Cannot load page", "無法載入頁面") \
+    X(BOOK_PAGE_UNSUPPORTED, "此页格式不支持，请经 Drive 转换后再读", "Unsupported page format. Convert via Drive first.", "此頁格式不支援，請經 Drive 轉換後再讀") \
+    X(BOOK_PAGE_DIRECTION, "翻页方向", "Page direction", "翻頁方向") \
     X(BOOK_FONT_COMPLETE_HINT, "补全字体请查看官方说明", "Complete the font. See the official instructions.", "補齊字型請查看官方說明") \
     X(BOOK_FONT_HINT_VIEW, "查看", "View", "查看") \
     X(BOOK_FONT_HELP_TITLE, "补全官方字体", "Complete the official font", "補齊官方字型") \
@@ -1413,6 +1415,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TRANSFER_CANCELLING, "取消中", "Cancelling", "取消中") \
     X(CLOUD_DOWNLOAD, "下载", "Download", "下載") \
     X(CLOUD_DOWNLOADED, "已下载", "Downloaded", "已下載") \
+    X(CLOUD_CONVERTING, "转换中", "Converting", "轉換中") \
+    X(CLOUD_UPDATE_AVAILABLE, "有更新", "Update", "有更新") \
     X(CLOUD_PROCESSING, "处理中", "Processing", "處理中") \
     X(CLOUD_SYNCING, "同步中", "Syncing", "同步中") \
     X(CLOUD_SYNC_PENDING, "待同步", "Sync pending", "待同步") \

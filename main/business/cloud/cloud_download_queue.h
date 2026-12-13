@@ -12,11 +12,14 @@ enum class CloudDownloadState : uint8_t {
     Failed,
     Downloaded,
     SyncPending,
+    Converting,      // 伺服器轉換中，不可下載
+    UpdateAvailable, // 本機已有舊版，伺服器有新版
 };
 
 struct CloudDownloadEntry {
     CloudDownloadState state = CloudDownloadState::Waiting;
     bool saved = false; // 文件已落盘，后续重试仅补远端回执
+    bool replace_saved = false; // 已落盘但伺服器有新版，下載時覆寫而非只補回執
     std::string error; // 当前任务的失败说明
 };
 
@@ -42,6 +45,8 @@ public:
     // Drive 模式：本機已有檔案時標記為已下載；本機刪除後回到可下載狀態。
     void MarkDownloaded(size_t index);
     void MarkRemoved(size_t index);
+    void MarkConverting(size_t index, bool saved);
+    void MarkUpdateAvailable(size_t index);
 
     /** @brief 获取只由 UI 调度线程访问的条目状态 */
     const CloudDownloadEntry& Entry(size_t index) const;

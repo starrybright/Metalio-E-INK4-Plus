@@ -286,7 +286,8 @@ bool ReaderPageImagesHint() {
         return false;
     }
     const BookInfo& info = st.shelf.books[static_cast<size_t>(st.shelf.selected)];
-    return info.format == BookFormat::kEbook && EbookDocument::PeekPageImages(info.path.c_str());
+    return info.format == BookFormat::kCbz ||
+           (info.format == BookFormat::kEbook && EbookDocument::PeekPageImages(info.path.c_str()));
 }
 
 void StopReadTimeCheckpointTimer() {

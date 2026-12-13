@@ -21,6 +21,8 @@ struct CloudPushResource {
     uint64_t file_size = 0;       // 文件大小
     std::string sha256;           // 校验
     std::string format;           // 格式
+    std::string status;           // converting/ready；舊項目可無（視為 ready）
+    uint64_t page_count = 0;      // 轉換包頁數（伺服器填）
 
     /** @brief 获取当前语言的文件类型标签 */
     const char* TypeLabel() const;

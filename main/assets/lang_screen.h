@@ -113,6 +113,8 @@ extern const char* LangString_ASSISTANT_AI_PREFIX;
 
 extern const char* LangString_CLOUD_DOWNLOAD;
 extern const char* LangString_CLOUD_DOWNLOADED;
+extern const char* LangString_CLOUD_CONVERTING;
+extern const char* LangString_CLOUD_UPDATE_AVAILABLE;
 extern const char* LangString_CLOUD_PROCESSING;
 extern const char* LangString_CLOUD_SYNCING;
 extern const char* LangString_CLOUD_SYNC_PENDING;

@@ -136,7 +136,10 @@ static void ObserveShake(int x, int y, int z, int64_t now) {
     if (std::abs(screen_horizontal) < threshold) {
         return;
     }
-    const int direction = screen_horizontal > 0 ? 1 : -1;
+    int direction = screen_horizontal > 0 ? 1 : -1;
+    if (Book_State().reader.session && Book_State().reader.session->RightToLeft()) {
+        direction = -direction;
+    }
     s_shake_blocked_until = now + kShakeCooldownUs;
     if (QueueReaderPageTurn(direction)) {
         PowerPolicy::GetInstance().NotifyUserActivity();

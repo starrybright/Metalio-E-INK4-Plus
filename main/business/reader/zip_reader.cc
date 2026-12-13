@@ -126,6 +126,18 @@ bool ZipReader::GetUncompressedSize(const char* name, size_t* size) {
     return true;
 }
 
+bool ZipReader::ListEntries(std::vector<std::string>& out) const {
+    out.clear();
+    if (!cd_loaded_) {
+        return false;
+    }
+    out.reserve(entries_.size());
+    for (const auto& item : entries_) {
+        out.push_back(item.first);
+    }
+    return true;
+}
+
 bool ZipReader::OpenEntryStream(const char* name) {
     error_ = BookReadError::kInvalidData;
     CloseEntryStream();

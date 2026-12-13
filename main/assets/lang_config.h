@@ -688,6 +688,8 @@ extern const char* LangString_BOOK_ORIENT_LAND_RIGHT;
 extern const char* LangString_BOOK_ORIENT_PORTRAIT;
 extern const char* LangString_BOOK_OUT_OF_MEMORY;
 extern const char* LangString_BOOK_PAGE_LOAD_FAILED;
+extern const char* LangString_BOOK_PAGE_UNSUPPORTED;
+extern const char* LangString_BOOK_PAGE_DIRECTION;
 extern const char* LangString_BOOK_PATH_INVALID;
 extern const char* LangString_BOOK_READ_DURATION;
 extern const char* LangString_BOOK_READ_FAIL;

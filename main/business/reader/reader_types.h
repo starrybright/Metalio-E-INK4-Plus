@@ -15,6 +15,7 @@ enum class BookFormat : uint8_t {
     kTxt,
     kEpub,
     kEbook,
+    kCbz,  // append only: POS/BKM/RSI store format as uint32
 };
 
 enum class ContentKind : uint8_t {
@@ -158,6 +159,8 @@ inline const char* FormatLabel(BookFormat f) {
             return "EPUB";
         case BookFormat::kEbook:
             return "EBOOK";
+        case BookFormat::kCbz:
+            return "CBZ";
         default:
             return "?";
     }

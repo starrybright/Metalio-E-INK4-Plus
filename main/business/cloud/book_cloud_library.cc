@@ -1,3 +1,4 @@
+#include <cstring>
 #include <esp_log.h>
 #include <unistd.h>
 #include "business/cloud/book_cloud_library.h"
@@ -15,16 +16,23 @@
 static constexpr const char* TAG = "BookCloud";
 
 std::string CloudBookTask::FileExtension() const {
-    if (format == "EBOOK_V1" || format == "EBOOK") {
+    if (format.empty()) {
+        return ".ebook";  // 舊清單無 format 時的相容預設
+    }
+    if (!strcasecmp(format.c_str(), "EBOOK_V1") || !strcasecmp(format.c_str(), "EBOOK")) {
         return ".ebook";
     }
-    if (format == "EPUB") {
+    if (!strcasecmp(format.c_str(), "EPUB")) {
         return ".epub";
     }
-    if (format == "TXT") {
+    if (!strcasecmp(format.c_str(), "TXT")) {
         return ".txt";
     }
-    return ".ebook";
+    // CBZ 直供與 PDF 轉換包都落盤為 .cbz（伺服器約定 format="cbz"）。
+    if (!strcasecmp(format.c_str(), "CBZ") || !strcasecmp(format.c_str(), "PDF")) {
+        return ".cbz";
+    }
+    return {};  // 明示但不認得的 format：不默默存成 .ebook
 }
 
 std::string CloudBookTask::LocalPath() const {
@@ -40,12 +48,23 @@ std::string CloudBookTask::LocalPath() const {
             file = file.substr(slash + 1);
         }
     }
+    const std::string ext = FileExtension();
     if (file.empty() || file == "." || file == "..") {
+        if (ext.empty()) {
+            return {};
+        }
         file = book_id.empty() ? "book" : book_id;
-        file.append(FileExtension());
+        file.append(ext);
+    } else if (ext == ".cbz" && file.size() > 4 &&
+               !strcasecmp(file.c_str() + file.size() - 4, ".pdf")) {
+        // PDF 原名 + 轉換包內容：副檔名正規化為 .cbz，書架才列得出。
+        file.replace(file.size() - 4, 4, ".cbz");
     } else if (DetectFormatByPath(file.c_str()) == BookFormat::kUnknown) {
+        if (ext.empty()) {
+            return {};
+        }
         // name 无已知扩展名时补上，保证书库扫描能识别
-        file.append(FileExtension());
+        file.append(ext);
     }
     if (!SdIsValidFileName(file.c_str())) {
         return {};
@@ -87,15 +106,18 @@ bool DownloadCloudBook(const CloudBookTask& task, std::string& err_out, CloudDow
         err_out = LangString_BOOK_PATH_INVALID;
         return false;
     }
-    const std::string tmp_path = final_path + ".tmp";
+    // 續傳暫存檔帶版本鍵，避免舊版 partial 與新版尾巴拼成壞檔。
+    std::string tmp_path = final_path + ".tmp";
+    if (task.sha256.size() >= 8) {
+        tmp_path = final_path + "." + task.sha256.substr(0, 8) + ".tmp";
+    }
 
     if (!DownloadHttpToFile(task.download_url.c_str(), tmp_path.c_str(),
                             task.sha256.empty() ? nullptr : task.sha256.c_str(), task.file_size, on_progress,
-                            progress_user, err_out, gate)) {
+                            progress_user, err_out, gate, nullptr, !task.sha256.empty())) {
         return false;
     }
     if (gate != nullptr && gate->IsCancelled()) {
-        unlink(tmp_path.c_str());
         err_out = LangString_BOOK_CANCELLED;
         return false;
     }
@@ -110,7 +132,8 @@ bool DownloadCloudBook(const CloudBookTask& task, std::string& err_out, CloudDow
 
     DeleteBookCoverSidecar(final_path.c_str());
     const BookFormat fmt = DetectFormatByPath(final_path.c_str());
-    if ((fmt == BookFormat::kEbook || fmt == BookFormat::kEpub) && !SaveBookCoverSidecar(final_path.c_str())) {
+    if ((fmt == BookFormat::kEbook || fmt == BookFormat::kEpub || fmt == BookFormat::kCbz) &&
+        !SaveBookCoverSidecar(final_path.c_str())) {
         ESP_LOGW(TAG, "operation=cover source=book_content result=unavailable");
     }
     // 磁盘书库已变；读侧 Ensure/首页 Load 前勿复用旧缓存

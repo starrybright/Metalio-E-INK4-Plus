@@ -25,7 +25,7 @@ bool CloudDownloadQueue::Enqueue(size_t index) {
     }
     auto& entry = entries_[index];
     if (entry.state != CloudDownloadState::Cancelled && entry.state != CloudDownloadState::Failed &&
-        entry.state != CloudDownloadState::SyncPending) {
+        entry.state != CloudDownloadState::SyncPending && entry.state != CloudDownloadState::UpdateAvailable) {
         return false;
     }
     pending_.push_back(index);
@@ -81,6 +81,9 @@ void CloudDownloadQueue::Finish(bool saved, bool acknowledged, const char* error
     }
     auto& entry = entries_[current_];
     entry.saved = entry.saved || saved;
+    if (saved) {
+        entry.replace_saved = false;
+    }
     if (entry.saved) {
         entry.state = acknowledged ? CloudDownloadState::Downloaded : CloudDownloadState::SyncPending;
     } else if (entry.state == CloudDownloadState::Cancelling) {
@@ -135,5 +138,32 @@ void CloudDownloadQueue::MarkRemoved(size_t index) {
     }
     entries_[index].saved = false;
     entries_[index].state = CloudDownloadState::Cancelled;
+    entries_[index].error.clear();
+}
+
+void CloudDownloadQueue::MarkConverting(size_t index, bool saved) {
+    if (index >= entries_.size() || static_cast<int>(index) == current_) {
+        return;
+    }
+    const auto found = std::find(pending_.begin(), pending_.end(), index);
+    if (found != pending_.end()) {
+        pending_.erase(found);
+    }
+    entries_[index].saved = saved;
+    entries_[index].state = CloudDownloadState::Converting;
+    entries_[index].error.clear();
+}
+
+void CloudDownloadQueue::MarkUpdateAvailable(size_t index) {
+    if (index >= entries_.size() || static_cast<int>(index) == current_) {
+        return;
+    }
+    const auto found = std::find(pending_.begin(), pending_.end(), index);
+    if (found != pending_.end()) {
+        pending_.erase(found);
+    }
+    entries_[index].saved = true;
+    entries_[index].replace_saved = true;
+    entries_[index].state = CloudDownloadState::UpdateAvailable;
     entries_[index].error.clear();
 }

@@ -45,6 +45,9 @@ BookFormat DetectFormatByPath(const char* path) {
     if (ext == ".ebook" || ext == ".ebo") {
         return BookFormat::kEbook;
     }
+    if (ext == ".cbz") {
+        return BookFormat::kCbz;
+    }
     return BookFormat::kUnknown;
 }
 

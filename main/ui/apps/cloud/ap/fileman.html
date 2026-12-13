@@ -822,7 +822,7 @@ function websocketUpload(job) {
   return new Promise(function (resolve, reject) {
     const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
     let compressor = null;
-    if (!/\.epub$/i.test(job.file.name)) {
+    if (!/\.(epub|cbz)$/i.test(job.file.name)) {
       try { compressor = new CompressionStream("deflate"); } catch (error) {}
     }
     const encoding = compressor ? "zlib-stream-v1" : "identity";

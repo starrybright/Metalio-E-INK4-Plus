@@ -12,6 +12,7 @@
 #include "book_library.h"
 #include "ebook_document.h"
 #include "epub_document.h"
+#include "cbz_document.h"
 #include "infra/image/image_decode.h"
 #include "reader_image_budget.h"
 #include "list_thumbnail_cache.h"
@@ -151,7 +152,7 @@ bool SaveBookCoverSidecar(const char* book_path) {
     }
 
     const BookFormat fmt = DetectFormatByPath(book_path);
-    if (fmt != BookFormat::kEbook && fmt != BookFormat::kEpub) {
+    if (fmt != BookFormat::kEbook && fmt != BookFormat::kEpub && fmt != BookFormat::kCbz) {
         return false;
     }
 
@@ -176,6 +177,21 @@ bool SaveBookCoverSidecar(const char* book_path) {
             ESP_LOGW(TAG, "sidecar cover extraction failed format=ebook");
             return false;
         }
+    } else if (fmt == BookFormat::kCbz) {
+        CbzDocument doc;
+        if (!doc.Open(book_path)) {
+            ESP_LOGW(TAG, "sidecar skipped reason=cbz_open_failed");
+            return false;
+        }
+        RasterImage l8;
+        const bool ok = doc.DecodeCoverImageToL8(kCoverSidecarTargetW, kCoverSidecarTargetH, l8);
+        doc.Close();
+        if (!ok || l8.empty()) {
+            DeleteBookCoverSidecar(book_path);
+            ESP_LOGW(TAG, "sidecar cover extraction failed format=cbz");
+            return false;
+        }
+        return SaveBookCoverSidecarFromL8(book_path, l8);
     } else {
         EpubDocument doc;
         if (!doc.Open(book_path, false)) {
@@ -257,6 +273,19 @@ static bool LoadCoverFromDocument(BookInfo& info, RasterImage& auth_out, bool& u
         if (doc.CoverHref().empty()) {
             unavailable = true;
             doc.Close();
+            return false;
+        }
+        const bool ok = doc.DecodeCoverImageToL8(kCoverSidecarTargetW, kCoverSidecarTargetH, auth_out, abort);
+        if (!ok) {
+            auth_out.Reset();
+        }
+        doc.Close();
+        return ok;
+    }
+
+    if (info.format == BookFormat::kCbz) {
+        CbzDocument doc;
+        if (!doc.Open(info.path.c_str()) || (abort && abort->load())) {
             return false;
         }
         const bool ok = doc.DecodeCoverImageToL8(kCoverSidecarTargetW, kCoverSidecarTargetH, auth_out, abort);

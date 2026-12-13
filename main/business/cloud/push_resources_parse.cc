@@ -30,7 +30,7 @@ static const char* ResourceFormatForLog(const std::string& value) {
     const size_t dot = path.find_last_of('.');
     const std::string ext = dot == std::string::npos ? std::string() : path.substr(dot + 1);
     const char* known[] = {"A2I1", "A2L8", "PNG", "JPEG", "JPG", "EBOOK_V1", "EBOOK",
-                           "EPUB", "TXT",  "PDF", "TTF",  "OTF", "WOFF",     "WOFF2", "EF"};
+                           "EPUB", "TXT",  "PDF", "CBZ",  "TTF",  "OTF", "WOFF", "WOFF2", "EF"};
     for (const char* label : known) {
         if (strcasecmp(value.c_str(), label) == 0 || strcasecmp(ext.c_str(), label) == 0) {
             return label;
@@ -463,11 +463,16 @@ bool ParsePushResourceObject(const cJSON* obj, CloudPushResource& out) {
     const cJSON* file_size = cJSON_GetObjectItemCaseSensitive(obj, "fileSize");
     const cJSON* sha256 = cJSON_GetObjectItemCaseSensitive(obj, "sha256");
     const cJSON* format = cJSON_GetObjectItemCaseSensitive(obj, "format");
+    const cJSON* status = cJSON_GetObjectItemCaseSensitive(obj, "status");
+    const cJSON* page_count = cJSON_GetObjectItemCaseSensitive(obj, "pageCount");
+    const bool converting = cJSON_IsString(status) && status->valuestring != nullptr &&
+                            strcasecmp(status->valuestring, "converting") == 0;
 
     if (!cJSON_IsString(resource_type) || resource_type->valuestring == nullptr || !cJSON_IsString(task_id) ||
         task_id->valuestring == nullptr || task_id->valuestring[0] == '\0' || !cJSON_IsString(name) ||
-        name->valuestring == nullptr || name->valuestring[0] == '\0' || !cJSON_IsString(download_url) ||
-        download_url->valuestring == nullptr || download_url->valuestring[0] == '\0') {
+        name->valuestring == nullptr || name->valuestring[0] == '\0' ||
+        (!converting && (!cJSON_IsString(download_url) || download_url->valuestring == nullptr ||
+                         download_url->valuestring[0] == '\0'))) {
         return false;
     }
 
@@ -483,7 +488,13 @@ bool ParsePushResourceObject(const cJSON* obj, CloudPushResource& out) {
         out.resource_id = resource_id->valuestring;
     }
     out.name = name->valuestring;
-    out.download_url = download_url->valuestring;
+    if (cJSON_IsString(download_url) && download_url->valuestring != nullptr) {
+        out.download_url = download_url->valuestring;
+    }
+    if (cJSON_IsString(status) && status->valuestring != nullptr) {
+        out.status = status->valuestring;
+    }
+    ParseUint64Field(page_count, &out.page_count);
     ParseUint64Field(file_size, &out.file_size);
     if (cJSON_IsString(sha256) && sha256->valuestring != nullptr) {
         out.sha256 = sha256->valuestring;

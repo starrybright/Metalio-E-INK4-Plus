@@ -21,7 +21,7 @@
 
 static const char* SdData_TAG = "SdLayout";
 static const char* const kSdDataCacheSuffixes[] = {".cpg", ".idx", ".rsi", ".rsi.tmp", ".rsi.backup", ".a2l8", ".a2i1"};
-static const char* const kReadingSuffixes[] = {".pos", ".bmk"};
+static const char* const kReadingSuffixes[] = {".pos", ".bmk", ".pdir"};
 static const char* const kRecoveryTails[] = {"", ".tmp", ".backup", ".previous", ".tmp.previous"};
 static constexpr char kBookMetadataFile[] = "/metadata.json";
 static std::mutex s_book_records;
@@ -94,7 +94,8 @@ static std::string SdDataKey(const std::string& relative) {
 }
 
 static bool SdDataIsReadingRecord(const char* suffix) {
-    return !std::strncmp(suffix, ".pos", 4) || !std::strncmp(suffix, ".bmk", 4);
+    return !std::strncmp(suffix, ".pos", 4) || !std::strncmp(suffix, ".bmk", 4) ||
+           !std::strncmp(suffix, ".pdir", 5);
 }
 
 static std::string SdDataRecordDirectory(const std::string& relative, const std::string& key) {
@@ -108,6 +109,9 @@ static std::string SdDataRecordDirectory(const std::string& relative, const std:
 static std::string SdDataRecordFile(const std::string& directory, const char* suffix) {
     if (!std::strncmp(suffix, ".pos", 4)) {
         return directory + kSdBookProgressFile + (suffix + 4);
+    }
+    if (!std::strncmp(suffix, ".pdir", 5)) {
+        return directory + "/page-direction" + (suffix + 5);
     }
     return directory + "/bookmarks" + suffix;
 }
@@ -305,7 +309,7 @@ static bool SdDataBook(const std::string& path) {
     auto ext = path.substr(path.find_last_of('.') == std::string::npos ? path.size() : path.find_last_of('.'));
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c; });
-    return ext == ".txt" || ext == ".epub" || ext == ".ebook" || ext == ".epu" || ext == ".ebo";
+    return ext == ".txt" || ext == ".epub" || ext == ".ebook" || ext == ".epu" || ext == ".ebo" || ext == ".cbz";
 }
 
 struct SdDataCounts {
@@ -443,7 +447,7 @@ std::string SdDataBookPath(const char* book, const char* suffix) {
         }
     }
     bool ok = true;
-    const bool temporary = !std::strcmp(suffix, ".pos") || !std::strcmp(suffix, ".bmk");
+    const bool temporary = !std::strcmp(suffix, ".pos") || !std::strcmp(suffix, ".bmk") || !std::strcmp(suffix, ".pdir");
     const auto legacy = SdDataLegacyBookPath(book, suffix);
     const bool old = SdDataHasData(legacy, temporary, ok);
     if (!ok) {
@@ -828,7 +832,7 @@ bool SdDataDeleteBookData(const char* book) {
     if (ok && have_cover) {
         const auto stem = cover.substr(0, cover.size() - 5);
         bool shared = false;
-        for (const auto* suffix : {".txt", ".epub", ".ebook", ".epu", ".ebo"}) {
+        for (const auto* suffix : {".txt", ".epub", ".ebook", ".epu", ".ebo", ".cbz"}) {
             shared |= SdDataExists(stem + suffix, &ok);
         }
         if (!ok) {

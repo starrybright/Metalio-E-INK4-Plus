@@ -415,6 +415,19 @@ static bool LocalFileExists(const CloudPushResource& item) {
     return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode);
 }
 
+static int64_t LocalFileSize(const CloudPushResource& item) {
+    const std::string path = item.LocalPath();
+    if (path.empty()) {
+        return -1;
+    }
+    SdAccessTransaction transaction;
+    if (!transaction) {
+        return -1;
+    }
+    struct stat info {};
+    return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) ? static_cast<int64_t>(info.st_size) : -1;
+}
+
 static int SelectedCount() {
     int count = 0;
     for (char flag : s_cloud.data.selected) {
@@ -465,7 +478,8 @@ static void RefreshDownloadSummary() {
 static lv_coord_t DownloadButtonWidth() {
     const char* labels[] = {LangString_CLOUD_DOWNLOAD, LangString_TRANSFER_WAITING,
                           LangString_TRANSFER_CANCELLING, LangString_CLOUD_DOWNLOADED,
-                          LangString_CLOUD_PROCESSING, LangString_CLOUD_SYNCING, LangString_CLOUD_SYNC_PENDING};
+                          LangString_CLOUD_PROCESSING, LangString_CLOUD_SYNCING, LangString_CLOUD_SYNC_PENDING,
+                          LangString_CLOUD_CONVERTING, LangString_CLOUD_UPDATE_AVAILABLE};
     int width = UiSx(90);
     for (const char* text : labels) {
         lv_point_t size{};
@@ -507,6 +521,13 @@ static void UpdateDownloadButton(lv_obj_t* button, int index) {
             break;
         case CloudDownloadState::SyncPending:
             text = LangString_CLOUD_SYNC_PENDING;
+            break;
+        case CloudDownloadState::Converting:
+            text = LangString_CLOUD_CONVERTING;
+            enabled = false;
+            break;
+        case CloudDownloadState::UpdateAvailable:
+            text = LangString_CLOUD_UPDATE_AVAILABLE;
             break;
         case CloudDownloadState::Downloading:
             if (entry.saved || st.painted_stage == CloudResourceStage::Syncing) {
@@ -877,7 +898,15 @@ static void ApplyCloudFetchResult(CloudResourceRequest& result) try {
     // Drive 是書庫清單而非待辦佇列：不自動下載全部，只標記本機已存在的檔案。
     state.downloads.Stop();
     for (size_t i = 0; i < state.data.items.size(); ++i) {
-        if (LocalFileExists(state.data.items[i])) {
+        const auto& item = state.data.items[i];
+        const int64_t local_size = LocalFileSize(item);
+        if (!item.status.empty() && strcasecmp(item.status.c_str(), "converting") == 0) {
+            state.downloads.MarkConverting(i, local_size >= 0);
+        } else if (local_size >= 0 && item.file_size > 0 &&
+                   static_cast<uint64_t>(local_size) != item.file_size) {
+            // 大小不同視為有更新（sha 全檔比對太貴；同大小不同內容偵測不到）。
+            state.downloads.MarkUpdateAvailable(i);
+        } else if (local_size >= 0) {
             state.downloads.MarkDownloaded(i);
         }
     }
@@ -923,8 +952,12 @@ static void StartNextCloudDownload() try {
         return;
     }
     // 同步失败的文件已经落盘，只补与下载回执相同的远端删除操作。
-    state.request = state.downloads.Entry(index).saved ? CloudAcknowledgeResource(state.data.items[index])
-                                                      : CloudDownloadResource(state.data.items[index]);
+    const auto& entry = state.downloads.Entry(index);
+    state.request = entry.saved && !entry.replace_saved
+                        ? CloudAcknowledgeResource(state.data.items[index])
+                        : CloudDownloadResource(state.data.items[index],
+                                                entry.replace_saved ? CloudSaveChoice::kReplace
+                                                                    : CloudSaveChoice::kAsk);
     if (!state.request) {
         state.downloads.Finish(false, false, LangString_CLOUD_TASK_FAIL);
         RenderListPage();
@@ -1076,11 +1109,15 @@ static void Cloud_OnDownloadClicked(lv_event_t* e) {
         return;
     }
     const auto status = state.downloads.Entry(index).state;
+    if (status == CloudDownloadState::Converting) {
+        ScreenShowToast(LangString_CLOUD_CONVERTING);
+        return;
+    }
     if (status == CloudDownloadState::Downloading) {
         const auto stage = state.request ? state.request->stage.load(std::memory_order_acquire)
                                          : CloudResourceStage::Queued;
         if (stage == CloudResourceStage::Processing || stage == CloudResourceStage::Syncing ||
-            state.downloads.Entry(index).saved) {
+            (state.downloads.Entry(index).saved && !state.downloads.Entry(index).replace_saved)) {
             return;
         } else {
             AbortDownloadJobFromUi();

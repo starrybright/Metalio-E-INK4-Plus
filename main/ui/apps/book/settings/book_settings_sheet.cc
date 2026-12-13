@@ -838,6 +838,17 @@ static void SheetTextDirection(lv_event_t* e) {
     RequestRenderReaderPage();
 }
 
+static void SheetPageDirection(lv_event_t* e) {
+    lv_event_stop_bubbling(e);
+    const int rtl = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+    auto& st = Book_State();
+    if (!st.reader.session || st.reader.session->RightToLeft() == (rtl != 0)) {
+        return;
+    }
+    st.reader.session->SetRightToLeft(rtl != 0);
+    RequestSettingsSheetPaint();
+}
+
 static void SheetBackground(lv_event_t* e) {
     lv_event_stop_bubbling(e);
     const int mode = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
@@ -1306,7 +1317,7 @@ static void BuildSheetSettings(lv_obj_t* body) {
     } else if (page == kSettingsTurning) {
         const int column = SettingsColumn(body, {LangString_BOOK_TURN_TITLE, LangString_BOOK_AUTO_TURN,
                                                  LangString_BOOK_TURN_INTERVAL, LangString_BOOK_SHAKE_TURN,
-                                                 LangString_BOOK_SHAKE_LEVEL});
+                                                 LangString_BOOK_SHAKE_LEVEL, LangString_BOOK_PAGE_DIRECTION});
         const char* labels[] = {LangString_SETTINGS_SCREEN_PAGE_DIRECT, LangString_BOOK_TURN_PUSH};
         const int values[] = {kBookReaderPageTurnSlide, kBookReaderPageTurnWipe};
         SettingsRow(body, LangString_BOOK_TURN_TITLE, BOARD_SUPPORTS_PAGE_WIPE ? 2 : 1, labels, SheetPageTurn, values,
@@ -1317,6 +1328,13 @@ static void BuildSheetSettings(lv_obj_t* body) {
         AddSwitchRow(body, LangString_BOOK_AUTO_TURN, SheetAutoTurnToggle, column);
         AddNumericRow(body, LangString_BOOK_TURN_INTERVAL, kAdjustAutoTurn, BookReaderPrefsAutoTurnSeconds(),
                       BOARD_READER_AUTO_TURN_MIN_SECONDS, BOARD_READER_AUTO_TURN_MAX_SECONDS, 1, true, column);
+        auto& st = Book_State();
+        if (st.reader.session && st.reader.session->IsPageImagesMode()) {
+            const char* directions[] = {LangString_BOOK_TEXT_LEFT_TO_RIGHT, LangString_BOOK_TEXT_RIGHT_TO_LEFT};
+            const int dir_values[] = {0, 1};
+            SettingsRow(body, LangString_BOOK_PAGE_DIRECTION, 2, directions, SheetPageDirection, dir_values,
+                        st.reader.session->RightToLeft() ? 1 : 0, false, 0, column);
+        }
     }
 }
 
@@ -2369,10 +2387,12 @@ static void BuildSheetDuration(lv_obj_t* body) {
     if (!ready) {
         lv_obj_add_state(slider, LV_STATE_DISABLED);
     }
-    // 問 AI：整頁／整段問答入口（P1）。
-    auto* ask_ai = SheetButton(body, LangString_BOOK_AI_ASK, width, ReadingAskAiRowHeight(), OnAskAi, 0, false,
-                               UiSx(8));
-    lv_obj_set_style_text_font(lv_obj_get_child(ask_ai, 0), Book_ItemFont(), 0);
+    // 問 AI：整頁／整段問答入口（P1）。頁面圖無文字層，隱藏入口。
+    if (!comic) {
+        auto* ask_ai = SheetButton(body, LangString_BOOK_AI_ASK, width, ReadingAskAiRowHeight(), OnAskAi, 0, false,
+                                   UiSx(8));
+        lv_obj_set_style_text_font(lv_obj_get_child(ask_ai, 0), Book_ItemFont(), 0);
+    }
 }
 
 static void SetLiveSheetButton(lv_obj_t* button, bool active) {
@@ -2673,7 +2693,9 @@ void ResizeReadingBottomSheet() {
     const bool full = st.settings.reader_tab == 0 || st.settings.reader_tab == 2;
     const int header_h = ReadingSheetTabHeaderHeight();
     const int nav_h = ReadingSheetNavReserve();
-    int desired = compact ? ReadingSummaryHeight() + ReadingProgressControlsHeight() + ReadingAskAiRowHeight() +
+    const bool comic = st.reader.session && st.reader.session->IsPageImagesMode();
+    int desired = compact ? ReadingSummaryHeight() + ReadingProgressControlsHeight() +
+                                (comic ? 0 : ReadingAskAiRowHeight()) +
                                 2 * ReadingSheetBodyPadding() + nav_h + 2 * kReadingCardBorderWidth
                   : full  ? LV_VER_RES
                   : st.settings.reader_tab == 3
@@ -2934,6 +2956,8 @@ bool RefreshReadingSheetInPlace() {
             selected = BookReaderPrefsWritingMode();
         } else if (binding.event == SheetTextDirection) {
             selected = BookReaderPrefsTextDirection();
+        } else if (binding.event == SheetPageDirection) {
+            selected = st.reader.session && st.reader.session->RightToLeft() ? 1 : 0;
         } else if (binding.event == SheetPageTurn) {
             selected = BookReaderPrefsPageTurn();
         } else if (binding.event == SheetBackground) {

@@ -189,7 +189,8 @@ void OpenBookWorker(void* arg) {
                 st.reader.session->SetOpenProgress(nullptr, nullptr);
                 // 打开路径统一补旁路封面，供书架/详情/目录取用（失败不阻断阅读）
                 if (ok && ctx->token == st.reader.open_token.load() &&
-                    (ctx->info.format == BookFormat::kEbook || ctx->info.format == BookFormat::kEpub)) {
+                    (ctx->info.format == BookFormat::kEbook || ctx->info.format == BookFormat::kEpub ||
+                     ctx->info.format == BookFormat::kCbz)) {
                     char sidecar[SD_FILE_PATH_CAPACITY];
                     if (BookCoverSidecarPath(ctx->info.path.c_str(), sidecar, sizeof(sidecar)) && access(sidecar, R_OK) != 0) {
                         SaveBookCoverSidecar(ctx->info.path.c_str());
@@ -441,10 +442,10 @@ void DispatchTapZoneAction(BookTapZoneAction action) {
     }
     switch (action) {
         case BookTapZoneAction::kPrev:
-            QueueReaderPageTurn(-1);
+            QueueReaderPageTurn(st.reader.session->RightToLeft() ? 1 : -1);
             break;
         case BookTapZoneAction::kNext:
-            QueueReaderPageTurn(1);
+            QueueReaderPageTurn(st.reader.session->RightToLeft() ? -1 : 1);
             break;
         case BookTapZoneAction::kMenu:
             ShowReadSettingsSheet();

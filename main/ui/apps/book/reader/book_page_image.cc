@@ -35,6 +35,7 @@ struct PageImageDoneMsg : ScreenUiCompletion {
     lv_obj_t* slot = nullptr;
     std::unique_ptr<RasterImage> image;
     std::string href;
+    BookFormat format = BookFormat::kUnknown;
     bool ok = false;
     int max_w = 0, max_h = 0;
 };
@@ -71,13 +72,18 @@ struct PageImageNeighborCursor {
 
 static int s_prefetch_direction = 1; // 仅 UI 任务更新
 
-static void ShowPageImageFailure(lv_obj_t* slot) {
+static void ShowPageImageFailure(lv_obj_t* slot, BookFormat format = BookFormat::kUnknown) {
     if (slot == nullptr || !lv_obj_is_valid(slot)) {
         return;
     }
     lv_obj_clean(slot);
     auto* label = lv_label_create(slot);
-    lv_label_set_text(label, LangString_BOOK_PAGE_LOAD_FAILED);
+    // CBZ pages may use codecs the device lacks (WebP, low-bit-depth PNG);
+    // point at the Drive conversion path instead of a bare load failure.
+    lv_label_set_text(label, format == BookFormat::kCbz ? LangString_BOOK_PAGE_UNSUPPORTED
+                                                        : LangString_BOOK_PAGE_LOAD_FAILED);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(label, lv_obj_get_width(slot) > 40 ? lv_obj_get_width(slot) - 40 : 200);
     lv_obj_center(label);
 }
 
@@ -95,10 +101,13 @@ static bool PageImageCancelled(const PageImageWorkerArg& ctx) {
 }
 
 static bool DecodePageImage(const PageImageWorkItem& item, EpubDocument* epub, EbookDocument* ebook,
-                            RasterImage& image) {
+                            CbzDocument* cbz, RasterImage& image) {
     auto& abort = Book_State().reader.page_image_abort;
     if (epub) {
         return epub->DecodeItemImageToL8(item.href.c_str(), item.max_w, item.max_h, image, &abort);
+    }
+    if (cbz) {
+        return cbz->DecodeItemImageToL8(item.href.c_str(), item.max_w, item.max_h, image, &abort);
     }
     if (!ebook) {
         return false;
@@ -112,8 +121,9 @@ static bool DecodePageImage(const PageImageWorkItem& item, EpubDocument* epub, E
 }
 
 static bool NextImageNeighbor(const PageImageWorkerArg& ctx, EpubDocument* epub, EbookDocument* ebook,
-                              int direction, PageImageNeighborCursor& cursor, PageImageWorkItem& item) {
-    const int count = epub ? epub->SpineCount() : ebook ? ebook->ChapterCount() : 0;
+                              CbzDocument* cbz, int direction, PageImageNeighborCursor& cursor,
+                              PageImageWorkItem& item) {
+    const int count = epub ? epub->SpineCount() : ebook ? ebook->ChapterCount() : cbz ? cbz->PageCount() : 0;
     while (cursor.chapter >= 0 && cursor.chapter < count) {
         if (PageImageCancelled(ctx) || !FirmwarePrefetchAllowed()) {
             return false;
@@ -175,7 +185,8 @@ static bool NextImageNeighbor(const PageImageWorkerArg& ctx, EpubDocument* epub,
         {
             SdAccessPermit permit;
             loaded = epub ? epub->StreamChapterBlocks(cursor.chapter, sink)
-                          : ebook->StreamChapterBlocks(cursor.chapter, sink, true);
+                          : ebook ? ebook->StreamChapterBlocks(cursor.chapter, sink, true)
+                                  : cbz && cbz->StreamChapterBlocks(cursor.chapter, sink);
         }
         if ((!loaded && !stopped) || !found || PageImageCancelled(ctx) || !FirmwarePrefetchAllowed()) {
             return false;
@@ -195,7 +206,7 @@ static void AsyncPageImageDone(void* user_data) {
     if (!mine || msg->slot == nullptr || !lv_obj_is_valid(msg->slot) || !msg->ok || msg->image == nullptr ||
         msg->image->empty()) {
         if (mine) {
-            ShowPageImageFailure(msg->slot);
+            ShowPageImageFailure(msg->slot, msg->format);
         }
         return;
     }
@@ -225,6 +236,7 @@ static void PageImageWorker(void* arg) {
         try {
             // 独立读取资源；当前页交给 UI，邻图由会话缓存锁保护。
             EpubDocument* epub_doc = nullptr;
+            CbzDocument* cbz_doc = nullptr;
             std::unique_ptr<EbookDocument> ebook_doc;
             {
                 const bool optional = ctx->items.empty();
@@ -234,6 +246,10 @@ static void PageImageWorker(void* arg) {
                     if (ctx->format == BookFormat::kEpub && !ctx->book_path.empty()) {
                         SdAccessPermit permit;
                         epub_doc = ctx->session->AcquirePageImageEpub();
+                    }
+                    if (ctx->format == BookFormat::kCbz && !ctx->book_path.empty()) {
+                        SdAccessPermit permit;
+                        cbz_doc = ctx->session->AcquirePageImageCbz();
                     }
                     if (ctx->format == BookFormat::kEbook && !ctx->book_path.empty()) {
                         ebook_doc = std::make_unique<EbookDocument>();
@@ -259,7 +275,7 @@ static void PageImageWorker(void* arg) {
                 bool ok = false;
                 {
                     SdAccessPermit permit;
-                    ok = DecodePageImage(item, epub_doc, ebook_doc.get(), *img) && !img->empty();
+                    ok = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, *img) && !img->empty();
                 }
                 if (st.reader.page_image_abort.load(std::memory_order_relaxed) ||
                     ctx->token != st.reader.page_image_token.load()) {
@@ -270,6 +286,7 @@ static void PageImageWorker(void* arg) {
                 done->reclaim_generation = reclaim_generation;
                 done->slot = item.slot;
                 done->href = item.href;
+                done->format = ctx->format;
                 done->ok = ok;
                 done->max_w = item.max_w;
                 done->max_h = item.max_h;
@@ -306,7 +323,7 @@ static void PageImageWorker(void* arg) {
                     admitted = true;
                     const uint32_t reclaim_generation = FirmwareMemoryReclaimGeneration();
                     PageImageWorkItem item;
-                    if (!NextImageNeighbor(*ctx, epub_doc, ebook_doc.get(), side == 0 ? 1 : -1,
+                    if (!NextImageNeighbor(*ctx, epub_doc, ebook_doc.get(), cbz_doc, side == 0 ? 1 : -1,
                                            neighbors[side], item)) {
                         exhausted[side] = true;
                         continue;
@@ -322,7 +339,7 @@ static void PageImageWorker(void* arg) {
                     bool decoded = false;
                     {
                         SdAccessPermit permit;
-                        decoded = DecodePageImage(item, epub_doc, ebook_doc.get(), image);
+                        decoded = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, image);
                     }
                     if (!decoded || image.empty() || PageImageCancelled(*ctx) || !prefetch.Valid()) {
                         exhausted[0] = exhausted[1] = true;
@@ -392,7 +409,8 @@ void StartPageImageWorker(int direction) try {
     if (st.reader.standby_paused) {
         return;
     }
-    if (!st.reader.session || !st.reader.session->Style().inline_images) {
+    if (!st.reader.session ||
+        (!st.reader.session->Style().inline_images && !st.reader.session->IsPageImagesMode())) {
         return;
     }
     const bool prefetch =

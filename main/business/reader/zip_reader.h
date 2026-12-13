@@ -57,6 +57,9 @@ public:
     /** @brief 读取指定条目的声明解压长度，不存在或输出指针为空时返回 false */
     bool GetUncompressedSize(const char* name, size_t* size);
 
+    /** @brief 列出中央目錄全部條目名（無序）；Open 後、條目流開啟前呼叫，不得與 Close 併發 */
+    bool ListEntries(std::vector<std::string>& out) const;
+
     /**
      * @brief 打开条目流式读取（解压后字节流）；同时仅允许一个流。
      * @note 不把整条目装入内存，输入工作区优先使用 PSRAM；打开、读取和关闭须在同一线程配对。

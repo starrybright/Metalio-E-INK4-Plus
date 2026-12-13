@@ -285,13 +285,16 @@ bool BookScreen::OnVkKey(const char* key_name) {
             }
             return true;
         }
-        if (std::strcmp(key_name, "vk_prev") == 0) {
+        // RTL 頁面圖：空間性翻頁反轉（橫滑與蓋板鍵同路）；語意上的上一頁
+        // 在首頁仍離開閱讀。面板/目錄/設定返回語意在上方已處理、不反轉。
+        const bool rtl = st.reader.session->RightToLeft();
+        if (std::strcmp(key_name, rtl ? "vk_next" : "vk_prev") == 0) {
             if (!QueueReaderPageTurn(-1)) {
                 BookLvAsync(LeaveReaderToLibraryAsync);
             }
             return true;
         }
-        if (std::strcmp(key_name, "vk_next") == 0) {
+        if (std::strcmp(key_name, rtl ? "vk_prev" : "vk_next") == 0) {
             QueueReaderPageTurn(1);
             return true;
         }
@@ -519,6 +522,9 @@ bool BookPageRepeatStep(int page_delta) {
         return false;
     }
 
+    if (st.reader.session->RightToLeft()) {
+        page_delta = -page_delta;
+    }
     if (!QueueReaderPageTurn(page_delta)) {
         return false;
     }
