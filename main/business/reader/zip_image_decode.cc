@@ -45,15 +45,49 @@ static bool ZipImageCancelled(void* context) {
     return AbortRequested(static_cast<const std::atomic<bool>*>(context));
 }
 
+static void SetError(ImageDecodeError* error, ImageDecodeError value) {
+    if (error) {
+        *error = value;
+    }
+}
+
+// ZipReader 的 BookReadError 映射到解码分类；条目不存在等结构问题归
+// kInvalidData（可重试一次），压缩方式不支持归 kUnsupported（不重试）。
+static ImageDecodeError MapZipError(BookReadError zip_error) {
+    switch (zip_error) {
+        case BookReadError::kUnsupported:
+            return ImageDecodeError::kUnsupported;
+        case BookReadError::kNoMemory:
+            return ImageDecodeError::kNoMemory;
+        case BookReadError::kFileIo:
+        case BookReadError::kCacheIo:
+            return ImageDecodeError::kFileIo;
+        case BookReadError::kCancelled:
+            return ImageDecodeError::kCancelled;
+        default:
+            return ImageDecodeError::kInvalidData;
+    }
+}
+
 static bool DecodeImageBuffered(ZipReader& zip, int max_w, int max_h, RasterImage& out,
-                                const std::atomic<bool>* abort) {
+                                const std::atomic<bool>* abort, ImageDecodeError* error) {
     out.Reset();
     const size_t size = zip.EntryStreamUncompSize();
-    if (!size || size > 4 * 1024 * 1024 || AbortRequested(abort)) {
+    if (AbortRequested(abort)) {
+        SetError(error, ImageDecodeError::kCancelled);
+        return false;
+    }
+    if (!size) {
+        SetError(error, ImageDecodeError::kInvalidData);
+        return false;
+    }
+    if (size > 4 * 1024 * 1024) {
+        SetError(error, ImageDecodeError::kUnsupported);
         return false;
     }
     auto* compressed = static_cast<uint8_t*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!compressed) {
+        SetError(error, ImageDecodeError::kNoMemory);
         return false;
     }
     size_t read = 0;
@@ -64,66 +98,96 @@ static bool DecodeImageBuffered(ZipReader& zip, int max_w, int max_h, RasterImag
         }
         read += n;
     }
-    const bool ok = read == size && !AbortRequested(abort) && !zip.EntryStreamError() &&
-                    DecodeImageToL8(
-                        compressed, size, max_w, max_h, out,
-                        [](void* p) { return AbortRequested(static_cast<const std::atomic<bool>*>(p)); },
-                        const_cast<std::atomic<bool>*>(abort));
+    bool ok = false;
+    if (read != size || zip.EntryStreamError()) {
+        SetError(error, AbortRequested(abort) ? ImageDecodeError::kCancelled : ImageDecodeError::kFileIo);
+    } else if (AbortRequested(abort)) {
+        SetError(error, ImageDecodeError::kCancelled);
+    } else {
+        ok = DecodeImageToL8(
+            compressed, size, max_w, max_h, out,
+            [](void* p) { return AbortRequested(static_cast<const std::atomic<bool>*>(p)); },
+            const_cast<std::atomic<bool>*>(abort), error);
+    }
     heap_caps_free(compressed);
     ESP_LOGI(TAG, "decode=image software fit bytes=%u ok=%d", static_cast<unsigned>(size), ok);
     return ok;
 }
 
 bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, int max_h, RasterImage& out,
-                             const std::atomic<bool>* abort) {
+                             const std::atomic<bool>* abort, ImageDecodeError* error) {
     out.Reset();
+    SetError(error, ImageDecodeError::kFailed);
     if (entry_name == nullptr || max_w <= 0 || max_h <= 0) {
+        SetError(error, ImageDecodeError::kInvalidArgument);
         return false;
     }
     if (AbortRequested(abort)) {
+        SetError(error, ImageDecodeError::kCancelled);
         return false;
     }
     if (!zip.OpenEntryStream(entry_name)) {
+        SetError(error, MapZipError(zip.Error()));
         return false;
     }
 
     uint8_t head[8];
     if (!StreamReadExact(zip, head, 8)) {
+        SetError(error, AbortRequested(abort) ? ImageDecodeError::kCancelled
+                                              : MapZipError(zip.Error()));
         zip.CloseEntryStream();
         return false;
     }
     zip.CloseEntryStream();
-    if (AbortRequested(abort) || !zip.OpenEntryStream(entry_name)) {
+    if (AbortRequested(abort)) {
+        SetError(error, ImageDecodeError::kCancelled);
+        return false;
+    }
+    if (!zip.OpenEntryStream(entry_name)) {
+        SetError(error, MapZipError(zip.Error()));
         return false;
     }
 
     bool ok = false;
     if (head[0] == 0xFF && head[1] == 0xD8) {
         ok = DecodeJpegStreamToL8({&zip, ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
-                                  const_cast<std::atomic<bool>*>(abort));
+                                  const_cast<std::atomic<bool>*>(abort), error);
         if (!ok && !AbortRequested(abort)) {
+            // 缓冲回退是更强的解码器（渐进式 JPEG 等）；其分类覆盖流式
+            // 结果，例如流式 kUnsupported 但回退因内存失败应归 kNoMemory
+            // 以便上层重试，而不是误报格式不支持。
             zip.CloseEntryStream();
             if (zip.OpenEntryStream(entry_name)) {
-                ok = DecodeImageBuffered(zip, max_w, max_h, out, abort);
+                ok = DecodeImageBuffered(zip, max_w, max_h, out, abort, error);
+            } else {
+                SetError(error, MapZipError(zip.Error()));
             }
         }
     } else if (std::memcmp(head, "\x89PNG\r\n\x1a\n", 8) == 0) {
         ok = DecodePngStreamToL8({&zip, ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
-                                 const_cast<std::atomic<bool>*>(abort));
+                                 const_cast<std::atomic<bool>*>(abort), error);
     } else {
         ESP_LOGW(TAG, "operation=decode_zip result=unsupported");
+        SetError(error, ImageDecodeError::kUnsupported);
     }
 
     if (AbortRequested(abort)) {
         ESP_LOGI(TAG, "operation=decode_zip result=cancelled");
+        SetError(error, ImageDecodeError::kCancelled);
         ok = false;
         out.Reset();
         std::vector<uint8_t>().swap(out.pixels);
     } else if (zip.EntryStreamError()) {
         ESP_LOGW(TAG, "operation=decode_zip result=read_error");
+        if (ok) {
+            SetError(error, MapZipError(zip.Error()));
+        }
         ok = false;
         out.Reset();
         std::vector<uint8_t>().swap(out.pixels);
+    }
+    if (ok) {
+        SetError(error, ImageDecodeError::kNone);
     }
     zip.CloseEntryStream();
     if (ok) {

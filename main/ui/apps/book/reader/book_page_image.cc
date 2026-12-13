@@ -37,6 +37,7 @@ struct PageImageDoneMsg : ScreenUiCompletion {
     std::unique_ptr<RasterImage> image;
     std::string href;
     BookFormat format = BookFormat::kUnknown;
+    ImageDecodeError error = ImageDecodeError::kFailed;
     bool ok = false;
     int max_w = 0, max_h = 0;
 };
@@ -73,16 +74,21 @@ struct PageImageNeighborCursor {
 
 static int s_prefetch_direction = 1; // 仅 UI 任务更新
 
-static void ShowPageImageFailure(lv_obj_t* slot, BookFormat format = BookFormat::kUnknown) {
+static void ShowPageImageFailure(lv_obj_t* slot, BookFormat format = BookFormat::kUnknown,
+                                 ImageDecodeError error = ImageDecodeError::kFailed) {
     if (slot == nullptr || !lv_obj_is_valid(slot)) {
         return;
     }
     lv_obj_clean(slot);
     auto* label = lv_label_create(slot);
-    // CBZ pages may use codecs the device lacks (WebP, low-bit-depth PNG);
-    // point at the Drive conversion path instead of a bare load failure.
-    lv_label_set_text(label, format == BookFormat::kCbz ? LangString_BOOK_PAGE_UNSUPPORTED
-                                                        : LangString_BOOK_PAGE_LOAD_FAILED);
+    // Only a genuinely unsupported codec (WebP, low-bit-depth PNG) points
+    // at the Drive conversion path. Transient failures (memory, storage)
+    // must not be misreported as unsupported format: 2026-12-13 page 1
+    // displayed fine, then the structure-complete re-render re-decoded
+    // under memory pressure and overwrote it with this message.
+    const bool unsupported = format == BookFormat::kCbz && error == ImageDecodeError::kUnsupported;
+    lv_label_set_text(label, unsupported ? LangString_BOOK_PAGE_UNSUPPORTED
+                                         : LangString_BOOK_PAGE_LOAD_FAILED);
     lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(label, lv_obj_get_width(slot) > 40 ? lv_obj_get_width(slot) - 40 : 200);
     lv_obj_center(label);
@@ -102,23 +108,33 @@ static bool PageImageCancelled(const PageImageWorkerArg& ctx) {
 }
 
 static bool DecodePageImage(const PageImageWorkItem& item, EpubDocument* epub, EbookDocument* ebook,
-                            CbzDocument* cbz, RasterImage& image) {
+                            CbzDocument* cbz, RasterImage& image, ImageDecodeError* error = nullptr) {
     auto& abort = Book_State().reader.page_image_abort;
     if (epub) {
-        return epub->DecodeItemImageToL8(item.href.c_str(), item.max_w, item.max_h, image, &abort);
+        return epub->DecodeItemImageToL8(item.href.c_str(), item.max_w, item.max_h, image, &abort, error);
     }
     if (cbz) {
-        return cbz->DecodeItemImageToL8(item.href.c_str(), item.max_w, item.max_h, image, &abort);
+        return cbz->DecodeItemImageToL8(item.href.c_str(), item.max_w, item.max_h, image, &abort, error);
     }
     if (!ebook) {
+        // Document could not be acquired (SD detached / open failed):
+        // transient, not an unsupported page format.
+        if (error) {
+            *error = ImageDecodeError::kFileIo;
+        }
         return false;
     }
     uint32_t offset = 0;
     std::vector<uint8_t> bytes;
-    return EbookDocument::ParseImageHref(item.href, offset) && ebook->LoadImageBlockBytes(offset, bytes) &&
-           DecodeImageToL8(
-               bytes.data(), bytes.size(), item.max_w, item.max_h, image,
-               [](void* context) { return static_cast<std::atomic<bool>*>(context)->load(); }, &abort);
+    if (!EbookDocument::ParseImageHref(item.href, offset) || !ebook->LoadImageBlockBytes(offset, bytes)) {
+        if (error) {
+            *error = ImageDecodeError::kFileIo;
+        }
+        return false;
+    }
+    return DecodeImageToL8(
+        bytes.data(), bytes.size(), item.max_w, item.max_h, image,
+        [](void* context) { return static_cast<std::atomic<bool>*>(context)->load(); }, &abort, error);
 }
 
 static bool NextImageNeighbor(const PageImageWorkerArg& ctx, EpubDocument* epub, EbookDocument* ebook,
@@ -207,19 +223,23 @@ static void AsyncPageImageDone(void* user_data) {
     if (!mine || msg->slot == nullptr || !lv_obj_is_valid(msg->slot) || !msg->ok || msg->image == nullptr ||
         msg->image->empty()) {
         if (mine) {
-            ShowPageImageFailure(msg->slot, msg->format);
+            ShowPageImageFailure(msg->slot, msg->format, msg->error);
         }
         return;
     }
     if (st.reader.session && !msg->href.empty() &&
         msg->reclaim_generation == FirmwareMemoryReclaimGeneration()) {
+        // The current page is not optional prefetch: caching it is what
+        // lets a same-page re-render (e.g. structure scan completing
+        // after first paint) attach instantly instead of re-decoding
+        // under memory pressure and possibly overwriting a good frame
+        // with a failure message. Evict neighbor cache first so the
+        // copy has room; a failed copy still leaves the attach below.
         try {
-            FirmwarePrefetchScope cache(msg->image->pixels.size());
-            if (cache.Valid()) {
-                RasterImage cache_copy(*msg->image);
-                st.reader.session->SetCachedPageImage(msg->href, msg->max_w, msg->max_h, std::move(cache_copy),
-                                                     msg->reclaim_generation);
-            }
+            st.reader.session->PreparePageImagePrefetch(msg->href);
+            RasterImage cache_copy(*msg->image);
+            st.reader.session->SetCachedPageImage(msg->href, msg->max_w, msg->max_h, std::move(cache_copy),
+                                                 msg->reclaim_generation);
         } catch (const std::bad_alloc&) {
             ESP_LOGD(TAG, "operation=page_image stage=cache_copy result=no_memory");
         }
@@ -265,6 +285,12 @@ static void PageImageWorker(void* arg) {
                 }
             }
 
+            if (ctx->prefetch && !ctx->items.empty()) {
+                // Current page outranks neighbor cache: trim it before
+                // decoding so prefetch cannot starve the visible page
+                // (structure-complete re-render after first paint).
+                ctx->session->PreparePageImagePrefetch(ctx->anchor_href);
+            }
             for (const auto& item : ctx->items) {
                 if (ctx->token != st.reader.page_image_token.load()) {
                     break;
@@ -274,12 +300,34 @@ static void PageImageWorker(void* arg) {
                                             kFirmwarePsramReserveBytes);
                 auto img = std::make_unique<RasterImage>();
                 bool ok = false;
+                ImageDecodeError decode_error = ImageDecodeError::kFailed;
                 const int64_t decode_start = esp_timer_get_time();
                 {
                     SdAccessPermit permit;
-                    ok = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, *img) && !img->empty();
+                    ok = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, *img, &decode_error) &&
+                         !img->empty();
                 }
-                ESP_LOGI(TAG, "operation=page_image stage=current_decode ok=%d cost=%lldms", ok ? 1 : 0,
+                if (!ok && ImageDecodeErrorRetryable(decode_error) &&
+                    !st.reader.page_image_abort.load(std::memory_order_relaxed) &&
+                    ctx->token == st.reader.page_image_token.load()) {
+                    // One retry for transient failures only; unsupported
+                    // formats and cancellation never retry. Memory
+                    // pressure first sheds the optional neighbor cache.
+                    ESP_LOGW(TAG, "operation=page_image stage=current_decode result=retry error=%d",
+                             static_cast<int>(decode_error));
+                    if (decode_error == ImageDecodeError::kNoMemory) {
+                        ctx->session->ClearPageImageCache();
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(30));
+                    if (!st.reader.page_image_abort.load(std::memory_order_relaxed) &&
+                        ctx->token == st.reader.page_image_token.load()) {
+                        SdAccessPermit permit;
+                        ok = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, *img, &decode_error) &&
+                             !img->empty();
+                    }
+                }
+                ESP_LOGI(TAG, "operation=page_image stage=current_decode ok=%d error=%d cost=%lldms",
+                         ok ? 1 : 0, static_cast<int>(decode_error),
                          static_cast<long long>((esp_timer_get_time() - decode_start) / 1000));
                 if (st.reader.page_image_abort.load(std::memory_order_relaxed) ||
                     ctx->token != st.reader.page_image_token.load()) {
@@ -291,6 +339,7 @@ static void PageImageWorker(void* arg) {
                 done->slot = item.slot;
                 done->href = item.href;
                 done->format = ctx->format;
+                done->error = decode_error;
                 done->ok = ok;
                 done->max_w = item.max_w;
                 done->max_h = item.max_h;

@@ -42,13 +42,37 @@ struct BookInformationText {
 static BookInformationText ReadBookInformationText(int mask) {
     BookInformationText result;
     auto& session = Book_State().reader.session;
-    if (session->StructurePending() && session->Info().format != BookFormat::kTxt) {
+    // CBZ page count is known at open (one chapter per page), so the
+    // footer is ready together with the first page image instead of
+    // showing --% --/-- until the structure scan commits seconds later
+    // (2026-12-13: image first, page numbers only arrived with the
+    // re-render that overwrote it). Same formula before and after the
+    // scan commits, so the numbers do not jump.
+    const bool cbz_footer = session->Info().format == BookFormat::kCbz && session->ChapterCount() > 0;
+    int cbz_chapter = session->ChapterIndex();
+    if (cbz_footer) {
+        BookSourcePosition first, end;
+        if (session->CaptureBookmarkRange(first, end)) {
+            cbz_chapter = first.chapter;
+        }
+        cbz_chapter = std::clamp(cbz_chapter, 0, session->ChapterCount() - 1);
+        const int percent = cbz_chapter + 1 == session->ChapterCount()
+                                ? 1000
+                                : cbz_chapter * 1000 / session->ChapterCount();
+        std::snprintf(result.values[kBookInformationPercent], sizeof(result.values[0]), "%d.%d%%",
+                      percent / 10, percent % 10);
+        std::snprintf(result.values[kBookInformationPages], sizeof(result.values[0]), "%d / %d",
+                      cbz_chapter + 1, session->ChapterCount());
+    } else if (session->StructurePending() && session->Info().format != BookFormat::kTxt) {
         std::memcpy(result.values[kBookInformationPercent], "--%", 4);
     } else {
         const int percent = session->ReadingProgressX10();
         std::snprintf(result.values[kBookInformationPercent], sizeof(result.values[0]), "%d.%d%%", percent / 10, percent % 10);
     }
-    if ((session->Info().format == BookFormat::kTxt && session->TocCount() == 0) || session->PageCountsEstimated()) {
+    if (cbz_footer) {
+        // Percent and pages already filled above.
+    } else if ((session->Info().format == BookFormat::kTxt && session->TocCount() == 0) ||
+               session->PageCountsEstimated()) {
         std::memcpy(result.values[kBookInformationPages], "--/--", 6);
     } else {
         const auto footer_pages = BookComputeFooterPages(session->IsPageImagesMode(), session->ChapterIndex(),

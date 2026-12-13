@@ -6,6 +6,7 @@
 #include <vector>
 #include "html_content.h"
 #include "reader_types.h"
+#include "infra/image/image_decode_error.h"
 #include "zip_reader.h"
 
 struct EpubSpineItem {
@@ -112,7 +113,7 @@ public:
      * @param abort 非空且为 true 时尽快中止
      */
     bool DecodeItemImageToL8(const char* href, int max_w, int max_h, RasterImage& out,
-                             const std::atomic<bool>* abort = nullptr);
+                             const std::atomic<bool>* abort = nullptr, ImageDecodeError* error = nullptr);
 
     /** @brief 流式解码封面到 L8 */
     bool DecodeCoverImageToL8(int max_w, int max_h, RasterImage& out, const std::atomic<bool>* abort = nullptr);

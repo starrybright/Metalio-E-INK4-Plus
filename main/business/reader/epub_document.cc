@@ -638,12 +638,15 @@ bool EpubDocument::LoadCoverBytes(std::vector<uint8_t>& out, size_t max_bytes) {
 }
 
 bool EpubDocument::DecodeItemImageToL8(const char* href, int max_w, int max_h, RasterImage& out,
-                                       const std::atomic<bool>* abort) {
+                                       const std::atomic<bool>* abort, ImageDecodeError* error) {
     out.Reset();
     if (href == nullptr || href[0] == '\0') {
+        if (error) {
+            *error = ImageDecodeError::kInvalidArgument;
+        }
         return false;
     }
-    return DecodeZipEntryImageToL8(zip_, href, max_w, max_h, out, abort);
+    return DecodeZipEntryImageToL8(zip_, href, max_w, max_h, out, abort, error);
 }
 
 bool EpubDocument::DecodeCoverImageToL8(int max_w, int max_h, RasterImage& out, const std::atomic<bool>* abort) {

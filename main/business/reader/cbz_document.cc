@@ -64,8 +64,8 @@ bool CbzDocument::StreamChapterBlocks(int page_index, const ContentBlockSink& si
 }
 
 bool CbzDocument::DecodeItemImageToL8(const char* href, int max_w, int max_h, RasterImage& out,
-                                      const std::atomic<bool>* abort) {
-    return DecodeZipEntryImageToL8(zip_, href, max_w, max_h, out, abort);
+                                      const std::atomic<bool>* abort, ImageDecodeError* error) {
+    return DecodeZipEntryImageToL8(zip_, href, max_w, max_h, out, abort, error);
 }
 
 bool CbzDocument::DecodeCoverImageToL8(int max_w, int max_h, RasterImage& out,

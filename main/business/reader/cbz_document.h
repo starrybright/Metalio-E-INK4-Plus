@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "cbz_pages.h"
+#include "infra/image/image_decode_error.h"
 #include "reader_types.h"
 #include "zip_reader.h"
 
@@ -39,7 +40,7 @@ public:
     // structure scan and neighbor prefetch call this for every page.
     bool StreamChapterBlocks(int page_index, const ContentBlockSink& sink);
     bool DecodeItemImageToL8(const char* href, int max_w, int max_h, RasterImage& out,
-                             const std::atomic<bool>* abort = nullptr);
+                             const std::atomic<bool>* abort = nullptr, ImageDecodeError* error = nullptr);
     bool DecodeCoverImageToL8(int max_w, int max_h, RasterImage& out,
                               const std::atomic<bool>* abort = nullptr);
     BookReadError Error() const {
