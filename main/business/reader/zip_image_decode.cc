@@ -2,9 +2,18 @@
 #include <cstring>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <memory>
+#include <mutex>
 #include "zip_image_decode.h"
+#include "infra/diagnostics/firmware_memory.h"
+#include "infra/image/image_geometry.h"
 #include "infra/image/image_stream.h"
+#include "infra/image/jpeg_hw_plan.h"
+#include "soc/soc_caps.h"
+#if SOC_JPEG_DECODE_SUPPORTED
+#include "driver/jpeg_decode.h"
+#endif
 
 static constexpr const char* TAG = "ZipImage";
 static constexpr size_t kChunkIo = 8 * 1024;  // ZIP 条目的分块读取大小
@@ -128,6 +137,112 @@ static bool DecodeImageBuffered(ZipReader& zip, int max_w, int max_h, RasterImag
     return ok;
 }
 
+#if SOC_JPEG_DECODE_SUPPORTED
+// S31 硬體 JPEG：基線灰階單分量頁（伺服器正規化包正是此形狀）整檔讀入
+// PSRAM 後硬體解出全幅灰階，再 box 平均降採樣到顯示尺寸。任何不合資格
+// 或失敗都回 false，由呼叫端重開條目走既有 TJpgDec 串流路徑，錯誤分類
+// 語意不變。引擎單例＋mutex 序列化：當前頁與預取共用，硬體解碼快，
+// 序列化不會餓死當前頁，反而避免兩份全幅緩衝同時佔 PSRAM。
+static bool DecodeJpegHw(ZipReader& zip, int max_w, int max_h, RasterImage& out,
+                         const std::atomic<bool>* abort) {
+    const size_t size = zip.EntryStreamUncompSize();
+    if (!size || size > 4 * 1024 * 1024 || AbortRequested(abort)) {
+        return false;
+    }
+    jpeg_decode_memory_alloc_cfg_t in_cfg{JPEG_DEC_ALLOC_INPUT_BUFFER};
+    size_t in_alloc = 0;
+    auto* input = static_cast<uint8_t*>(jpeg_alloc_decoder_mem(size, &in_cfg, &in_alloc));
+    if (!input) {
+        return false;
+    }
+    size_t read = 0;
+    while (read < size && !AbortRequested(abort)) {
+        const size_t n = zip.EntryStreamRead(input + read, std::min(kChunkIo, size - read));
+        if (!n) {
+            break;
+        }
+        read += n;
+    }
+    JpegHwPlan plan;
+    bool ok = false;
+    if (read == size && !zip.EntryStreamError() && PlanJpegHwDecode(input, size, &plan)) {
+        // 輸出尺寸與軟體路徑一致（fit -> scale -> fit），快取鍵不變
+        int fit_w = 0;
+        int fit_h = 0;
+        if (FitImageSize(plan.src_w, plan.src_h, max_w, max_h, &fit_w, &fit_h)) {
+            int scale = 0;
+            for (int s = 0; s <= 3; ++s) {
+                if (std::max(1, plan.src_w >> s) >= fit_w && std::max(1, plan.src_h >> s) >= fit_h) {
+                    scale = s;
+                } else {
+                    break;
+                }
+            }
+            int out_w = 0;
+            int out_h = 0;
+            FitImageSize(std::max(1, plan.src_w >> scale), std::max(1, plan.src_h >> scale), max_w, max_h,
+                         &out_w, &out_h);
+            const size_t frame_bytes = size_t(plan.stride) * plan.rows;
+            // 全幅緩衝配置也在鎖內：當前頁與預取不會同時佔兩份全幅 PSRAM
+            static std::mutex hw_mutex;
+            std::lock_guard<std::mutex> lock(hw_mutex);
+            const size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (out_w > 0 && out_h > 0 &&
+                free_psram > frame_bytes + size_t(out_w) * out_h + kFirmwarePsramReserveBytes) {
+                jpeg_decode_memory_alloc_cfg_t out_cfg{JPEG_DEC_ALLOC_OUTPUT_BUFFER};
+                size_t out_alloc = 0;
+                auto* frame = static_cast<uint8_t*>(jpeg_alloc_decoder_mem(frame_bytes, &out_cfg, &out_alloc));
+                if (frame) {
+                    static jpeg_decoder_handle_t engine = nullptr;
+                    if (!engine) {
+                        jpeg_decode_engine_cfg_t eng_cfg{};
+                        eng_cfg.intr_priority = 0;
+                        eng_cfg.timeout_ms = 2000;
+                        if (jpeg_new_decoder_engine(&eng_cfg, &engine) != ESP_OK) {
+                            engine = nullptr;
+                            ESP_LOGW(TAG, "decode=hw jpeg engine create fail, fallback sw");
+                        }
+                    }
+                    if (engine && !AbortRequested(abort)) {
+                        jpeg_decode_cfg_t cfg{};
+                        cfg.output_format = JPEG_DECODE_OUT_FORMAT_GRAY;
+                        cfg.rgb_order = JPEG_DEC_RGB_ELEMENT_ORDER_RGB;
+                        cfg.conv_std = JPEG_YUV_RGB_CONV_STD_BT601;
+                        uint32_t out_size = 0;
+                        const int64_t started = esp_timer_get_time();
+                        const esp_err_t err = jpeg_decoder_process(
+                            engine, &cfg, input, static_cast<uint32_t>(size), frame,
+                            static_cast<uint32_t>(out_alloc), &out_size);
+                        const int64_t cost_ms = (esp_timer_get_time() - started) / 1000;
+                        if (err == ESP_OK && out_size >= frame_bytes && !AbortRequested(abort)) {
+                            try {
+                                out.pixels.assign(size_t(out_w) * out_h, 0xFF);
+                                out.width = static_cast<uint16_t>(out_w);
+                                out.height = static_cast<uint16_t>(out_h);
+                                DownsampleGrayBox(frame, plan.src_w, plan.src_h, plan.stride,
+                                                  out.pixels.data(), out_w, out_h);
+                                out.BindDsc();
+                                ok = true;
+                            } catch (const std::bad_alloc&) {
+                                out.Reset();
+                            }
+                        }
+                        ESP_LOGI(TAG, "decode=hw jpeg %dx%d -> %dx%d ok=%d err=%d cost=%lldms", plan.src_w,
+                                 plan.src_h, out_w, out_h, ok, static_cast<int>(err), cost_ms);
+                    }
+                    heap_caps_free(frame);
+                }
+            }
+        }
+    }
+    heap_caps_free(input);
+    if (!ok) {
+        out.Reset();
+    }
+    return ok;
+}
+#endif
+
 bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, int max_h, RasterImage& out,
                              const std::atomic<bool>* abort, ImageDecodeError* error) {
     out.Reset();
@@ -163,11 +278,28 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
     }
 
     bool ok = false;
+    bool used_hw = false;
     auto buffered = std::make_unique<BufferedZipInput>();
     buffered->zip = &zip;
     if (head[0] == 0xFF && head[1] == 0xD8) {
-        ok = DecodeJpegStreamToL8({buffered.get(), ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
-                                  const_cast<std::atomic<bool>*>(abort), error);
+#if SOC_JPEG_DECODE_SUPPORTED
+        // 硬體優先（基線灰階頁）；不合資格/失敗重開條目回退軟體串流
+        ok = DecodeJpegHw(zip, max_w, max_h, out, abort);
+        used_hw = ok;
+        if (!ok && !AbortRequested(abort)) {
+            zip.CloseEntryStream();
+            if (!zip.OpenEntryStream(entry_name)) {
+                SetError(error, MapZipError(zip.Error()));
+                return false;
+            }
+        }
+#endif
+        if (!ok && !AbortRequested(abort)) {
+            const int64_t started = esp_timer_get_time();
+            ok = DecodeJpegStreamToL8({buffered.get(), ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
+                                      const_cast<std::atomic<bool>*>(abort), error);
+            ESP_LOGI(TAG, "decode=sw jpeg ok=%d cost=%lldms", ok, (esp_timer_get_time() - started) / 1000);
+        }
         if (!ok && !AbortRequested(abort)) {
             // 缓冲回退是更强的解码器（渐进式 JPEG 等）；其分类覆盖流式
             // 结果，例如流式 kUnsupported 但回退因内存失败应归 kNoMemory
@@ -207,7 +339,8 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
     }
     zip.CloseEntryStream();
     if (ok) {
-        ESP_LOGI(TAG, "operation=decode_zip result=ok out=%ux%u", out.width, out.height);
+        ESP_LOGI(TAG, "operation=decode_zip result=ok path=%s out=%ux%u", used_hw ? "hw" : "sw", out.width,
+                 out.height);
     }
     return ok;
 }
