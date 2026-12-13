@@ -1440,24 +1440,31 @@ static void OpenPanel() {
     lv_obj_set_height(quick_row, s_page_mode ? UiSy(44) : UiSy(52));
     lv_obj_set_flex_flow(quick_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(quick_row, UiSx(8), 0);
-    // 快捷列：文字模式解釋／翻譯（點了選目標語言）／摘要（Abel 定案 A）；
-    // 頁面圖模式對應解釋這頁／翻譯這頁／摘要這頁（同文字版動詞＋這頁），直接送出。
+    // 快捷列：解釋／翻譯／摘要，文字與頁面圖模式標籤一致（Abel 定案 A；
+    // 問題頁已標明「問這頁」，按鈕不再重複「這頁」）。文字模式翻譯點了
+    // 選目標語言；頁面圖模式直接送出，送出的問題仍帶「這頁」脈絡
+    // （user_data 為完整問法，與標籤分開）。
     const auto submit_label = [](lv_event_t* event) {
+        if (auto* question = static_cast<const char*>(lv_event_get_user_data(event))) {
+            SubmitTextAsk(question);
+            return;
+        }
         auto* label = lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(event)), 0);
         if (label != nullptr) {
             SubmitTextAsk(lv_label_get_text(label));
         }
     };
-    auto* explain = AiButton(quick_row,
-                             s_page_mode ? LangString_BOOK_AI_PAGE_EXPLAIN : LangString_BOOK_AI_EXPLAIN,
-                             submit_label);
+    auto* explain = AiButton(quick_row, LangString_BOOK_AI_EXPLAIN, submit_label,
+                             s_page_mode ? const_cast<char*>(LangString_BOOK_AI_PAGE_EXPLAIN)
+                                         : nullptr);
     auto* translate =
-        s_page_mode ? AiButton(quick_row, LangString_BOOK_AI_PAGE_TRANSLATE, submit_label)
+        s_page_mode ? AiButton(quick_row, LangString_BOOK_AI_TRANSLATE, submit_label,
+                               const_cast<char*>(LangString_BOOK_AI_PAGE_TRANSLATE))
                     : AiButton(quick_row, LangString_BOOK_AI_TRANSLATE,
                                [](lv_event_t*) { ShowTranslateLangCard(); });
-    auto* summary = AiButton(quick_row,
-                             s_page_mode ? LangString_BOOK_AI_PAGE_SUMMARY : LangString_BOOK_AI_SUMMARY,
-                             submit_label);
+    auto* summary = AiButton(quick_row, LangString_BOOK_AI_SUMMARY, submit_label,
+                             s_page_mode ? const_cast<char*>(LangString_BOOK_AI_PAGE_SUMMARY)
+                                         : nullptr);
     lv_obj_set_flex_grow(explain, 1);
     lv_obj_set_flex_grow(translate, 1);
     lv_obj_set_flex_grow(summary, 1);
