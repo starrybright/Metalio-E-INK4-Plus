@@ -23,3 +23,15 @@ enum class PageVisionImageError : uint8_t {
 
 bool LoadPageVisionJpeg(const std::string& book_path, BookFormat format, const std::string& href,
                         std::vector<uint8_t>& jpeg_out, PageVisionImageError& error);
+
+struct RasterImage;
+
+/**
+ * @brief 當前頁條目解碼為 L8 縮圖（fit max_w×max_h）。
+ *
+ * 問題頁縮圖的快取 miss 補救：自開文件串流解碼（JPEG／PNG／彩色
+ * 皆轉 L8，WebP 等不支援格式回 false），不與頁面圖預取共用文件。
+ * 呼叫端須在背景任務執行。
+ */
+bool LoadPageThumbnailL8(const std::string& book_path, BookFormat format, const std::string& href,
+                         int max_w, int max_h, RasterImage& out);

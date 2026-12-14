@@ -201,3 +201,37 @@ bool LoadPageVisionJpeg(const std::string& book_path, BookFormat format, const s
     return false;
 #endif
 }
+
+bool LoadPageThumbnailL8(const std::string& book_path, BookFormat format, const std::string& href,
+                         int max_w, int max_h, RasterImage& out) {
+    out.Reset();
+    if (book_path.empty() || href.empty() || max_w <= 0 || max_h <= 0) {
+        return false;
+    }
+    SdAccessPermit permit;
+    bool ok = false;
+    if (format == BookFormat::kCbz) {
+        auto doc = std::make_unique<CbzDocument>();
+        ok = doc->Open(book_path.c_str()) &&
+             doc->DecodeItemImageToL8(href.c_str(), max_w, max_h, out, nullptr, nullptr);
+    } else if (format == BookFormat::kEpub) {
+        auto doc = std::make_unique<EpubDocument>();
+        ok = doc->Open(book_path.c_str(), false) &&
+             doc->DecodeItemImageToL8(href.c_str(), max_w, max_h, out, nullptr, nullptr);
+    } else if (format == BookFormat::kEbook) {
+        auto doc = std::make_unique<EbookDocument>();
+        uint32_t offset = 0;
+        std::vector<uint8_t> bytes;
+        ok = doc->Open(book_path.c_str()) && EbookDocument::ParseImageHref(href, offset) &&
+             doc->LoadImageBlockBytes(offset, bytes) &&
+             DecodeImageToL8(bytes.data(), bytes.size(), max_w, max_h, out, nullptr, nullptr,
+                             nullptr);
+    }
+    if (!ok || out.empty()) {
+        out.Reset();
+        ESP_LOGW(TAG, "operation=page_thumb stage=decode result=failed format=%d",
+                 static_cast<int>(format));
+        return false;
+    }
+    return true;
+}

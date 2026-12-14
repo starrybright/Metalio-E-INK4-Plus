@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
+#include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
+#include <freertos/task.h>
 #include <string>
 #include <vector>
 #include <esp_log.h>
@@ -13,6 +17,7 @@
 #include "business/conversation/reading_ai.h"
 #include "business/reader/book_ask_retry.h"
 #include "business/reader/book_page_progress.h"
+#include "business/reader/page_vision_image.h"  // 縮圖快取 miss 背景補解碼
 #include "business/reader/reader_types.h"
 #include "business/reader/translate_language.h"
 #include "ui/apps/book/book_font_runtime.h"
@@ -26,7 +31,10 @@
 #include "ui/apps/book/reader/book_voice_bridge.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/ui_theme.h"
+#include "infra/tasks/task_create.h"
+#include "sysmgmt/power/policy/power_policy.h"
 #include "ui/common/runtime/haptic_feedback.h"
+#include "ui/common/runtime/lvgl/ui_dispatch.h"
 #include "ui/common/runtime/screen_common_nav.h"
 #include "ui/common/widgets/ime/zh_CN/screen_pinyin_input.h"
 #include "ui/common/widgets/screen_common.h"
@@ -71,12 +79,24 @@ static int s_voice_handoff_ticks = 0;
 static bool s_page_mode = false;  // 頁面圖整頁問（當前頁圖片直送 vision，無文字層）
 static ReadingAiPageRef s_page_ref;  // 頁面圖參照（書路徑／格式／條目／全書頁序）
 static RasterImage s_page_thumb;  // 問題頁頁面縮圖（L8 快取幀縮小，面板重建時複製）
+static lv_obj_t* s_thumb_slot = nullptr;  // 目前問題頁縮圖槽位（面板重建時更新）
+static uint32_t s_thumb_generation = 0;   // 縮圖背景解碼代次（關面板／換頁作廢舊結果）
+static bool s_thumb_pending = false;      // 目前代次已有背景解碼在跑
+static std::string s_thumb_failed_key;    // 本輪解碼失敗的頁面鍵（不重試，避免重建面板反覆解）
+
+static std::string PageThumbKey(const ReadingAiPageRef& ref) {
+    return ref.book_path + "\n" + ref.href;
+}
 
 static void ResetPageMode() {
     s_page_mode = false;
     s_page_ref = ReadingAiPageRef{};
     s_page_thumb.Reset();
     std::vector<uint8_t>().swap(s_page_thumb.pixels);
+    s_thumb_slot = nullptr;
+    ++s_thumb_generation;  // 在跑的背景解碼結果作廢
+    s_thumb_pending = false;
+    s_thumb_failed_key.clear();
 }
 
 static void OpenPanel();
@@ -131,6 +151,7 @@ static void ClosePanel(bool restore_selection = true, bool force_handoff = false
     }
     s_panel = s_keyboard_layer = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn =
         s_quick_row = s_lang_card = s_save_note_btn = s_progress_label = s_resend_btn = s_close_btn = nullptr;
+    s_thumb_slot = nullptr;
     for (auto*& btn : s_busy_btns) btn = nullptr;
     s_retry.Clear();  // S12：重送狀態不跨工作階段
     s_last_error = nullptr;
@@ -272,6 +293,7 @@ static void ClearStalePanel() {
         StopVoiceHandoffWatchdog();
         s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
         s_lang_card = s_save_note_btn = s_progress_label = s_resend_btn = s_close_btn = nullptr;
+        s_thumb_slot = nullptr;
         for (auto*& btn : s_busy_btns) btn = nullptr;
         s_retry.Clear();  // S12：面板被外部刪樹，重送狀態一併清
         s_last_error = nullptr;
@@ -737,7 +759,8 @@ static void ApplyAskResult(const ReadingAiRequest& request, bool voice) {
     }
     s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
         s_lang_card = s_save_note_btn = s_progress_label = s_resend_btn = s_close_btn = nullptr;
-        for (auto*& btn : s_busy_btns) btn = nullptr;
+    s_thumb_slot = nullptr;
+    for (auto*& btn : s_busy_btns) btn = nullptr;
     s_on_answer_page = true;
     auto& st = Book_State();
     if (st.reader.read_scr == nullptr || !lv_obj_is_valid(st.reader.read_scr)) {
@@ -1235,14 +1258,25 @@ void BookReadingAiOpen() {
         // 問題頁縮圖：L8 快取幀（當前頁已解碼顯示）縮小複製；
         // 快取未命中就不顯示縮圖，不為縮圖再解碼一次。
         RasterImage cached;
-        if (session.TryCopyCachedPageImage(image_item->image_href, image_item->image_w,
-                                           image_item->image_h, cached) &&
-            !cached.empty()) {
+        // 快取鍵以 item 尺寸為準；預取以 viewport 尺寸入快取，兩者
+        // 正常相同，磁碟快取還原等路徑尺寸不同時以 viewport 再查一次。
+        const bool cache_hit =
+            session.TryCopyCachedPageImage(image_item->image_href, image_item->image_w,
+                                           image_item->image_h, cached) ||
+            session.TryCopyCachedPageImage(image_item->image_href, session.ViewportWidth(),
+                                           session.ViewportHeight(), cached);
+        if (cache_hit && !cached.empty()) {
             // 先縮到版面可容納的上限（直向頁約 187×333）；實際掛載時
             // 再依 thumb_slot 量到的寬高 fit 一次，槽位比預估矮也不裁切
             // （舊版只縮到 UiSy(165)=250px 高就置中掛載，flex 槽位實際
             // 僅約 140px，上下被裁、只剩中段一小條）。
             ScaleRasterToFit(cached, UiSx(360), UiSy(220), page_thumb);
+        }
+        if (page_thumb.empty()) {
+            // 快取 miss（當前頁仍載入中／快取被回收或淘汰／入快取時
+            // 預取不允許）：問題頁先開、佔位顯示，背景補解碼後補上，
+            // 不再整輪缺席（Abel 2026-12-14 實機：縮圖不一定出現）。
+            ESP_LOGI(TAG, "page thumb cache miss, async decode");
         }
     } else {
         // 第 6 項 B：選單入口直接問整頁（「問這段」已移除，問整段改靠
@@ -1316,7 +1350,128 @@ void BookReadingAiOpenWithSelection(const std::string& text, const BookSourceRan
     OpenPanel();
 }
 
+
+/** @brief 把 s_page_thumb fit 進目前問題頁槽位（完整顯示、不裁切、置中）。 */
+static bool AttachThumbToCurrentSlot() {
+    if (s_thumb_slot == nullptr || !lv_obj_is_valid(s_thumb_slot) || s_page_thumb.empty() ||
+        s_panel == nullptr || !lv_obj_is_valid(s_panel)) {
+        return false;
+    }
+    lv_obj_update_layout(s_panel);
+    const lv_coord_t slot_w = lv_obj_get_content_width(s_thumb_slot);
+    const lv_coord_t slot_h = lv_obj_get_content_height(s_thumb_slot);
+    RasterImage fitted;
+    if (slot_w <= 0 || slot_h <= 0 ||
+        !ScaleRasterToFit(s_page_thumb, slot_w, slot_h, fitted) || fitted.empty()) {
+        ESP_LOGW(TAG, "page thumb attach deferred slot=%dx%d", slot_w, slot_h);
+        return false;
+    }
+    ESP_LOGI(TAG, "page thumb slot=%dx%d image=%dx%d", slot_w, slot_h, fitted.width,
+             fitted.height);
+    // 每次建面板複製一份交給 slot（DELETE 時釋放），靜態縮圖保留供
+    // 答案頁回問題頁重建。Attach 會清掉佔位標籤。
+    AttachPageImageToSlot(s_thumb_slot, new RasterImage(std::move(fitted)), true);
+    return true;
+}
+
+static void ShowThumbPlaceholder(const char* text) {
+    if (s_thumb_slot == nullptr || !lv_obj_is_valid(s_thumb_slot)) {
+        return;
+    }
+    lv_obj_clean(s_thumb_slot);
+    auto* placeholder = lv_label_create(s_thumb_slot);
+    lv_label_set_text(placeholder, text);
+    lv_obj_set_style_text_font(placeholder, UiFont(), 0);
+    lv_obj_set_style_text_color(placeholder, UiColorForeground(), 0);
+    lv_obj_clear_flag(placeholder, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(placeholder);
+}
+
+struct PageThumbWork {
+    uint32_t generation = 0;
+    ReadingAiPageRef ref;
+    int max_w = 0;
+    int max_h = 0;
+};
+
+struct PageThumbDone : ScreenUiCompletion {
+    uint32_t generation = 0;
+    std::string key;
+    RasterImage image;
+    bool ok = false;
+};
+
+static void PageThumbWorker(void* arg) {
+    {
+        PowerCpuWorkHold cpu_work;
+        std::unique_ptr<PageThumbWork> work(static_cast<PageThumbWork*>(arg));
+        auto done = std::make_unique<PageThumbDone>();
+        done->generation = work->generation;
+        done->key = PageThumbKey(work->ref);
+        // 自開文件解碼小圖（與送圖路徑同款），不搶頁面圖預取的文件；
+        // 當前頁顯示不依賴此結果，慢也不擋提問。
+        try {
+            done->ok = LoadPageThumbnailL8(work->ref.book_path,
+                                           static_cast<BookFormat>(work->ref.format),
+                                           work->ref.href, work->max_w, work->max_h,
+                                           done->image) &&
+                       !done->image.empty();
+        } catch (const std::bad_alloc&) {
+            done->ok = false;
+            done->image.Reset();
+        }
+        done->apply = [](ScreenUiCompletion* completion) {
+            std::unique_ptr<PageThumbDone> msg(static_cast<PageThumbDone*>(completion));
+            if (msg->generation != s_thumb_generation || !s_page_mode ||
+                msg->key != PageThumbKey(s_page_ref)) {
+                return;  // 面板已關／換頁：舊結果作廢
+            }
+            s_thumb_pending = false;
+            if (msg->ok) {
+                s_page_thumb = std::move(msg->image);
+                if (!s_on_answer_page) {
+                    AttachThumbToCurrentSlot();
+                }
+            } else {
+                s_thumb_failed_key = msg->key;
+                if (!s_on_answer_page) {
+                    ShowThumbPlaceholder(LangString_BOOK_PAGE_LOAD_FAILED);
+                }
+            }
+        };
+        ScreenCompleteWork(done.release());
+    }
+    vTaskDeleteWithCaps(nullptr);
+}
+
+/** @brief 縮圖快取 miss 時背景補解碼（同代次只跑一支，失敗本輪不重試）。 */
+static void StartPageThumbLoad() {
+    if (!s_page_mode || !s_page_thumb.empty() || s_thumb_pending ||
+        s_thumb_failed_key == PageThumbKey(s_page_ref)) {
+        return;
+    }
+    auto work = std::make_unique<PageThumbWork>();
+    work->generation = s_thumb_generation;
+    work->ref = s_page_ref;
+    work->max_w = UiSx(360);
+    work->max_h = UiSy(220);
+    s_thumb_pending = true;
+    const BaseType_t created =
+        FirmwareCreateTask(PageThumbWorker, "book_thumb", 16 * 1024, work.get(),
+                           tskIDLE_PRIORITY + 1, nullptr, 0,
+                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (created != pdPASS) {
+        ESP_LOGW(TAG, "page thumb worker create failed");
+        s_thumb_pending = false;
+        s_thumb_failed_key = PageThumbKey(s_page_ref);
+        ShowThumbPlaceholder(LangString_BOOK_PAGE_LOAD_FAILED);
+        return;
+    }
+    work.release();
+}
+
 static void OpenPanel() {
+
     s_on_answer_page = false;  // 問題頁（入口新開或答案頁關閉分層回來皆同）
     auto& st = Book_State();
     auto* panel = lv_obj_create(st.reader.read_scr);
@@ -1373,6 +1528,19 @@ static void OpenPanel() {
             lv_obj_set_flex_grow(thumb_slot, 1);
             lv_obj_clear_flag(thumb_slot, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_clear_flag(thumb_slot, LV_OBJ_FLAG_SCROLLABLE);
+            s_thumb_slot = thumb_slot;
+            if (s_page_thumb.empty()) {
+                // 佔位狀態而非空白：載入中／本輪解碼失敗分開顯示。
+                auto* placeholder = lv_label_create(thumb_slot);
+                lv_label_set_text(placeholder,
+                                  s_thumb_failed_key == PageThumbKey(s_page_ref)
+                                      ? LangString_BOOK_PAGE_LOAD_FAILED
+                                      : LangString_BOOK_LOADING);
+                lv_obj_set_style_text_font(placeholder, UiFont(), 0);
+                lv_obj_set_style_text_color(placeholder, UiColorForeground(), 0);
+                lv_obj_clear_flag(placeholder, LV_OBJ_FLAG_CLICKABLE);
+                lv_obj_center(placeholder);
+            }
         } else {
             auto* scope_label = lv_label_create(panel);  // R17：整頁問答範圍標示
             lv_label_set_text(scope_label, LangString_BOOK_AI_ASK_PAGE);
@@ -1528,18 +1696,25 @@ static void OpenPanel() {
     // 頁面縮圖最後掛載：先強制排版量出 flex 槽位實際寬高，再把縮圖
     // fit 進槽位（完整顯示、不裁切、置中）。舊版以預估高度縮圖後直接
     // 置中，槽位比圖矮時上下被裁（Abel 實機：只剩中段一小條）。
-    if (thumb_slot != nullptr && !s_page_thumb.empty()) {
-        lv_obj_update_layout(panel);
-        const lv_coord_t slot_w = lv_obj_get_content_width(thumb_slot);
-        const lv_coord_t slot_h = lv_obj_get_content_height(thumb_slot);
-        RasterImage fitted;
-        if (slot_w > 0 && slot_h > 0 &&
-            ScaleRasterToFit(s_page_thumb, slot_w, slot_h, fitted) && !fitted.empty()) {
-            ESP_LOGI(TAG, "page thumb slot=%dx%d image=%dx%d", slot_w, slot_h, fitted.width,
-                     fitted.height);
-            // 每次建面板複製一份交給 slot（DELETE 時釋放），靜態縮圖
-            // 保留供答案頁回問題頁重建。
-            AttachPageImageToSlot(thumb_slot, new RasterImage(std::move(fitted)), true);
+    if (thumb_slot != nullptr) {
+        if (!AttachThumbToCurrentSlot()) {
+            if (!s_page_thumb.empty()) {
+                // 縮圖已就緒但槽位尺寸未定：下一輪 UI 再掛一次。
+                const uint32_t generation = s_thumb_generation;
+                ScreenLvAsync(
+                    [](void* user_data) {
+                        if (static_cast<uint32_t>(reinterpret_cast<uintptr_t>(user_data)) ==
+                                s_thumb_generation &&
+                            !s_on_answer_page) {
+                            AttachThumbToCurrentSlot();
+                        }
+                    },
+                    reinterpret_cast<void*>(static_cast<uintptr_t>(generation)));
+            } else {
+                // 縮圖尚未就緒（快取 miss）：背景補解碼，完成後補掛；
+                // 不擋問題頁開啟與提問。
+                StartPageThumbLoad();
+            }
         }
     }
 
@@ -1577,7 +1752,8 @@ static void BackToQuestionPage() {
     lv_obj_delete(s_panel);
     s_panel = s_scroll = s_answer_label = s_textarea = s_status = s_prev_btn = s_next_btn = s_quick_row =
         s_lang_card = s_save_note_btn = s_progress_label = s_resend_btn = s_close_btn = nullptr;
-        for (auto*& btn : s_busy_btns) btn = nullptr;
+    s_thumb_slot = nullptr;
+    for (auto*& btn : s_busy_btns) btn = nullptr;
     s_last_answer.clear();
     OpenPanel();  // 內部標記 s_on_answer_page=false 並還原自訂問題
 }
