@@ -10,6 +10,8 @@
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "font_loader.h"
+#include "esp_timer.h"
+#include "infra/diagnostics/perf_stats.h"
 
 static const char* TAG = "fontpack";
 
@@ -196,6 +198,7 @@ int font_loader_init_flash(const char* partition_label) {
 }
 
 bool get_glyph(uint32_t codepoint, uint16_t size, uint16_t bpp, GlyphInfo* out_glyph) {
+    PerfCount(PERF_CNT_GLYPH_LOOKUPS, 1);
     if (out_glyph == NULL) {
         s_ctx.last_err = FONT_LOADER_ERR_STATE;
         return false;
@@ -438,9 +441,11 @@ bool get_glyph_from_sd(uint32_t codepoint, uint16_t size, uint16_t bpp, GlyphDat
 }
 
 int font_loader_read_sd(const char* path, uint32_t codepoint, uint16_t size, uint16_t bpp, GlyphData* out_glyph) {
+    const int64_t perf_start = esp_timer_get_time();
     font_loader_ctx_t ctx = {0};
     int err = open_sd(&ctx, path);
     if (err != FONT_LOADER_OK) {
+        PerfRecord(PERF_GLYPH_SD_READ, esp_timer_get_time() - perf_start);
         return err;
     }
     read_sd(&ctx, codepoint, size, bpp, out_glyph);
@@ -449,5 +454,6 @@ int font_loader_read_sd(const char* path, uint32_t codepoint, uint16_t size, uin
         ESP_LOGE(TAG, "SD font close failed errno=%d", errno);
         err = FONT_LOADER_ERR_IO;
     }
+    PerfRecord(PERF_GLYPH_SD_READ, esp_timer_get_time() - perf_start);
     return err;
 }

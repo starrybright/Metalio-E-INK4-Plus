@@ -12,6 +12,7 @@
 #include <freertos/task.h>
 #include "sysmgmt/power/policy/power_policy.h"
 #include "infra/tasks/task_create.h"
+#include "infra/diagnostics/perf_stats.h"
 #include "boards/common/display/epdiy/epd_highlevel.h"
 #include "boards/common/display/epdiy/epdiy.h"
 #include "boards/common/display/epdiy/waveforms/my_waveform.h"
@@ -93,6 +94,7 @@ static std::atomic<unsigned> next_screen_change{0};
 static unsigned pending_screen_change = 0;
 void (*after_submit)() = nullptr;  // 下一次提交後的單次回呼（恢復）
 static int64_t pending_at = 0;
+static int64_t pending_first_at = 0;  // 本批第一筆提交時刻（量測佇列等待）
 static std::atomic<bool> busy{false}, test_active{false}, stop_test{false};
 static std::atomic<unsigned> render_owner{0};              // 0 为空闲，1 为 UI 构建/绘制，2 为物理更新。
 static std::atomic<bool> panel_requested{false};           // 更新任务等待交接时阻止新的 UI 绘制。
@@ -435,6 +437,11 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
         ESP_LOGE(TAG, "refresh failed seq=%u result=0x%x", static_cast<unsigned>(drawing_sequence),
                  static_cast<unsigned>(result));
     }
+    PerfRecord(page != EpdRefreshPageDraw::None ? PERF_DRAW_WIPE
+               : mode == MODE_GL16              ? PERF_DRAW_GL
+               : mode == MODE_GC16              ? PERF_DRAW_GC
+                                                : PERF_DRAW_DU,
+               elapsed);
     ESP_LOGD(TAG,
              "seq=%u profile=%d/%d path=%s phases=%d orient=%d aa=%d "
              "mode=%d full=%d clean=%d recover=%d first_err=0x%x cost=%ums err=0x%x",
@@ -550,6 +557,7 @@ static void Worker(void*) {
         bool scrolling = false, scroll_settle = false, reader_aa = false, full_gc = false, equalize_black = false;
         int turn = 0, orient = 0;
         uint32_t sequence = consumed;
+        int64_t perf_frame_start_us = 0;
         int frame_error = 0;
         EpdRefreshTestJob job{};
         xSemaphoreTake(mailbox, portMAX_DELAY);
@@ -564,6 +572,11 @@ static void Worker(void*) {
                     xSemaphoreGive(mailbox);
                     continue;
                 }
+            }
+            const int64_t dequeue_us = esp_timer_get_time();
+            if (pending_first_at > 0) {
+                PerfRecord(PERF_QUEUE_WAIT, dequeue_us - pending_first_at);
+                pending_first_at = 0;
             }
             memcpy(hl->front_fb, pending_fb, fb_bytes);
             sequence = submitted;
@@ -585,6 +598,7 @@ static void Worker(void*) {
             pending_full = pending_light = false;
             pending_turn = 0;
             frame = true;
+            perf_frame_start_us = dequeue_us;
         }
         if (test_pending) {
             job = test_job;
@@ -688,8 +702,20 @@ static void Worker(void*) {
             const bool clean_reveal = (full_gc || startup_frame) &&
                                       screen_effect.load() == static_cast<int>(EpdEffect::Wipe);
             const auto preparation = clean_reveal ? FullRefreshBeforeFrame(hl) : EPD_DRAW_SUCCESS;
+            const int64_t analysis_start = esp_timer_get_time();
             const auto analysis = EpdAnalyzeChanges(hl->back_fb, hl->front_fb, epd_width(), epd_height());
+            PerfRecord(PERF_ANALYSIS, esp_timer_get_time() - analysis_start);
             const int changed = analysis.changed;
+            PerfCount(PERF_CNT_FRAMES, 1);
+            if (screen_change) {
+                PerfCount(PERF_CNT_SCREEN_CHANGES, 1);
+            }
+            if (analysis.writes_gray) {
+                PerfCount(PERF_CNT_GRAY_FRAMES, 1);
+            }
+            if (changed > 0) {
+                PerfCount(PERF_CNT_CHANGED_PIXELS, static_cast<uint32_t>(changed));
+            }
             const bool binary_pages = analysis.binary;
             const int partials_before = partials.load();
             // 推白模式先清理再显现；直接模式将开关机及待机目标一次上屏。
@@ -703,6 +729,9 @@ static void Worker(void*) {
             bool promote = !clean_reveal && (profile_full || full || state_unknown ||
                                              (pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
                                               partials.load() >= full_refresh_count.load() && !ota_card_active));
+            if (promote) {
+                PerfCount(PERF_CNT_GC_PROMOTES, 1);
+            }
             const auto page_effect = static_cast<EpdEffect>(
                 screen_change ? screen_effect.load() : (pattern < 0 ? reader_effect.load() : effect.load()));
             const bool gray_page_turn = turn && page_effect != EpdEffect::None && !binary_pages;
@@ -805,8 +834,13 @@ static void Worker(void*) {
             consumed = sequence;
             completed.store(consumed, std::memory_order_release);
             xSemaphoreGive(mailbox);
+            if (perf_frame_start_us > 0) {
+                PerfRecord(PERF_WORKER_FRAME, esp_timer_get_time() - perf_frame_start_us);
+            }
+            PerfNoteFrameDone(sequence);
         }
         busy.store(false);
+        PerfMaybeReport();
     }
 }
 
@@ -881,6 +915,7 @@ bool EpdRefreshInit() {
         const int count = settings.GetInt("full_refresh_n", BOARD_DISPLAY_PARTIALS_PER_FULL);
         full_refresh_count.store(EpdFullRefreshCountSupported(count)
                                      ? count : BOARD_DISPLAY_PARTIALS_PER_FULL);
+        PerfSetContext(saved, full_refresh_count.load());
         const int page_effect = settings.GetInt("page_effect", static_cast<int>(EpdEffect::None));
         screen_effect.store(page_effect == static_cast<int>(EpdEffect::Wipe)
                                 ? page_effect : static_cast<int>(EpdEffect::None));
@@ -932,10 +967,16 @@ uint32_t EpdSubmit(bool full, bool stream, bool restore_light, bool details) {
     if (!worker) {
         return 0;
     }
+    const int64_t submit_start = esp_timer_get_time();
     xSemaphoreTake(mailbox, portMAX_DELAY);
     if (submitted != completed.load()) {
         ++coalesced;
+        PerfCount(PERF_CNT_COALESCED, 1);
     }
+    if (pending_first_at == 0) {
+        pending_first_at = submit_start;
+    }
+    PerfCount(PERF_CNT_SUBMITS, 1);
     memcpy(pending_fb, render_fb, fb_bytes);
     pending_full |= full;
     pending_stream = stream;
@@ -961,7 +1002,10 @@ uint32_t EpdSubmit(bool full, bool stream, bool restore_light, bool details) {
     }
     pending_orient = DisplayUiGetOrient();
     uint32_t seq = ++submitted;
+    const bool perf_screen_change = (pending_screen_change & kScreenChange) != 0;
     xSemaphoreGive(mailbox);
+    PerfRecord(PERF_SUBMIT_COPY, esp_timer_get_time() - submit_start);
+    PerfNoteSubmit(seq, perf_screen_change ? 1 : 0);
     xTaskNotifyGive(worker);
     void (*fn)() = after_submit;
     after_submit = nullptr;
@@ -1139,6 +1183,7 @@ bool EpdSetRefreshProfile(EpdRefreshProfile profile) {
         return false;
     }
     if (refresh_profile.exchange(static_cast<int>(profile)) != static_cast<int>(profile)) {
+        PerfSetContext(static_cast<int>(profile), full_refresh_count.load());
         save_screen_settings.store(true);
         xTaskNotifyGive(worker);
     }

@@ -19,6 +19,7 @@
 #include "ui/common/runtime/haptic_feedback.h"
 #include "boards/common/input/touch/ft6336u/touch_input.h"
 #include "sysmgmt/power/policy/power_policy.h"
+#include "infra/diagnostics/perf_stats.h"
 #include "ui/common/runtime/input/vk_key_handler.h"
 #include "ui/common/widgets/screen_frontlight.h"
 #include "sysmgmt/update/update_presentation.h"
@@ -115,6 +116,13 @@ static void BeginCoverHold(const char* vk, int raw_x, int raw_y) {
 
 static uint32_t OnTouchSample(touch_input_sample_state_t state, int raw_x, int raw_y, int lx, int ly) {
     const bool pressed = state == TouchInputSamplePressed;
+    static bool perf_was_pressed = false;
+    if (pressed && !perf_was_pressed) {
+        PerfNoteTouchDown();
+    } else if (!pressed && perf_was_pressed) {
+        PerfNoteTouchUp();
+    }
+    perf_was_pressed = pressed;
     PowerPolicy::GetInstance().NotifyTouchPressed(pressed);
     if (!pressed) {
         const bool cancelled = state == TouchInputSampleCancelled;

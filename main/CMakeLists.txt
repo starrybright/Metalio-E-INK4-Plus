@@ -390,6 +390,7 @@ idf_component_register(
     SRCS
         "app_main.cc"
         "infra/diagnostics/firmware_memory.cc"
+        "infra/diagnostics/perf_stats.cc"
         "ui/application_ui.cc"
         ${UI_COMMON_SRCS}
         ${FEATURE_SERVICE_SRCS}

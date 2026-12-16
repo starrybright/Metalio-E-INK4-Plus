@@ -2,6 +2,8 @@
 #include <lvgl.h>
 #include <esp_log.h>
 #include "sysmgmt/power/policy/power_policy.h"
+#include "infra/diagnostics/perf_stats.h"
+#include <esp_timer.h>
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/runtime/page_lifecycle.h"
@@ -52,6 +54,7 @@ struct ScreenCommonPendingNavigation {
 
 static lv_timer_t* navigation_retry = nullptr;
 static ScreenCommonPendingNavigation pending_navigation;
+static int64_t s_perf_nav_request_us = 0;  // 量測：導航請求時刻
 
 static void ClearPendingNavigation(bool resume_refresh = true) {
     if (resume_refresh) {
@@ -119,7 +122,11 @@ static void ProcessPendingNavigation(lv_timer_t*) {
         return;
     }
     if (!EpdTryBeginUiRender()) {
+        PerfCount(PERF_CNT_NAV_RETRIES, 1);
         return;
+    }
+    if (s_perf_nav_request_us > 0) {
+        PerfRecord(PERF_NAV_WAIT, esp_timer_get_time() - s_perf_nav_request_us);
     }
 
     struct UiGuard {
@@ -131,12 +138,16 @@ static void ProcessPendingNavigation(lv_timer_t*) {
     const ScreenCommonPendingNavigation target = pending_navigation;
     // 目标页首帧提交前保留交接，避免旧帧抢先起波。
     ClearPendingNavigation(false);
+    const int64_t build_start = esp_timer_get_time();
     ExecuteNavigation(target);
+    PerfRecord(PERF_NAV_BUILD, esp_timer_get_time() - build_start);
 }
 
 static void RequestNavigation(ScreenCommonNavigationKind kind, ScreenFactory factory = nullptr, bool next_tick = false,
                               ScreenFactory return_to = nullptr) {
     // 完成当前波形后优先交接导航，未上屏的旧页提交由目标页合并。
+    s_perf_nav_request_us = esp_timer_get_time();
+    PerfNoteNavRequest();
     EpdSetNavigationPending(true);
     EpdCancelPageTurn();
     pending_navigation = {kind, factory, return_to, lv_screen_active(),
