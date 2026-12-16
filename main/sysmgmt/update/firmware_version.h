@@ -41,8 +41,9 @@ inline bool IsValidFirmwareVersion(const std::string& version) {
     return true;
 }
 
-inline bool FirmwareVersionIsNewer(const std::string& current, const std::string& next, bool& newer) {
-    newer = false;
+// 比較 next 相對 current：較新回傳 1、同版 0、較舊 -1；任一版號無效回傳 false。
+inline bool FirmwareVersionCompare(const std::string& current, const std::string& next, int& result) {
+    result = 0;
     if (!IsValidFirmwareVersion(current) || !IsValidFirmwareVersion(next)) {
         return false;
     }
@@ -54,12 +55,37 @@ inline bool FirmwareVersionIsNewer(const std::string& current, const std::string
         ReadVersionSegment(current, current_position, current_value);
         ReadVersionSegment(next, next_position, next_value);
         if (current_value != next_value) {
-            newer = next_value > current_value;
+            result = next_value > current_value ? 1 : -1;
             return true;
         }
     }
-    // 保持已有规则：公共段相等时，段数更多的版本较新。
-    newer = next_position < next.size();
+    // 保持既有規則：公共段相等時，段數更多的版本較新。
+    if (next_position < next.size()) {
+        result = 1;
+    } else if (current_position < current.size()) {
+        result = -1;
+    }
+    return true;
+}
+
+inline bool FirmwareVersionIsNewer(const std::string& current, const std::string& next, bool& newer) {
+    int result = 0;
+    newer = false;
+    if (!FirmwareVersionCompare(current, next, result)) {
+        return false;
+    }
+    newer = result > 0;
+    return true;
+}
+
+// SD 手動檢查用：同版也允許更新（重刷/測試版），較舊仍擋下、降版走開機救援。
+inline bool FirmwareVersionIsNewerOrEqual(const std::string& current, const std::string& next, bool& allowed) {
+    int result = 0;
+    allowed = false;
+    if (!FirmwareVersionCompare(current, next, result)) {
+        return false;
+    }
+    allowed = result >= 0;
     return true;
 }
 

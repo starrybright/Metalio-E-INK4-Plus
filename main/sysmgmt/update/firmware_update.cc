@@ -264,7 +264,7 @@ bool FirmwareUpdate::RequestFromUrl(const std::string& url, const std::string& c
     return false;
 }
 
-bool FirmwareUpdate::TrySdCard(bool only_newer) try {
+bool FirmwareUpdate::TrySdCard(bool require_not_older) try {
     if (!SdCardManager::GetInstance().IsMounted()) {
         return false;
     }
@@ -279,13 +279,14 @@ bool FirmwareUpdate::TrySdCard(bool only_newer) try {
     const esp_app_desc_t* app_desc = esp_app_get_description();
     const std::string current_version = (app_desc != nullptr && app_desc->version[0] != '\0') ? app_desc->version : "—";
 
-    // 只讀標頭取得 SD 韌體版本：手動檢查僅在比目前新時提示；開機檢查有檔案即提示（保留降版救援）。
+    // 只讀標頭取得 SD 韌體版本：手動檢查在同版或較新時提示（同版供重刷/測試版），
+    // 較舊不提示；開機檢查有檔案即提示（保留降版救援）。
     std::string sd_version;
     const bool sd_version_valid = FirmwareImage::ReadFileVersion(SD_PATH_OTA_FIRMWARE, sd_version);
-    if (only_newer) {
-        bool newer = false;
-        if (!sd_version_valid || !FirmwareVersionIsNewer(current_version, sd_version, newer) || !newer) {
-            ESP_LOGI(TAG, "operation=sd_probe result=not_newer valid=%d", sd_version_valid);
+    if (require_not_older) {
+        bool allowed = false;
+        if (!sd_version_valid || !FirmwareVersionIsNewerOrEqual(current_version, sd_version, allowed) || !allowed) {
+            ESP_LOGI(TAG, "operation=sd_probe result=older_or_invalid valid=%d", sd_version_valid);
             return false;
         }
     }

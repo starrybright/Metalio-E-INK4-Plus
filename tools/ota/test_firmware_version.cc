@@ -35,6 +35,13 @@ static void CheckNewer(const std::string& current, const std::string& next, bool
     Check(valid == expect_valid && (!expect_valid || newer == expect_newer), what);
 }
 
+static void CheckNewerOrEqual(const std::string& current, const std::string& next, bool expect_valid,
+                              bool expect_allowed, const char* what) {
+    bool allowed = false;
+    const bool valid = FirmwareVersionIsNewerOrEqual(current, next, allowed);
+    Check(valid == expect_valid && (!expect_valid || allowed == expect_allowed), what);
+}
+
 int main() {
     // Push URL target-version extraction ({model}_{version}.bin convention).
     CheckExtract("https://xz-58jqye.msdo.app/firmware/metalio-e-ink4-plus-global_2.0.89.2.bin",
@@ -63,6 +70,14 @@ int main() {
     CheckNewer("2.0.89.1", "2.0.89.1", true, false, "equal not newer");
     CheckNewer("2.0.86.5", "2.0.89.1", true, true, "89.1 newer than 86.5");
     CheckNewer("bad", "2.0.89.1", false, false, "invalid current rejected");
+
+    // SD manual check: same version allowed, older blocked.
+    CheckNewerOrEqual("2.0.90.7", "2.0.90.7", true, true, "equal allowed for SD reinstall");
+    CheckNewerOrEqual("2.0.90.7", "2.0.90.8", true, true, "newer allowed");
+    CheckNewerOrEqual("2.0.90.7", "2.0.90.6", true, false, "older blocked");
+    CheckNewerOrEqual("2.0.90.7.1", "2.0.90.7", true, false, "fewer segments is older, blocked");
+    CheckNewerOrEqual("2.0.90.7", "2.0.90.7.1", true, true, "more segments allowed");
+    CheckNewerOrEqual("2.0.90.7", "bad", false, false, "invalid SD version rejected");
 
     std::printf("test_firmware_version: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
