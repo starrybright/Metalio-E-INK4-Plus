@@ -210,7 +210,7 @@ static bool RenderDisplay(lv_display_t* display, bool wait) {
         // 導航目標幀取代按下反白幀，省一整段波形（實測 DU 約 344ms）；
         // 震動回饋不受影響。按住超過門檻（長按）或開始拖曳即照常渲染。
         const int press_age_ms = TouchUiPressAgeMs();
-        if (press_age_ms >= 0 && press_age_ms < 180 && !TouchUiFingerMoved()) {
+        if (press_age_ms >= 0 && press_age_ms < 350 && !TouchUiFingerMoved()) {
             s_render_pending.store(true, std::memory_order_release);
             return false;
         }
@@ -224,8 +224,9 @@ static bool RenderDisplay(lv_display_t* display, bool wait) {
     }
     LvAdapterEpdiyUiRenderGuard guard(wait);
     if (!guard) {
-        PerfCount(PERF_CNT_RENDER_DEFERRED, 1);
-        s_render_pending.store(true, std::memory_order_release);
+        if (!s_render_pending.exchange(true, std::memory_order_acq_rel)) {
+            PerfCount(PERF_CNT_RENDER_DEFERRED, 1);
+        }
         return false;
     }
     const int64_t render_start = esp_timer_get_time();

@@ -74,7 +74,9 @@ static bool pending_details; // 由邮箱锁保护，切页提交覆盖旧页的
 static std::atomic<bool> navigation_pending{false}; // 交接期间保留旧页提交，等待目标页覆盖
 static std::atomic<bool> content_change{false}; // 同屏切换由下一次内容提交完成交接
 static std::atomic<uint32_t> navigation_generation{0}; // 每次提交导航意图递增
-static bool panel_powered = false;  // Worker-owned; retained only across a page animation.
+static bool panel_powered = false;  // Worker-owned；活躍期間保持供電，閒置逾時由 worker 斷電。
+static int64_t panel_last_draw_us = 0;  // 最後一次成功 Draw 完成時刻（worker-owned）
+static constexpr int64_t kPanelIdlePoweroffUs = 3000 * 1000;
 static bool pending_scroll = false, pending_scroll_settle = false;
 static std::atomic<bool> ui_scrolling{false}, next_scroll_settle{false};
 static int pending_turn;
@@ -276,8 +278,10 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
     // The existing 30-phase optical 8-gray table is sufficient for A2 text edges.
     // Reuse it unchanged for reading (including intermediate frames); cleaning stays GC16.
     const bool ota_progress = OtaUpgradeScreen::IsActive() && !cleanup && page == EpdRefreshPageDraw::None;
-    const EpdWaveform* ordinary = (profile >= 2 || ota_progress) && mode == MODE_DU
-                                      ? (profile == 2 && !ota_progress ? my_waveform_fast_du() : my_waveform_short_du())
+    // 均衡檔 DU 改用快速檔 14 相位表（實測每相位約 12.8ms，省約 77ms/幀）；
+    // 清晰檔維持 20 相位，GL/GC 不變。
+    const EpdWaveform* ordinary = (profile >= 1 || ota_progress) && mode == MODE_DU
+                                      ? (profile >= 1 && !ota_progress ? my_waveform_fast_du() : my_waveform_short_du())
                                       : ProfileWaveform(profile, mode, gray.reader_aa && !cleanup);
     const EpdWaveform* waveform = complete_waveform ? &MY_WAVEFORM : (spatial ? spatial : ordinary);
     const char* path = complete_waveform ? "full"
@@ -335,7 +339,9 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
     Display::SetPanelBusy(true);
     touch_input_set_feed_paused(true);
     if (!panel_powered) {
+        const int64_t poweron_start = esp_timer_get_time();
         epd_poweron();
+        PerfRecord(PERF_DRAW_POWERON, esp_timer_get_time() - poweron_start);
         panel_powered = true;
     }
     if (startup_frame) {
@@ -419,9 +425,15 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
         }
     }
     touch_input_set_feed_paused(true);
-    if (!keep_power || result != EPD_DRAW_SUCCESS) {
+    if (result != EPD_DRAW_SUCCESS) {
         epd_poweroff();
         panel_powered = false;
+    }
+    // 成功後保持供電，省下一幀的 TPS 上電序列；worker 閒置逾時斷電。
+    // keep_power 參數保留相容，語意併入此策略。
+    (void)keep_power;
+    if (result == EPD_DRAW_SUCCESS) {
+        panel_last_draw_us = esp_timer_get_time();
     }
     touch_input_set_feed_paused(false);
     Display::SetPanelBusy(panel_powered);
@@ -850,10 +862,23 @@ static void Worker(void*) {
             PerfNoteFrameDone(sequence);
         }
         busy.store(false);
-        if (frame) {
-            // 波形完成即喚醒 UI tick 處理導航與待渲染幀，不等輪詢週期。
+        if (frame || test) {
+            // 波形已完成：供電保留不等於忙碌，解除渲染閘門並喚醒 UI tick。
+            Display::SetPanelBusy(false);
             if (auto* wake = ui_wake_callback) {
                 wake();
+            }
+        } else if (panel_powered && panel_last_draw_us > 0 &&
+                   esp_timer_get_time() - panel_last_draw_us > kPanelIdlePoweroffUs) {
+            // 閒置逾時斷電，避免面板長時間承受偏壓與待機功耗。
+            xSemaphoreTake(mailbox, portMAX_DELAY);
+            const bool idle = submitted == consumed && !test_pending;
+            xSemaphoreGive(mailbox);
+            if (idle) {
+                touch_input_set_feed_paused(true);
+                epd_poweroff();
+                panel_powered = false;
+                touch_input_set_feed_paused(false);
             }
         }
         PerfMaybeReport();

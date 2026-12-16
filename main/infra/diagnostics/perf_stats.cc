@@ -17,6 +17,7 @@ const char* const kStageNames[PERF_STAGE_COUNT] = {
     "ui_tick",   "lv_timers", "render",     "blit",       "submit_copy", "nav_wait",  "nav_build",
     "queue_wait", "analysis", "draw_du",    "draw_gl",    "draw_gc",     "draw_wipe", "worker_frame",
     "touch_down_submit", "touch_up_submit", "nav_submit", "nav_done", "glyph_sd_read",
+    "draw_poweron", "touch_duration",
 };
 
 struct StageStat {
@@ -29,6 +30,7 @@ StageStat g_stages[PERF_STAGE_COUNT];
 std::atomic<uint32_t> g_counters[PERF_COUNTER_COUNT];
 
 std::atomic<int64_t> g_touch_down_us{0};
+std::atomic<int64_t> g_touch_press_us{0};  // 點按時長量測（不被提交配對消耗）
 std::atomic<int64_t> g_touch_up_us{0};
 std::atomic<int64_t> g_nav_request_us{0};
 std::atomic<int64_t> g_nav_pending_us{0};  // 已提交、等波形完成的導航請求時刻
@@ -70,11 +72,15 @@ extern "C" void PerfCount(int counter, uint32_t amount) {
 }
 
 extern "C" void PerfNoteTouchDown(void) {
-    g_touch_down_us.store(esp_timer_get_time(), std::memory_order_release);
+    const int64_t now = esp_timer_get_time();
+    g_touch_down_us.store(now, std::memory_order_release);
+    g_touch_press_us.store(now, std::memory_order_release);
 }
 
 extern "C" void PerfNoteTouchUp(void) {
-    g_touch_up_us.store(esp_timer_get_time(), std::memory_order_release);
+    const int64_t now = esp_timer_get_time();
+    g_touch_up_us.store(now, std::memory_order_release);
+    RecordLatency(PERF_TOUCH_DURATION, g_touch_press_us, now);
 }
 
 extern "C" void PerfNoteNavRequest(void) {

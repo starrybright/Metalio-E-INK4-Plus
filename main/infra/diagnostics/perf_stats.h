@@ -29,6 +29,8 @@ enum PerfStage {
     PERF_NAV_SUBMIT,        // 導航請求 -> 目標頁提交
     PERF_NAV_DONE,          // 導航請求 -> 目標頁波形完成
     PERF_GLYPH_SD_READ,     // SD 擴展字庫單字讀取（含開檔）
+    PERF_DRAW_POWERON,      // 面板上電序列（TPS65185）
+    PERF_TOUCH_DURATION,    // 觸控按下到放開
     PERF_STAGE_COUNT
 };
 

@@ -115,6 +115,7 @@ static void ExecuteNavigation(const ScreenCommonPendingNavigation& target) {
 }
 
 static bool s_last_navigation_executed = false;
+static bool s_nav_retry_counted = false;
 
 static void ProcessPendingNavigation(lv_timer_t*) {
     s_last_navigation_executed = false;
@@ -125,9 +126,13 @@ static void ProcessPendingNavigation(lv_timer_t*) {
         return;
     }
     if (!EpdTryBeginUiRender()) {
-        PerfCount(PERF_CNT_NAV_RETRIES, 1);
+        if (!s_nav_retry_counted) {
+            s_nav_retry_counted = true;
+            PerfCount(PERF_CNT_NAV_RETRIES, 1);
+        }
         return;
     }
+    s_nav_retry_counted = false;
     if (s_perf_nav_request_us > 0) {
         PerfRecord(PERF_NAV_WAIT, esp_timer_get_time() - s_perf_nav_request_us);
     }
