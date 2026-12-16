@@ -114,7 +114,10 @@ static void ExecuteNavigation(const ScreenCommonPendingNavigation& target) {
     }
 }
 
+static bool s_last_navigation_executed = false;
+
 static void ProcessPendingNavigation(lv_timer_t*) {
+    s_last_navigation_executed = false;
     if (pending_navigation.kind == ScreenCommonNavigationKind::None ||
         pending_navigation.origin != lv_screen_active() ||
         pending_navigation.standby != (s_navigation.is_standby != nullptr && s_navigation.is_standby())) {
@@ -141,6 +144,7 @@ static void ProcessPendingNavigation(lv_timer_t*) {
     const int64_t build_start = esp_timer_get_time();
     ExecuteNavigation(target);
     PerfRecord(PERF_NAV_BUILD, esp_timer_get_time() - build_start);
+    s_last_navigation_executed = true;
 }
 
 static void RequestNavigation(ScreenCommonNavigationKind kind, ScreenFactory factory = nullptr, bool next_tick = false,
@@ -291,13 +295,21 @@ void ScreenLoadReplace(lv_obj_t* new_scr) {
     }
 }
 
-void ScreenPollPendingWork() {
+bool ScreenPollPendingWork() {
     UiFontPoll();
     if (s_navigation.poll_navigation) {
         s_navigation.poll_navigation();
+    }
+    // 每輪 tick 直接嘗試待處理導航（波形完成會喚醒 tick），
+    // 不等 20ms 重試計時器；計時器保留作後備。
+    if (pending_navigation.kind != ScreenCommonNavigationKind::None) {
+        ProcessPendingNavigation(nullptr);
+    } else {
+        s_last_navigation_executed = false;
     }
     ScreenLvAsyncDrain();
     UiPageLifecycle::Poll(pending_navigation.kind != ScreenCommonNavigationKind::None);
     HapticRefreshZones();
     ScreenScrollbarPoll();
+    return s_last_navigation_executed;
 }

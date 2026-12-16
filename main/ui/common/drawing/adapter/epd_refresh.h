@@ -142,6 +142,9 @@ void EpdRequestContentChange();
 /** @brief 结束本任务的一层构建/绘制；全部退出后才可等待物理刷新。 */
 void EpdEndUiRender();
 
+/** @brief 登記波形完成喚醒回呼（worker 任務呼叫，僅可做任務通知等非阻塞動作）。 */
+void EpdSetUiWakeCallback(void (*fn)());
+
 /** @brief 设置当前显示效果，具体支持范围由后端限定。 */
 void EpdSetEffect(EpdEffect effect);
 

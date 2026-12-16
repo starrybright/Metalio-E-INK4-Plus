@@ -62,6 +62,10 @@ static int64_t s_vk_hold_down_us = 0;
 static bool s_vk_hold_long = false;
 static std::atomic<bool> s_ui_finger_down{false};
 static std::atomic<bool> s_ui_touch_cancelled{false};
+static std::atomic<int64_t> s_ui_press_start_us{0};
+static std::atomic<bool> s_ui_finger_moved{false};
+static int s_ui_press_x = 0;
+static int s_ui_press_y = 0;
 
 struct CoverKey {
     const char* name;
@@ -176,14 +180,36 @@ static uint32_t OnTouchSample(touch_input_sample_state_t state, int raw_x, int r
     }
     if (!s_ui_finger_down) {
         s_ui_finger_down = true;
+        s_ui_press_start_us.store(esp_timer_get_time(), std::memory_order_release);
+        s_ui_finger_moved.store(false, std::memory_order_release);
+        s_ui_press_x = ux;
+        s_ui_press_y = uy;
         HapticBeginPress();
         HapticTryPulseAtUiPoint(static_cast<int16_t>(ux), static_cast<int16_t>(uy));
+    } else if (!s_ui_finger_moved.load(std::memory_order_relaxed)) {
+        const int dx = ux - s_ui_press_x;
+        const int dy = uy - s_ui_press_y;
+        if (dx * dx + dy * dy > 24 * 24) {
+            s_ui_finger_moved.store(true, std::memory_order_release);
+        }
     }
     return HapticCapturePress();
 }
 
 bool TouchUiFingerIsDown() {
     return s_ui_finger_down;
+}
+
+int TouchUiPressAgeMs() {
+    if (!s_ui_finger_down.load(std::memory_order_acquire)) {
+        return -1;
+    }
+    const int64_t start = s_ui_press_start_us.load(std::memory_order_acquire);
+    return start > 0 ? static_cast<int>((esp_timer_get_time() - start) / 1000) : -1;
+}
+
+bool TouchUiFingerMoved() {
+    return s_ui_finger_moved.load(std::memory_order_acquire);
 }
 
 bool TouchUiHasPendingEdges() {

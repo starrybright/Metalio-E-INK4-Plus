@@ -95,6 +95,7 @@ static unsigned pending_screen_change = 0;
 void (*after_submit)() = nullptr;  // 下一次提交後的單次回呼（恢復）
 static int64_t pending_at = 0;
 static int64_t pending_first_at = 0;  // 本批第一筆提交時刻（量測佇列等待）
+static void (*ui_wake_callback)() = nullptr;  // 波形完成喚醒 UI tick
 static std::atomic<bool> busy{false}, test_active{false}, stop_test{false};
 static std::atomic<unsigned> render_owner{0};              // 0 为空闲，1 为 UI 构建/绘制，2 为物理更新。
 static std::atomic<bool> panel_requested{false};           // 更新任务等待交接时阻止新的 UI 绘制。
@@ -564,8 +565,10 @@ static void Worker(void*) {
         const uint32_t navigation_at_dequeue = navigation_generation.load(std::memory_order_acquire);
         if (submitted != consumed && !navigation_pending.load(std::memory_order_acquire)) {
             // 合并切页构建与状态更新，仅等待合并窗口的剩余时间。
+            // 15ms 足以併入同輪 tick 的狀態列更新；更晚的提交會在波形期間
+            // 自然合併到下一幀，不需要 60ms 的固定等待（實測每切頁省 45ms）。
             if (pending_screen_change) {
-                const int64_t remaining_us = 60000 - (esp_timer_get_time() - pending_at);
+                const int64_t remaining_us = 15000 - (esp_timer_get_time() - pending_at);
                 if (remaining_us > 0) {
                     wait_ticks = static_cast<TickType_t>(
                         (remaining_us * configTICK_RATE_HZ + 999999) / 1000000);
@@ -726,9 +729,13 @@ static void Worker(void*) {
             // 延後有界：確認框有逾時、進度頁以升級結束或失敗收尾；強制全刷
             // （full／profile_full／state_unknown）不受此延後影響。
             const bool ota_card_active = OtaConfirmDialog::IsActive() || OtaUpgradeScreen::IsActive();
-            bool promote = !clean_reveal && (profile_full || full || state_unknown ||
-                                             (pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
-                                              partials.load() >= full_refresh_count.load() && !ota_card_active));
+            // 週期清殘影延到自然邊界：切頁/翻頁才升級 GC16，避免落在按下或
+            // 狀態幀把一次點按變成 700ms 卡頓；計數保留，達兩倍間隔仍強制清。
+            const bool periodic_due = pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
+                                      partials.load() >= full_refresh_count.load() && !ota_card_active &&
+                                      (screen_change || turn ||
+                                       partials.load() >= full_refresh_count.load() * 2);
+            bool promote = !clean_reveal && (profile_full || full || state_unknown || periodic_due);
             if (promote) {
                 PerfCount(PERF_CNT_GC_PROMOTES, 1);
             }
@@ -819,7 +826,10 @@ static void Worker(void*) {
                 gray_on_panel = pattern == static_cast<int>(EpdPattern::Gray);
                 if (actual_mode == MODE_GC16 || clean_reveal) {
                     partials.store(0);
-                } else if (changed > 0 || equalize_black) {
+                } else if (equalize_black ||
+                           (changed > epd_width() * epd_height() / 100 && !top_strip_only)) {
+                    // 頂部狀態列與微小狀態幀不計入週期清殘影，避免時鐘跳字
+                    // 每分鐘推進計數、把 GC 落在無關的點按上。
                     ++partials;
                 }
                 if (light) {
@@ -840,8 +850,18 @@ static void Worker(void*) {
             PerfNoteFrameDone(sequence);
         }
         busy.store(false);
+        if (frame) {
+            // 波形完成即喚醒 UI tick 處理導航與待渲染幀，不等輪詢週期。
+            if (auto* wake = ui_wake_callback) {
+                wake();
+            }
+        }
         PerfMaybeReport();
     }
+}
+
+void EpdSetUiWakeCallback(void (*fn)()) {
+    ui_wake_callback = fn;
 }
 
 bool EpdTryBeginUiRender() {

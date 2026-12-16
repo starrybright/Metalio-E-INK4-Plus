@@ -134,9 +134,8 @@ extern "C" void PerfMaybeReport(void) {
     }
     const uint32_t done_frames = counters[PERF_CNT_FRAMES];
     ESP_LOGI(kTag,
-             "PERF window_ms=%lld profile=%d full_n=%d frames=%u submits=%u coalesced=%u screen=%u gray=%u gc=%u "
-             "render_deferred=%u nav_retries=%u changed_avg=%u glyph_lookups=%u sd_hit=%u sd_miss=%u "
-             "heap_int=%u heap_psram=%u heap_int_min=%u",
+             "PERF win=%lld prof=%d full_n=%d frames=%u submits=%u coal=%u screen=%u gray=%u gc=%u "
+             "rdef=%u nretry=%u chg=%u glyph=%u sdh=%u sdm=%u heap=%u psram=%u hmin=%u",
              static_cast<long long>((now - last) / 1000), g_profile.load(std::memory_order_relaxed),
              g_full_n.load(std::memory_order_relaxed), done_frames, counters[PERF_CNT_SUBMITS],
              counters[PERF_CNT_COALESCED], counters[PERF_CNT_SCREEN_CHANGES], counters[PERF_CNT_GRAY_FRAMES],

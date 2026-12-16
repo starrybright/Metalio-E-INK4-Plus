@@ -83,6 +83,8 @@ static bool BlitL8ToEpdFullScreen(const RasterImage& img, ReadingStandbyRect rec
 #define TAG "lv_epdiy"
 
 static std::atomic<bool> s_force_full{false};
+static TaskHandle_t s_tick_task = nullptr;
+static std::atomic<bool> s_render_pending{false};  // 有失效區域因面板忙/按下合併而待渲染
 static std::atomic<bool> s_stream_paint{false};
 static std::atomic<bool> s_freeze_updates{false};
 static std::atomic<bool> s_defer_standby_commit{false};     // 进待机先攒 FB，Park 再推白上屏
@@ -101,12 +103,21 @@ static LvAdapterEpdiy* s_instance = nullptr;
 
 // StartNetwork/激活占着 app_main：须另起 Tick 才能把顶栏刷到墨水屏（对齐 397 LVGL 任务）
 static void DisplayTickTask(void* /*arg*/) {
+    s_tick_task = xTaskGetCurrentTaskHandle();
     while (true) {
         auto* d = LvAdapterEpdiy::Instance();
         if (d != nullptr) {
             d->Tick();
         }
-        vTaskDelay(pdMS_TO_TICKS(10));
+        // 波形完成由 worker 通知喚醒，立即處理導航/待渲染幀；
+        // 無通知時維持 10ms 輪詢。
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10));
+    }
+}
+
+static void WakeDisplayTick() {
+    if (s_tick_task != nullptr) {
+        xTaskNotifyGive(s_tick_task);
     }
 }
 
@@ -116,6 +127,7 @@ static bool StartDisplayTickTaskOnce() {
         return true;
     }
     // 栈字节；对齐 397 LVGL 16KB（局刷深 + 部分页勿再往栈上塞大缓冲）
+    EpdSetUiWakeCallback(WakeDisplayTick);
     if (FirmwareCreateTask(DisplayTickTask, "lv_epdiy_tick", 16 * 1024, nullptr, 2, nullptr, 1, 0) != pdPASS) {
         ESP_LOGE(TAG, "operation=setup_ui stage=start_tick result=task_unavailable");
         return false;
@@ -193,6 +205,16 @@ static bool RenderDisplay(lv_display_t* display, bool wait) {
     if (s_freeze_updates.load(std::memory_order_relaxed)) {
         return false;
     }
+    if (!wait && !s_stream_paint.load(std::memory_order_relaxed)) {
+        // 按下幀合併：手指剛按下且未拖曳時延後渲染，讓放開後的點擊/
+        // 導航目標幀取代按下反白幀，省一整段波形（實測 DU 約 344ms）；
+        // 震動回饋不受影響。按住超過門檻（長按）或開始拖曳即照常渲染。
+        const int press_age_ms = TouchUiPressAgeMs();
+        if (press_age_ms >= 0 && press_age_ms < 180 && !TouchUiFingerMoved()) {
+            s_render_pending.store(true, std::memory_order_release);
+            return false;
+        }
+    }
     if (display == nullptr) {
         display = lv_display_get_default();
     }
@@ -203,11 +225,13 @@ static bool RenderDisplay(lv_display_t* display, bool wait) {
     LvAdapterEpdiyUiRenderGuard guard(wait);
     if (!guard) {
         PerfCount(PERF_CNT_RENDER_DEFERRED, 1);
+        s_render_pending.store(true, std::memory_order_release);
         return false;
     }
     const int64_t render_start = esp_timer_get_time();
     lv_display_refr_timer(timer);
     PerfRecord(PERF_RENDER, esp_timer_get_time() - render_start);
+    s_render_pending.store(false, std::memory_order_release);
     return true;
 }
 
@@ -913,6 +937,7 @@ void LvAdapterEpdiy::Tick() {
             PagerKey_Drain();
             UiInputPoll();
             if (touch_input_has_pending_edges()) {
+                s_render_pending.store(true, std::memory_order_release);
                 for (auto* input = lv_indev_get_next(nullptr); input; input = lv_indev_get_next(input)) {
                     if (lv_indev_get_type(input) == LV_INDEV_TYPE_POINTER && lv_indev_get_display(input) == s_disp) {
                         lv_indev_read(input);
@@ -921,7 +946,7 @@ void LvAdapterEpdiy::Tick() {
                 HapticUseInputPress(0);
             }
         }
-        ScreenPollPendingWork();
+        const bool navigation_executed = ScreenPollPendingWork();
         if (StandbyPresentation::IsActive() && !s_standby_loading_notice_shown && StandbyWallpaper_IsLoadingSlow()) {
             s_standby_loading_notice_shown = true;
             ShowWallpaperLoading();
@@ -929,6 +954,11 @@ void LvAdapterEpdiy::Tick() {
         const int64_t t0 = esp_timer_get_time();
         lv_timer_handler();
         HapticUseInputPress(0);
+        if (!powering_off_ && (navigation_executed || s_render_pending.load(std::memory_order_acquire))) {
+            // 導航目標頁或先前延後的幀立即渲染，不等 33ms refr 計時器；
+            // 面板仍忙或按下合併中時 RenderDisplay 會保留待渲染標記。
+            RenderDisplay(s_disp, false);
+        }
         const int64_t dt = esp_timer_get_time() - t0;
         const int64_t round_us = esp_timer_get_time() - round_start;
         PerfRecord(PERF_LV_TIMERS, dt);
