@@ -78,6 +78,24 @@ static constexpr int kNavTabCount = 5;
 static constexpr int kReadingCardSideInset = 4;    // 主卡片左右内收的物理像素
 static constexpr int kReadingCardBorderWidth = 2;  // 顶部及导航横向分隔线宽度
 
+// 漫畫（頁面圖）無文字層，聽書分頁隱藏；判準與整頁問 AI／選取隱藏一致。
+static bool HideAudiobookTab() {
+    const auto& st = Book_State();
+    return st.reader.session && st.reader.session->IsPageImagesMode();
+}
+
+static int NavVisibleTabCount(bool hide_audiobook) {
+    return hide_audiobook ? kNavTabCount - 1 : kNavTabCount;
+}
+
+// 分頁 id → 分頁列槽位；隱藏聽書時其後分頁往前遞補，id 本身不變。
+static int NavTabSlot(int tab, bool hide_audiobook) {
+    if (tab < 0 || tab >= kNavTabCount || (hide_audiobook && tab == kTabAudiobook)) {
+        return -1;
+    }
+    return hide_audiobook && tab > kTabAudiobook ? tab - 1 : tab;
+}
+
 struct BookSettingsSheetSheetBinding {
     lv_obj_t* button;
     lv_event_cb_t event;
@@ -98,6 +116,7 @@ static lv_obj_t *s_bookmark_button = nullptr, *s_bookmark_icon = nullptr, *s_dur
                 *s_progress_value = nullptr, *s_progress_slider = nullptr, *s_chapter_prev = nullptr,
                 *s_chapter_next = nullptr;
 static int s_live_tab = -1, s_live_width = 0, s_live_height = 0;
+static bool s_live_hide_audiobook = false;  // 現有分頁列是否已隱藏聽書（漫畫頁面圖）
 static int s_live_settings_page = -1;
 static uint32_t s_live_font_revision = 0; // 现有字体控件对应的目录内容代次
 static lv_obj_t* s_voice_list = nullptr;  // 音色选择分页列表（对齐电话记录整页翻）
@@ -2888,11 +2907,13 @@ static void UpdateReadingSheetTabSelection(int previous, int selected, int label
     if (previous == selected) {
         return;
     }
+    const bool hide_audiobook = HideAudiobookTab();
     for (const int index : {previous, selected}) {
-        if (index < 0 || index >= kNavTabCount) {
+        const int slot = NavTabSlot(index, hide_audiobook);
+        if (slot < 0) {
             continue;
         }
-        auto* button = lv_obj_get_child(s_tab_nav, index);
+        auto* button = lv_obj_get_child(s_tab_nav, slot);
         auto* label = lv_obj_get_child(button, 1);
         ScreenFitLabel(label, label_width, label_height,
                        UiFont(index == selected ? UiFontRole::TitleEmphasis : UiFontRole::Body));
@@ -2901,7 +2922,7 @@ static void UpdateReadingSheetTabSelection(int previous, int selected, int label
         lv_obj_add_flag(s_tab_selection, LV_OBJ_FLAG_HIDDEN);
         return;
     }
-    lv_obj_set_parent(s_tab_selection, lv_obj_get_child(s_tab_nav, selected));
+    lv_obj_set_parent(s_tab_selection, lv_obj_get_child(s_tab_nav, NavTabSlot(selected, hide_audiobook)));
     lv_obj_align(s_tab_selection, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_clear_flag(s_tab_selection, LV_OBJ_FLAG_HIDDEN);
 }
@@ -2920,12 +2941,20 @@ static void BuildReadingBottomSheet() {
         st.settings.bookmark_ui_path = st.reader.session->Info().path;
     }
     CancelBookDetails();
+    const bool hide_audiobook = HideAudiobookTab();
+    if (hide_audiobook && st.settings.reader_tab == kTabAudiobook) {
+        // 漫畫書不顯示聽書分頁：殘留的聽書分頁狀態退回預設卡片。
+        st.settings.reader_tab = kDurationTab;
+        st.settings.audiobook_voice_picker = false;
+        st.settings.audiobook_custom_timer_picker = false;
+    }
     const int previous_tab = s_live_tab;
     const bool bookmark_multi = st.settings.reader_tab == kTabBookmark && st.settings.bookmark_multi;
     const bool font_multi = st.settings.reader_tab == 1 && (st.settings.font_multi || st.ttf.ttf_multi);
     const int nav_h = ReadingSheetNavReserve();
     const bool reuse_tabs = !bookmark_multi && !font_multi && s_tab_nav && lv_obj_get_parent(s_tab_nav) == sheet &&
                             s_live_width == LV_HOR_RES && s_live_height == LV_VER_RES &&
+                            s_live_hide_audiobook == hide_audiobook &&
                             lv_obj_get_style_height(s_tab_nav, LV_PART_MAIN) == nav_h;
     if (!reuse_tabs || previous_tab != st.settings.reader_tab ||
         s_live_settings_page != st.settings.reader_settings_page) {
@@ -3092,8 +3121,8 @@ static void BuildReadingBottomSheet() {
     const int label_height =
         std::max<int>(Book_ItemFont()->line_height, UiFont(UiFontRole::TitleEmphasis)->line_height);
     if (reuse_tabs) {
-        UpdateReadingSheetTabSelection(previous_tab, st.settings.reader_tab, sheet_width / kNavTabCount - UiSx(8),
-                                       label_height);
+        UpdateReadingSheetTabSelection(previous_tab, st.settings.reader_tab,
+                                       sheet_width / NavVisibleTabCount(hide_audiobook) - UiSx(8), label_height);
     } else if (bookmark_multi) {
         const char* actions[] = {LangString_COMMON_CANCEL, LangString_COMMON_SELECT_ALL, LangString_COMMON_REMOVE};
         const BookSettingsSheetBookmarkAction codes[] = {kBookmarkCancel, kBookmarkAll, kBookmarkRemove};
@@ -3135,12 +3164,17 @@ static void BuildReadingBottomSheet() {
         const lv_image_dsc_t* icons[] = {SheetTocIcon(), SheetFontIcon(), SheetAudiobookIcon(), SheetBookmarkNavIcon(),
                                          SheetSettingsIcon()};
         const int padding = LV_HOR_RES > LV_VER_RES ? 4 : UiSy(8);
+        const int nav_count = NavVisibleTabCount(hide_audiobook);
         const int icon_edge =
-            std::max(1, std::min<int>({32, sheet_width / kNavTabCount - 2 * padding,
+            std::max(1, std::min<int>({32, sheet_width / nav_count - 2 * padding,
                                       nav_h - bottom_gap - 2 - label_height - UiSy(4) - 2 * padding}));
         for (int i = 0; i < kNavTabCount; ++i) {
-            auto* btn = SheetBox(nav, sheet_width / kNavTabCount, nav_h - bottom_gap - 2);
-            lv_obj_set_pos(btn, i * sheet_width / kNavTabCount, 1);
+            const int slot = NavTabSlot(i, hide_audiobook);
+            if (slot < 0) {
+                continue;
+            }
+            auto* btn = SheetBox(nav, sheet_width / nav_count, nav_h - bottom_gap - 2);
+            lv_obj_set_pos(btn, slot * sheet_width / nav_count, 1);
             lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
             HapticAttachClick(btn);
             lv_obj_add_event_cb(btn, SheetTabEvent, LV_EVENT_CLICKED,
@@ -3155,12 +3189,12 @@ static void BuildReadingBottomSheet() {
             lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, padding);
             auto* label = SheetLabel(
                 btn, tabs[i], UiFont(st.settings.reader_tab == i ? UiFontRole::TitleEmphasis : UiFontRole::Body));
-            ScreenFitLabel(label, sheet_width / kNavTabCount - UiSx(8), label_height,
+            ScreenFitLabel(label, sheet_width / nav_count - UiSx(8), label_height,
                            lv_obj_get_style_text_font(label, LV_PART_MAIN));
             lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -padding);
         }
-        auto* selected = lv_obj_get_child(nav, duration ? 0 : st.settings.reader_tab);
-        s_tab_selection = SheetBox(selected, std::min<int>(UiSx(44), sheet_width / kNavTabCount), UiSy(2));
+        auto* selected = lv_obj_get_child(nav, duration ? 0 : NavTabSlot(st.settings.reader_tab, hide_audiobook));
+        s_tab_selection = SheetBox(selected, std::min<int>(UiSx(44), sheet_width / nav_count), UiSy(2));
         lv_obj_set_style_bg_color(s_tab_selection, UiColorForeground(), 0);
         lv_obj_set_style_bg_opa(s_tab_selection, LV_OPA_COVER, 0);
         lv_obj_align(s_tab_selection, LV_ALIGN_BOTTOM_MID, 0, 0);
@@ -3189,6 +3223,7 @@ static void BuildReadingBottomSheet() {
     }
     s_live_body = body;
     s_live_tab = st.settings.reader_tab;
+    s_live_hide_audiobook = hide_audiobook;
     s_live_width = LV_HOR_RES;
     s_live_height = LV_VER_RES;
     s_live_settings_page = st.settings.reader_settings_page;
@@ -3260,6 +3295,9 @@ void ResizeReadingBottomSheet() {
 void SelectReadingSheetTab(int tab) {
     if (tab < 0 || tab >= kNavTabCount) {
         return;
+    }
+    if (tab == kTabAudiobook && HideAudiobookTab()) {
+        return;  // 漫畫書無聽書分頁（縱深防禦）
     }
     const auto& settings = Book_State().settings;
     if (tab != 1 && !(tab == kTabSettings && settings.reader_settings_page != kSettingsHome) &&

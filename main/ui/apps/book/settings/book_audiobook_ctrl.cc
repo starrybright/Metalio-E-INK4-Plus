@@ -67,6 +67,12 @@ static bool AudiobookReaderVisible() {
            !st.reader.opening.load() && !st.reader.standby_paused && !st.reader.deferred_cleanup;
 }
 
+// 漫畫（頁面圖）無文字層：聽書不啟動，判準與整頁問 AI／選取隱藏一致。
+static bool AudiobookPageImagesBook() {
+    const auto& st = Book_State();
+    return st.reader.session && st.reader.session->IsPageImagesMode();
+}
+
 static bool AudiobookSleepExpired() {
     const int64_t until_us = s_sleep_until_us.load(std::memory_order_acquire);
     return until_us > 0 && esp_timer_get_time() >= until_us;
@@ -180,7 +186,8 @@ static void MaybeToastAudiobookNetworkError() {
 }
 
 static void StartSessionIfNeeded(bool force = false) {
-    if (!AudiobookPrefsEnabled() || !AudiobookReaderVisible() || AudiobookSleepExpired()) {
+    if (!AudiobookPrefsEnabled() || !AudiobookReaderVisible() || AudiobookSleepExpired() ||
+        AudiobookPageImagesBook()) {
         return;
     }
     if (s_preview_mode || s_voice_picker_hold || (!force && AudiobookSessionIsActive())) {
@@ -225,6 +232,17 @@ void BookAudiobookApplyEnabled(bool enabled) {
 
 void BookAudiobookNotifyPageChanged(bool from_audiobook_auto) {
     if (!AudiobookPrefsEnabled()) {
+        return;
+    }
+    if (AudiobookPageImagesBook()) {
+        // 切到漫畫書：停止會話，不把頁面圖當空白頁自動翻頁。
+        s_wanted.store(false);
+        s_next_page_requested.store(false);
+        s_auto_turn_queued = false;
+        ClearPlaybackIntent();
+        AudiobookPreviewStop();
+        AudiobookSessionForgetPosition();
+        AudiobookSessionStop();
         return;
     }
     CapturePageText();
@@ -319,7 +337,7 @@ void BookAudiobookOnVoicePickerClosed() {
 }
 
 void BookAudiobookPreviewVoice(const char* per) {
-    if (!AudiobookReaderVisible() || !s_voice_picker_hold) {
+    if (!AudiobookReaderVisible() || !s_voice_picker_hold || AudiobookPageImagesBook()) {
         return;
     }
     s_wanted.store(false);
@@ -333,8 +351,16 @@ void BookAudiobookPreviewVoice(const char* per) {
 }
 
 void BookAudiobookPoll() {
+    const bool page_images = AudiobookPageImagesBook();
+    if (page_images && (AudiobookSessionIsActive() || s_restart_pending || s_next_page_requested.load())) {
+        // 文字書聽書中切到漫畫書：立即停止會話與自動翻頁。
+        s_next_page_requested.store(false);
+        s_auto_turn_queued = false;
+        s_restart_pending = false;
+        AudiobookSessionStop();
+    }
     const bool wanted = AudiobookPrefsEnabled() && AudiobookReaderVisible() && !AudiobookSleepExpired() &&
-                        !s_preview_mode && !s_voice_picker_hold;
+                        !s_preview_mode && !s_voice_picker_hold && !page_images;
     s_wanted.store(wanted);
     if (s_next_page_requested.load() && !s_auto_turn_queued) {
         if (!wanted || !AudiobookSessionIsActive() || !AudiobookSessionWantsResume()) {
