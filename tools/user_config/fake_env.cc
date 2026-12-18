@@ -113,6 +113,13 @@ esp_err_t nvs_erase_key(nvs_handle_t handle, const char* key) {
     return ns.erase(key) ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
 }
 
+esp_err_t nvs_erase_all(nvs_handle_t handle) {
+    auto h = Handles().find(handle);
+    if (h == Handles().end()) return ESP_ERR_NVS_NOT_FOUND;
+    NvsStore()[h->second.ns].clear();
+    return ESP_OK;
+}
+
 esp_err_t nvs_get_i32(nvs_handle_t handle, const char* key, int32_t* value) {
     auto h = Handles().find(handle);
     if (h == Handles().end()) return ESP_ERR_NVS_NOT_FOUND;
@@ -208,6 +215,14 @@ unsigned SdAccessMountGeneration() { return g_sd_generation; }
 
 SdAccessTransaction::SdAccessTransaction() : admitted_(g_sd_mounted) {}
 
+// Upstream v2.0.93 reset-flow additions.
+StorageError SdAccessStatus() {
+    return g_sd_mounted ? StorageError{} : StorageError{StorageErrorCode::NotReady};
+}
+void SdAccessQuiesce() {}
+void SdAccessResume() {}
+SdAccessTransition::SdAccessTransition(unsigned) : admitted_(g_sd_mounted) {}
+
 int SdEnsureDirectory(const char* path) {
     std::error_code ec;
     std::filesystem::create_directories(path, ec);
@@ -258,3 +273,15 @@ bool FakeSdReadFile(const char* path, std::string& content) {
     content = ss.str();
     return true;
 }
+
+// Upstream v2.0.93 reset-flow additions.
+#include "business/transfer/sd_files.h"
+SdFileStatus SdFileDelete(const char* path, bool recursive, uint32_t* deleted,
+                          const std::atomic<bool>*, SdFileDeletePolicy) {
+    std::error_code ec;
+    const auto removed = recursive ? std::filesystem::remove_all(path, ec)
+                                   : std::filesystem::remove(path, ec);
+    if (deleted) *deleted = static_cast<uint32_t>(removed);
+    return ec ? SdFileStatus::Failed : SdFileStatus::Ok;
+}
+bool SystemRequestReboot() { return true; }

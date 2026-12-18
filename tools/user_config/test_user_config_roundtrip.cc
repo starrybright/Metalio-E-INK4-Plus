@@ -3,7 +3,7 @@
 // Build & run (from repo root):
 //   g++ -std=c++17 -fsanitize=address,undefined \
 //       -I tools/user_config/host_stubs -I tools/user_config \
-//       -I main/sysmgmt/storage \
+//       -I main -I main/sysmgmt/storage \
 //       -I managed_components/espressif__cjson/cJSON \
 //       -o /tmp/test_user_config_roundtrip \
 //       tools/user_config/test_user_config_roundtrip.cc \

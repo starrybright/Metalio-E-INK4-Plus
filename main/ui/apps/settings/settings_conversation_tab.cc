@@ -404,7 +404,7 @@ static void OpenUrlKeyboard() {
     std::snprintf(s_edited_url, sizeof(s_edited_url), "%s",
                   s_url_for_selfhost ? ChatCloudSelfhostStoredOtaUrl().c_str()
                                      : ChatCloudXiaozhiStoredOtaUrl().c_str());
-    s_url_keyboard = ScreenKeyboardCreate(panel, [](ScreenKeyboardEvent event, const char* text, void*) {
+    s_url_keyboard = ScreenKeyboardCreate(panel, s_url_input, [](ScreenKeyboardEvent event, const char* text, void*) {
         size_t length = std::strlen(s_edited_url);
         switch (event) {
             case ScreenKeyboardEvent::kInsert:

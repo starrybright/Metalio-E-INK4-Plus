@@ -492,7 +492,7 @@ static void RebuildListPage() {
                                                          : LangString_TASK_STALE_HINT;
             lv_label_set_text(header, header_txt);
             lv_obj_set_width(header, lv_pct(100));
-            lv_obj_set_style_text_font(header, entry.header == 3 ? ChecklistFont() : ChecklistTitleFont(), 0);
+            lv_obj_set_style_text_font(header, entry.header == 3 ? ChecklistFont() : ScreenListTitleFont(), 0);
             lv_obj_set_style_text_color(header, UiColorForeground(), 0);
             lv_obj_set_user_data(header, reinterpret_cast<void*>(static_cast<intptr_t>(-2)));
             lv_obj_clear_flag(header, LV_OBJ_FLAG_CLICKABLE);
