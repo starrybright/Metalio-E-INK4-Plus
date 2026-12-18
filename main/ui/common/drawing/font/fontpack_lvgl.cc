@@ -20,7 +20,6 @@
 #include "epdfont.h"
 #include "ui_fonts.h"
 #include "ui/common/drawing/ui_profile.h"
-#include "infra/diagnostics/perf_stats.h"
 
 static constexpr const char* TAG = "fontpack_lv";
 
@@ -86,7 +85,6 @@ static bool GetSdGlyph(uint32_t letter, uint16_t size, uint16_t bpp, GlyphData* 
     const uint64_t key = fontpack_make_key(letter, size, bpp);
     for (unsigned i = 0; cache && i < capacity; ++i) {
         if (cache[i].key == key && now - cache[i].loaded < ttl) {
-            PerfCount(PERF_CNT_GLYPH_SD_HITS, 1);
             if (cache[i].result != FONT_LOADER_OK) {
                 return false;
             }
@@ -94,7 +92,6 @@ static bool GetSdGlyph(uint32_t letter, uint16_t size, uint16_t bpp, GlyphData* 
             return true;
         }
     }
-    PerfCount(PERF_CNT_GLYPH_SD_MISSES, 1);
     const int err = font_loader_read_sd(SD_PATH_FONT_EXT, letter, size, bpp, glyph);
     if (err != FONT_LOADER_OK && err != FONT_LOADER_ERR_NOT_FOUND) {
         // 缺少可选文件保持静默；损坏及 I/O 原因已在读取层记录，延后重试避免刷屏。

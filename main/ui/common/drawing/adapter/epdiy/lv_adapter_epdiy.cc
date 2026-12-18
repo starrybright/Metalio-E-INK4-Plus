@@ -23,7 +23,6 @@
 #include <font_awesome.h>
 #include "ui/common/runtime/haptic_feedback.h"
 #include "infra/tasks/task_create.h"
-#include "infra/diagnostics/perf_stats.h"
 #include "business/conversation/conversation_presentation.h"
 #include "business/conversation/activation_polling.h"
 #include "sysmgmt/system_state.h"
@@ -224,14 +223,9 @@ static bool RenderDisplay(lv_display_t* display, bool wait) {
     }
     LvAdapterEpdiyUiRenderGuard guard(wait);
     if (!guard) {
-        if (!s_render_pending.exchange(true, std::memory_order_acq_rel)) {
-            PerfCount(PERF_CNT_RENDER_DEFERRED, 1);
-        }
         return false;
     }
-    const int64_t render_start = esp_timer_get_time();
     lv_display_refr_timer(timer);
-    PerfRecord(PERF_RENDER, esp_timer_get_time() - render_start);
     s_render_pending.store(false, std::memory_order_release);
     return true;
 }
@@ -378,13 +372,11 @@ static void flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map)
     const int disp_h = (int)lv_display_get_vertical_resolution(disp);
     // Full refresh drives every pixel, but preserves the complete rendered target.
     // A partial invalidation must never erase the rest of the framebuffer.
-    const int64_t blit_start = esp_timer_get_time();
     if (lv_display_get_color_format(disp) == LV_COLOR_FORMAT_I1) {
         blit_i1_area_to_epdiy(px_map, area, fb, disp_w, disp_h);
     } else {
         blit_l8_area_to_epdiy(px_map, area, fb, disp_w, disp_h);
     }
-    PerfRecord(PERF_BLIT, esp_timer_get_time() - blit_start);
 
     if (lv_display_flush_is_last(disp)) {
         const bool force = s_force_full.exchange(false);
@@ -962,10 +954,7 @@ void LvAdapterEpdiy::Tick() {
         }
         const int64_t dt = esp_timer_get_time() - t0;
         const int64_t round_us = esp_timer_get_time() - round_start;
-        PerfRecord(PERF_LV_TIMERS, dt);
-        PerfRecord(PERF_UI_TICK, round_us);
         Unlock();
-        PerfMaybeReport();
         if (round_us > 200 * 1000) {
             static int64_t last_log_us = 0;
             static unsigned suppressed = 0;
