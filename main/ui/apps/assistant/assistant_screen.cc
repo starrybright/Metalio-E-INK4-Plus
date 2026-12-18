@@ -332,13 +332,13 @@ lv_obj_t* AssistantScreen::Create() {
     lv_obj_set_style_text_color(scr, UiColorForeground(), 0);
     Assistant_DisableScroll(scr);
 
-    // 顶栏与其它 App 共用 ScreenCreateStatusBar（25@2），勿用会话 30px 字
     EpdStatusBar status = ScreenCreateStatusBar(scr);
     const lv_coord_t header_h = status.height;
     // 分人記憶人員列佔狀態欄下方一列，正文高度相應扣除（不覆蓋既有元素）；非小智服務商高度為 0。
     const lv_coord_t person_strip_h = AssistantPerson_StripHeight();
     const lv_coord_t body_h = LV_VER_RES - header_h - person_strip_h - kFooterH - kPageIndicatorH;
-    Assistant_State().layout.viewport_w = LV_HOR_RES - kContentPadX * 2;
+    const auto content_inset = ScreenPageInset(kContentPadX);
+    Assistant_State().layout.viewport_w = LV_HOR_RES - content_inset * 2;
     Assistant_State().layout.viewport_h = body_h - kContentPadY * 2;
     // S9＋脈絡卡改版：閱讀語音問會話時正文 viewport 頂部扣脈絡卡區
     // （卡片＋提示行，字幕在卡片下方分頁、卡片固定不捲走）、底部扣
@@ -375,7 +375,7 @@ lv_obj_t* AssistantScreen::Create() {
         lv_obj_set_style_margin_top(content, card_zone_h, 0);
     }
     lv_obj_set_style_radius(content, 0, 0);
-    lv_obj_set_style_pad_hor(content, kContentPadX, 0);
+    lv_obj_set_style_pad_hor(content, content_inset, 0);
     lv_obj_set_style_pad_ver(content, kContentPadY, 0);
     lv_obj_set_style_border_width(content, 0, 0);
     lv_obj_set_style_bg_color(content, UiColorBackground(), 0);
@@ -404,7 +404,9 @@ lv_obj_t* AssistantScreen::Create() {
         Assistant_State().ptt.ptt_wave_max_h = kPttWaveMinBarH;
     }
     lv_obj_t* ptt_wave = Assistant_CreatePttWaveHost(scr, Assistant_State().ptt.ptt_wave_max_h);
-    lv_obj_align(ptt_wave, LV_ALIGN_TOP_MID, 0, (header_h - Assistant_State().ptt.ptt_wave_max_h) / 2);
+    const bool reading = UiThemeIsReading();
+    lv_obj_align(ptt_wave, reading ? LV_ALIGN_TOP_LEFT : LV_ALIGN_TOP_MID, reading ? UiSx(15) : 0,
+                 (header_h - Assistant_State().ptt.ptt_wave_max_h) / 2);
     lv_obj_add_flag(ptt_wave, LV_OBJ_FLAG_HIDDEN);
 
     // 分人記憶人員列（狀態欄正下方，點按開選人覆蓋層）。
@@ -420,7 +422,7 @@ lv_obj_t* AssistantScreen::Create() {
     HapticAttachClick(page_hit);
     lv_obj_add_event_cb(page_hit, OnTouchPageClicked, LV_EVENT_CLICKED, nullptr);
 
-    const lv_coord_t bar_w = LV_HOR_RES - kFooterInset * 2;
+    const lv_coord_t bar_w = LV_HOR_RES - ScreenPageInset(kFooterInset) * 2;
     const lv_coord_t bar_h = kFooterH - UiSy(8);
     const lv_coord_t bar_left = (LV_HOR_RES - bar_w) / 2;
     const lv_coord_t bar_top = LV_VER_RES - UiSy(4) - bar_h;
@@ -437,7 +439,7 @@ lv_obj_t* AssistantScreen::Create() {
     Assistant_DisableScroll(bar);
     const bool baiwen = ChatCloudActiveProvider() == ChatCloudProvider::Baiwen;
     const bool camera_available = baiwen && Board::GetInstance().GetCamera() != nullptr;
-    // 百问固定预留拍照入口，检测完成只显示图标，不移动录音区域。
+    // 百問固定預留拍照入口，偵測完成只顯示圖示，不移動錄音區域。
     const lv_coord_t camera_w = baiwen ? kFooterActionW : 0;
     // PTT 熱區改為 scr 前景物件（89.22）：x 範圍同舊版（排除左側相機與
     // 右側貓爪區），y 向下擴至螢幕底緣、上擴 12px，讓按住微漂移不再

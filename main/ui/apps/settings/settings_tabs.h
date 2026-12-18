@@ -47,6 +47,9 @@ void SettingsPersonTab_Reset();
 /** @brief 自對話分頁開啟人員與記憶頁；返回鍵回到對話分頁 */
 void SettingsOpenPersonTab();
 
+/** @brief 依目前語言取得已選首頁主題名稱。 */
+const char* SettingsThemeTab_CurrentName();
+
 /** @brief 构建设置→主题页选项 */
 void SettingsThemeTab_Build(lv_obj_t* page);
 

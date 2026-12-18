@@ -26,12 +26,7 @@ constexpr lv_coord_t kFooterH = UiSy(36);
 constexpr lv_coord_t kActionH = UiSy(52);
 constexpr lv_coord_t kDeleteH = UiSy(48);
 constexpr lv_coord_t kPreviewGap = UiSy(12);  // 设置页纵向间距
-constexpr lv_coord_t kWpMultiBtnH = UiSy(36);
-constexpr lv_coord_t kWpUnderlineH = 2;
-constexpr lv_coord_t kWpUnderlinePadHor = UiSx(5);
-constexpr lv_coord_t kWpMultiDotSize = UiSx(6);
 constexpr lv_coord_t kWpCheckSize = UiSx(24);
-constexpr int64_t kWpSuppressRowClickUs = 400000;
 constexpr uint64_t kWpCheckPaintDebounceUs = 280000;
 constexpr int kGridCols = 3;
 constexpr int kGridRows = 3;
@@ -40,8 +35,6 @@ constexpr lv_coord_t kGridRowGap = UiSy(20);
 constexpr lv_coord_t kCoverRadius = UiSx(12);
 constexpr lv_coord_t kBtnRadius = 999;      // 胶囊
 constexpr lv_coord_t kGridFrameBorder = 2;  // 网格缩略外框；≥2px 减轻 DU 残影
-constexpr lv_coord_t kGridCellWDefault = UiSx(120);
-constexpr lv_coord_t kGridCoverHDefault = UiSy(160);
 constexpr lv_coord_t kPreviewMetaH = UiSy(36);
 constexpr lv_coord_t kPreviewBtnRowH = UiSy(48);
 constexpr lv_coord_t kPreviewChipH = UiSy(32);
@@ -73,8 +66,10 @@ struct WallpaperUiState {
         lv_obj_t* list_body = nullptr;
         lv_obj_t* list_host = nullptr;
         lv_obj_t* list_empty = nullptr;
-        lv_obj_t* page_lbl = nullptr;   // 页码；多选时靠右下
-        lv_obj_t* multi_bar = nullptr;  // 取消 / 全选 / 移除
+        lv_obj_t* manage_button = nullptr; // 阅读主题的管理开关
+        lv_obj_t* footer = nullptr;
+        lv_obj_t* page_lbl = nullptr;
+        lv_obj_t* multi_bar = nullptr;
         lv_obj_t* status_label = nullptr;
         lv_obj_t* preview_body = nullptr;
         lv_obj_t* preview_title = nullptr;
@@ -116,6 +111,7 @@ struct WallpaperUiState {
     std::atomic<bool> decode_paused{false};      // 待机时禁止加载图片
     std::string shutdown_name;
     std::string standby_name;
+    std::string reading_name;
     WallpaperRequest request; // 页面只接收结果，业务持有操作及执行状态
     uint32_t request_epoch = 0;
     uint32_t request_generation = 0;
@@ -131,17 +127,14 @@ struct WallpaperUiState {
         int64_t requested_us = 0;    // 無內容時 loading 提示的寬限起點
         bool loading = false;        // 当前目录页加载中
         bool failed = false;         // 当前目录页加载失败
-        bool screen_change = false;  // 合并请求后仍需提交页面切换
         StorageError error;           // 当前目录页失败原因
         int list_page = 0;
         int list_per_page = kGridCols * kGridRows;
         bool multi = false;
         std::vector<std::string> selected;  // 已选壁纸文件名，跨页保留
-        int64_t suppress_click_until_us = 0;
-        int suppress_click_idx = -1;
         lv_coord_t body_h = 0;
-        lv_coord_t grid_cell_w = kGridCellWDefault;
-        lv_coord_t grid_cover_h = kGridCoverHDefault;
+        lv_coord_t grid_cell_w = 0;  // BuildListBody 依主題版面計算後填入
+        lv_coord_t grid_cover_h = 0;
         int grid_page = -1;        // host 目前呈現的內容頁碼（格狀頁或空目錄提示）；-1 表示未呈現內容
         int grid_message = 0;      // host 目前呈現的訊息種類：0 無、1 載入中、2 錯誤
         std::string grid_signature;  // 上次建格時的視覺簽名（待機/關機標記、多選、已選、筆數）
@@ -187,6 +180,9 @@ bool Wallpaper_ReturnToReading(bool request);
 
 /** @brief 切换壁纸页 UI 模式 */
 void ShowMode(UiMode mode);
+
+/** @brief 按偏移切换壁纸页，返回当前方向是否仍可继续翻页。 */
+bool WallpaperPageRepeatStep(int page_delta);
 
 /** @brief 壁纸页盖板键短按 */
 bool Wallpaper_OnVkKey(const char* key);

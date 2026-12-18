@@ -41,7 +41,7 @@ bool StartReaderPageWork(std::unique_ptr<ReaderPageResult> result) {
     work->rtl = BookReaderPrefsTextDirection() == kBookReaderTextRightToLeft;
     work->underline = BookReaderPrefsUnderlineMode();
     work->antialias = BookReaderPrefsAntialias() != 0;
-    // P2：已存画线（书签＋备注皆画底线）与进行中的选区，随本次光栅一并画出。
+    // P2：已存畫線（書籤＋備註皆畫底線）與進行中的選區，隨本次光柵一併畫出。
     if (st.reader.session) {
         for (const auto& entry : st.reader.session->BookmarkStore().Entries()) {
             if (entry.type == BookBookmarkType::kHighlight || entry.type == BookBookmarkType::kNote) {
@@ -52,14 +52,15 @@ bool StartReaderPageWork(std::unique_ptr<ReaderPageResult> result) {
             work->highlight_ranges.push_back(st.reader.selection_range);
         }
     }
-    work->background = st.reader.session->IsPageImagesMode() ? 0 : BookReaderPrefsBackground();
+    const int background = st.reader.session->IsPageImagesMode() ? 0 : BookReaderPrefsBackground();
+    work->result->background_mode = background;
     const auto background_area = ReadBackgroundArea();
     work->screen_width = lv_area_get_width(&background_area);
     work->screen_height = lv_area_get_height(&background_area);
     const auto area = ReadContentArea();
     work->text_left = area.x1;
     work->text_top = area.y1;
-    if (work->background && st.reader.background_mode == work->background &&
+    if (background && st.reader.background_mode == background &&
         st.reader.background_image &&
         st.reader.background_image->width == work->screen_width &&
         st.reader.background_image->height == work->screen_height) {

@@ -26,10 +26,10 @@ const char* UiNetworkIcon(const NetworkStatus& status) {
         }
     }
     WifiSignalHysteresisReset(wifi_hysteresis);
-    if (status.phase != NetworkPhase::Ready) {
+    if (status.phase == NetworkPhase::Disabled) {
         return FONT_AWESOME_PLANE;
     }
-    if (status.signal < 0 || status.signal > 31) {
+    if (status.phase != NetworkPhase::Ready || status.signal < 0 || status.signal > 31) {
         return FONT_AWESOME_SIGNAL_OFF;
     }
     if (status.signal <= 9) {

@@ -13,6 +13,7 @@
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/runtime/haptic_feedback.h"
+#include "ui/common/runtime/lvgl/ui_dispatch.h"
 #include "ui/common/widgets/screen_common.h"
 #include "ui/common/widgets/screen_options.h"
 #include "ui/common/runtime/modal.h"
@@ -234,6 +235,7 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
     const bool boot = (mode == OtaConfirmDialog::Mode::Boot);
     const bool sd = (mode == OtaConfirmDialog::Mode::Sd);
     const bool manual = (mode == OtaConfirmDialog::Mode::Manual);
+    const bool bt_sd = (mode == OtaConfirmDialog::Mode::BtSd);
 
     lv_obj_t* card = lv_obj_create(root);
     lv_obj_remove_style_all(card);
@@ -262,6 +264,8 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
         std::snprintf(msg, sizeof(msg), LangString_OTA_MANUAL_CONFIRM_VER_FMT, current_ver, new_ver);
     } else if (manual) {
         std::snprintf(msg, sizeof(msg), LangString_OTA_MANUAL_CONFIRM_FMT, current_ver);
+    } else if (bt_sd) {
+        std::snprintf(msg, sizeof(msg), LangString_BT_OTA_SD_CONFIRM_FMT, current_ver);
     } else {
         std::snprintf(msg, sizeof(msg), LangString_OTA_CONFIRM_FMT, new_ver);
     }
@@ -321,7 +325,8 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
         s_window_modal.Bind(root, [](void*) { FinishChoice(OtaConfirmDialog::Choice::RemindLater); });
     }
     s_ui_alive.store(true, std::memory_order_release);
-    ESP_LOGI(TAG, "shown mode=%s cur=%s new=%s", boot ? "boot" : (sd ? "sd" : (manual ? "manual" : "about")),
+    ESP_LOGI(TAG, "shown mode=%s cur=%s new=%s",
+             boot ? "boot" : (sd ? "sd" : (manual ? "manual" : (bt_sd ? "bt_sd" : "about"))),
              current_ver, new_ver);
 }
 
@@ -517,4 +522,10 @@ void OtaConfirmDialog::CompleteHandoff() {
 
 bool OtaConfirmDialog::IsActive() {
     return s_input_locked.load(std::memory_order_acquire);
+}
+
+void OtaConfirmDialog::ShowMissingPackageNotice() {
+    if (!ScreenLvAsync([](void*) { ScreenShowToast(LangString_BT_OTA_FILE_MISSING); })) {
+        ESP_LOGW(TAG, "operation=notify result=ui_queue_full");
+    }
 }

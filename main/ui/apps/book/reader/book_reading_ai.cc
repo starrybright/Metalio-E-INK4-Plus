@@ -1370,7 +1370,7 @@ static bool AttachThumbToCurrentSlot() {
              fitted.height);
     // 每次建面板複製一份交給 slot（DELETE 時釋放），靜態縮圖保留供
     // 答案頁回問題頁重建。Attach 會清掉佔位標籤。
-    AttachPageImageToSlot(s_thumb_slot, new RasterImage(std::move(fitted)), true);
+    AttachPageImageToSlot(s_thumb_slot, new RasterImage(std::move(fitted)), EpdContentRole::Illustration);
     return true;
 }
 

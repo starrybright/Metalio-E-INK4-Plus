@@ -303,8 +303,17 @@ void StandbyClassic_BuildUi(lv_obj_t* root) {
     lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(spacer, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t* meta_row = BuildMetaRow(center, false);
-    lv_obj_set_style_margin_bottom(meta_row, kSectionGap, 0);
+    const auto widgets = WeatherView_CreateDateRow(center, StandbyClassic_WeatherFont(), LangString_STANDBY_DATE_PLACEHOLDER);
+    lv_obj_set_width(widgets.row, lv_pct(100));
+    lv_obj_set_flex_align(widgets.row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_margin_bottom(widgets.row, kSectionGap, 0);
+    StandbyClassic_State().date_lbl = widgets.date_lbl;
+    StandbyClassic_State().lunar_lbl = widgets.lunar_lbl;
+    StandbyClassic_State().meta_split = widgets.meta_split;
+    StandbyClassic_State().weather_row = widgets.weather_row;
+    StandbyClassic_State().weather_icon = widgets.weather_icon;
+    StandbyClassic_State().weather_text = widgets.weather_text;
+    StandbyClassic_State().weather_temp = widgets.weather_temp;
 
     StandbyClassic_State().todo_host = lv_obj_create(center);
     lv_obj_remove_style_all(StandbyClassic_State().todo_host);

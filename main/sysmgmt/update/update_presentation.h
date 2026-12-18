@@ -9,8 +9,9 @@ public:
     enum class Mode {
         Boot,
         About,
-        Sd,      // SD 卡本地固件：两键确认，文案仅当前版本
+        Sd,      // SD 卡本地韌體：兩鍵確認，文案僅目前版本
         Manual,  // 網路推送升級：兩鍵確認（立即升級／取消），文案僅目前版本
+        BtSd,    // SD 卡藍牙晶片韌體：兩鍵確認，文案僅藍牙晶片目前版本
     };
 
     enum class Choice {
@@ -22,8 +23,11 @@ public:
 
     using ChoiceCallback = std::function<void(Choice)>;
 
+    /** @brief 在頂部提示未找到藍牙升級包，允許從背景工作呼叫。 */
+    static void ShowMissingPackageNotice();
+
     /**
-     * @brief 阻塞等待用户选择，适用于开机升级确认流程。
+     * @brief 阻塞等待使用者選擇，適用於開機升級確認流程。
      * @param auto_upgrade_ms 大於 0 時，等待該毫秒數後未取消即自動回傳 Upgrade
      *        （推送通知自動升級模式）；0 表示等待使用者選擇，逾時回傳 RemindLater。
      */

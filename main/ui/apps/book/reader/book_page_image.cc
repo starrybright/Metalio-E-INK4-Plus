@@ -245,7 +245,7 @@ static void AsyncPageImageDone(void* user_data) {
         }
     }
     st.reader.page_image_displayed_href = msg->href;
-    AttachPageImageToSlot(msg->slot, msg->image.release(), true);
+    AttachPageImageToSlot(msg->slot, msg->image.release(), EpdContentRole::Illustration);
     UiPageLifecycle::MarkDetails(msg->slot);
 }
 
@@ -442,7 +442,7 @@ static void PageImageWorker(void* arg) {
     vTaskDeleteWithCaps(nullptr);
 }
 
-void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, bool center) {
+void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, EpdContentRole role) {
     if (slot == nullptr || heap_img == nullptr || !lv_obj_is_valid(slot)) {
         delete heap_img;
         return;
@@ -451,7 +451,7 @@ void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, bool center) {
     heap_img->BindDsc();
     lv_obj_t* image = lv_image_create(slot);
     lv_image_set_src(image, &heap_img->dsc);
-    EpdSetContentRole(image, center ? EpdContentRole::Illustration : EpdContentRole::ReaderAntialias);
+    EpdSetContentRole(image, role);
     lv_obj_set_user_data(image, heap_img);
     lv_obj_add_event_cb(
         image,
@@ -462,7 +462,7 @@ void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, bool center) {
         LV_EVENT_DELETE, nullptr);
     lv_obj_clear_flag(image, LV_OBJ_FLAG_CLICKABLE);
     Book_DisableScroll(image);
-    if (center) {
+    if (role == EpdContentRole::Illustration) {
         lv_obj_center(image);
     }
 }
