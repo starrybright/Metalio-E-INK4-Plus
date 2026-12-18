@@ -73,7 +73,9 @@ static bool pending_details; // 由邮箱锁保护，切页提交覆盖旧页的
 static std::atomic<bool> navigation_pending{false}; // 交接期间保留旧页提交，等待目标页覆盖
 static std::atomic<bool> content_change{false}; // 同屏切换由下一次内容提交完成交接
 static std::atomic<uint32_t> navigation_generation{0}; // 每次提交导航意图递增
-static bool panel_powered = false;  // Worker-owned; retained only across a page animation.
+static bool panel_powered = false;  // Worker-owned；活躍期間保持供電，閒置逾時由 worker 斷電。
+static int64_t panel_last_draw_us = 0;  // 最後一次成功 Draw 完成時刻（worker-owned）
+static constexpr int64_t kPanelIdlePoweroffUs = 3000 * 1000;
 static bool pending_scroll = false, pending_scroll_settle = false;
 static std::atomic<bool> ui_scrolling{false}, next_scroll_settle{false};
 static int pending_turn;
@@ -93,6 +95,7 @@ static std::atomic<unsigned> next_screen_change{0};
 static unsigned pending_screen_change = 0;
 void (*after_submit)() = nullptr;  // 下一次提交後的單次回呼（恢復）
 static int64_t pending_at = 0;
+static void (*ui_wake_callback)() = nullptr;  // 波形完成喚醒 UI tick
 static std::atomic<bool> busy{false}, test_active{false}, stop_test{false};
 static std::atomic<unsigned> render_owner{0};              // 0 为空闲，1 为 UI 构建/绘制，2 为物理更新。
 static std::atomic<bool> panel_requested{false};           // 更新任务等待交接时阻止新的 UI 绘制。
@@ -273,6 +276,8 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
     // The existing 30-phase optical 8-gray table is sufficient for A2 text edges.
     // Reuse it unchanged for reading (including intermediate frames); cleaning stays GC16.
     const bool ota_progress = OtaUpgradeScreen::IsActive() && !cleanup && page == EpdRefreshPageDraw::None;
+    // 均衡檔 DU 維持 20 相位：14 相位實測省約 77ms/幀，但 Abel 實機
+    // 回報殘影明顯變髒（2026-12-18），不值得；14 相位只留快速檔。
     const EpdWaveform* ordinary = (profile >= 2 || ota_progress) && mode == MODE_DU
                                       ? (profile == 2 && !ota_progress ? my_waveform_fast_du() : my_waveform_short_du())
                                       : ProfileWaveform(profile, mode, gray.reader_aa && !cleanup);
@@ -416,9 +421,15 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
         }
     }
     touch_input_set_feed_paused(true);
-    if (!keep_power || result != EPD_DRAW_SUCCESS) {
+    if (result != EPD_DRAW_SUCCESS) {
         epd_poweroff();
         panel_powered = false;
+    }
+    // 成功後保持供電，省下一幀的 TPS 上電序列；worker 閒置逾時斷電。
+    // keep_power 參數保留相容，語意併入此策略。
+    (void)keep_power;
+    if (result == EPD_DRAW_SUCCESS) {
+        panel_last_draw_us = esp_timer_get_time();
     }
     touch_input_set_feed_paused(false);
     Display::SetPanelBusy(panel_powered);
@@ -556,8 +567,10 @@ static void Worker(void*) {
         const uint32_t navigation_at_dequeue = navigation_generation.load(std::memory_order_acquire);
         if (submitted != consumed && !navigation_pending.load(std::memory_order_acquire)) {
             // 合并切页构建与状态更新，仅等待合并窗口的剩余时间。
+            // 15ms 足以併入同輪 tick 的狀態列更新；更晚的提交會在波形期間
+            // 自然合併到下一幀，不需要 60ms 的固定等待（實測每切頁省 45ms）。
             if (pending_screen_change) {
-                const int64_t remaining_us = 60000 - (esp_timer_get_time() - pending_at);
+                const int64_t remaining_us = 15000 - (esp_timer_get_time() - pending_at);
                 if (remaining_us > 0) {
                     wait_ticks = static_cast<TickType_t>(
                         (remaining_us * configTICK_RATE_HZ + 999999) / 1000000);
@@ -565,7 +578,14 @@ static void Worker(void*) {
                     continue;
                 }
             }
-            memcpy(hl->front_fb, pending_fb, fb_bytes);
+            // 交換 pending/front 指標代替整幀複製（省約 8ms）；舊 front
+            // 成為新 pending，下次提交整幀覆寫。render_fb 不動，局部
+            // 渲染的舊幀保留語意不變。兩者皆 16 位元組對齊。
+            {
+                uint8_t* old_front = hl->front_fb;
+                hl->front_fb = pending_fb;
+                pending_fb = old_front;
+            }
             sequence = submitted;
             full = pending_full;
             stream = pending_stream;
@@ -700,9 +720,13 @@ static void Worker(void*) {
             // 延後有界：確認框有逾時、進度頁以升級結束或失敗收尾；強制全刷
             // （full／profile_full／state_unknown）不受此延後影響。
             const bool ota_card_active = OtaConfirmDialog::IsActive() || OtaUpgradeScreen::IsActive();
-            bool promote = !clean_reveal && (profile_full || full || state_unknown ||
-                                             (pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
-                                              partials.load() >= full_refresh_count.load() && !ota_card_active));
+            // 週期清殘影延到自然邊界：切頁/翻頁才升級 GC16，避免落在按下或
+            // 狀態幀把一次點按變成 700ms 卡頓；計數保留，達兩倍間隔仍強制清。
+            const bool periodic_due = pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
+                                      partials.load() >= full_refresh_count.load() && !ota_card_active &&
+                                      (screen_change || turn ||
+                                       partials.load() >= full_refresh_count.load() * 2);
+            bool promote = !clean_reveal && (profile_full || full || state_unknown || periodic_due);
             const auto page_effect = static_cast<EpdEffect>(
                 screen_change ? screen_effect.load() : (pattern < 0 ? reader_effect.load() : effect.load()));
             const bool gray_page_turn = turn && page_effect != EpdEffect::None && !binary_pages;
@@ -790,7 +814,10 @@ static void Worker(void*) {
                 gray_on_panel = pattern == static_cast<int>(EpdPattern::Gray);
                 if (actual_mode == MODE_GC16 || clean_reveal) {
                     partials.store(0);
-                } else if (changed > 0 || equalize_black) {
+                } else if (equalize_black ||
+                           (changed > epd_width() * epd_height() / 100 && !top_strip_only)) {
+                    // 頂部狀態列與微小狀態幀不計入週期清殘影，避免時鐘跳字
+                    // 每分鐘推進計數、把 GC 落在無關的點按上。
                     ++partials;
                 }
                 if (light) {
@@ -807,7 +834,30 @@ static void Worker(void*) {
             xSemaphoreGive(mailbox);
         }
         busy.store(false);
+        if (frame || test) {
+            // 波形已完成：供電保留不等於忙碌，解除渲染閘門並喚醒 UI tick。
+            Display::SetPanelBusy(false);
+            if (auto* wake = ui_wake_callback) {
+                wake();
+            }
+        } else if (panel_powered && panel_last_draw_us > 0 &&
+                   esp_timer_get_time() - panel_last_draw_us > kPanelIdlePoweroffUs) {
+            // 閒置逾時斷電，避免面板長時間承受偏壓與待機功耗。
+            xSemaphoreTake(mailbox, portMAX_DELAY);
+            const bool idle = submitted == consumed && !test_pending;
+            xSemaphoreGive(mailbox);
+            if (idle) {
+                touch_input_set_feed_paused(true);
+                epd_poweroff();
+                panel_powered = false;
+                touch_input_set_feed_paused(false);
+            }
+        }
     }
+}
+
+void EpdSetUiWakeCallback(void (*fn)()) {
+    ui_wake_callback = fn;
 }
 
 bool EpdTryBeginUiRender() {

@@ -2,6 +2,7 @@
 #include <lvgl.h>
 #include <esp_log.h>
 #include "sysmgmt/power/policy/power_policy.h"
+#include <esp_timer.h>
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/runtime/page_lifecycle.h"
@@ -111,7 +112,10 @@ static void ExecuteNavigation(const ScreenCommonPendingNavigation& target) {
     }
 }
 
+static bool s_last_navigation_executed = false;
+
 static void ProcessPendingNavigation(lv_timer_t*) {
+    s_last_navigation_executed = false;
     if (pending_navigation.kind == ScreenCommonNavigationKind::None ||
         pending_navigation.origin != lv_screen_active() ||
         pending_navigation.standby != (s_navigation.is_standby != nullptr && s_navigation.is_standby())) {
@@ -121,7 +125,6 @@ static void ProcessPendingNavigation(lv_timer_t*) {
     if (!EpdTryBeginUiRender()) {
         return;
     }
-
     struct UiGuard {
         ~UiGuard() {
             EpdEndUiRender();
@@ -132,6 +135,7 @@ static void ProcessPendingNavigation(lv_timer_t*) {
     // 目标页首帧提交前保留交接，避免旧帧抢先起波。
     ClearPendingNavigation(false);
     ExecuteNavigation(target);
+    s_last_navigation_executed = true;
 }
 
 static void RequestNavigation(ScreenCommonNavigationKind kind, ScreenFactory factory = nullptr, bool next_tick = false,
@@ -280,13 +284,21 @@ void ScreenLoadReplace(lv_obj_t* new_scr) {
     }
 }
 
-void ScreenPollPendingWork() {
+bool ScreenPollPendingWork() {
     UiFontPoll();
     if (s_navigation.poll_navigation) {
         s_navigation.poll_navigation();
+    }
+    // 每輪 tick 直接嘗試待處理導航（波形完成會喚醒 tick），
+    // 不等 20ms 重試計時器；計時器保留作後備。
+    if (pending_navigation.kind != ScreenCommonNavigationKind::None) {
+        ProcessPendingNavigation(nullptr);
+    } else {
+        s_last_navigation_executed = false;
     }
     ScreenLvAsyncDrain();
     UiPageLifecycle::Poll(pending_navigation.kind != ScreenCommonNavigationKind::None);
     HapticRefreshZones();
     ScreenScrollbarPoll();
+    return s_last_navigation_executed;
 }

@@ -16,6 +16,12 @@ static inline __attribute__((always_inline)) uint32_t EpdNonzeroNibbles(uint32_t
 static inline __attribute__((always_inline)) uint32_t EpdGrayNibbles(uint32_t value) {
     return ((value ^ (value >> 1)) | (value ^ (value >> 2)) | (value ^ (value >> 3))) & 0x11111111u;
 }
+static inline __attribute__((always_inline)) uint64_t EpdNonzeroNibbles64(uint64_t value) {
+    return (value | (value >> 1) | (value >> 2) | (value >> 3)) & 0x1111111111111111ull;
+}
+static inline __attribute__((always_inline)) uint64_t EpdGrayNibbles64(uint64_t value) {
+    return ((value ^ (value >> 1)) | (value ^ (value >> 2)) | (value ^ (value >> 3))) & 0x1111111111111111ull;
+}
 // 每四字节包含八个像素，每个变化的半字节只计数一次。
 // 尚未确定灰度状态时，相同的数据字仍需检查是否含灰度。
 // width/height 为面板物理像素尺寸，行宽 width/2 字节。
@@ -25,12 +31,50 @@ EpdAnalyzeChanges(const uint8_t* old, const uint8_t* target, int width, int heig
     const int row_bytes = width / 2;
     const bool aligned = row_bytes % 4 == 0 &&
                          ((reinterpret_cast<uintptr_t>(old) | reinterpret_cast<uintptr_t>(target)) & 3) == 0;
+    const bool aligned64 = row_bytes % 8 == 0 &&
+                           ((reinterpret_cast<uintptr_t>(old) | reinterpret_cast<uintptr_t>(target)) & 7) == 0;
     typedef uint32_t AliasWord __attribute__((may_alias));
+    typedef uint64_t AliasWord64 __attribute__((may_alias));
     for (int y = 0; y < height; ++y) {
         const uint8_t* old_row = old + static_cast<size_t>(y) * row_bytes;
         const uint8_t* target_row = target + static_cast<size_t>(y) * row_bytes;
         int x_byte = 0;
-        if (aligned) {
+        if (aligned64) {
+            const auto* a = reinterpret_cast<const AliasWord64*>(old_row);
+            const auto* b = reinterpret_cast<const AliasWord64*>(target_row);
+            for (; x_byte + 8 <= row_bytes; x_byte += 8) {
+                const uint64_t av = a[x_byte / 8], bv = b[x_byte / 8], delta = av ^ bv;
+                if (!delta && (!result.binary || av == 0 || av == ~0ull)) {
+                    continue;
+                }
+                const uint64_t changed = EpdNonzeroNibbles64(delta);
+                result.changed += static_cast<int>((changed * 0x1111111111111111ull) >> 60);
+                if (result.binary || !result.writes_gray) {
+                    const uint64_t target_gray = EpdGrayNibbles64(bv);
+                    result.binary = result.binary && (target_gray | EpdGrayNibbles64(av)) == 0;
+                    result.writes_gray |= (target_gray & changed) != 0;
+                }
+                if (delta) {
+                    int first = x_byte, last = x_byte + 7;
+                    while (!((delta >> (8 * (first - x_byte))) & 0xffull)) {
+                        ++first;
+                    }
+                    while (!((delta >> (8 * (last - x_byte))) & 0xffull)) {
+                        --last;
+                    }
+                    if (first * 2 < result.min_x) {
+                        result.min_x = first * 2;
+                    }
+                    if (last * 2 + 1 > result.max_x) {
+                        result.max_x = last * 2 + 1;
+                    }
+                    if (y < result.min_y) {
+                        result.min_y = y;
+                    }
+                    result.max_y = y;
+                }
+            }
+        } else if (aligned) {
             const auto* a = reinterpret_cast<const AliasWord*>(old_row);
             const auto* b = reinterpret_cast<const AliasWord*>(target_row);
             for (; x_byte + 4 <= row_bytes; x_byte += 4) {

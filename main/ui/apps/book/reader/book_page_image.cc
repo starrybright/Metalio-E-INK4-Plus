@@ -332,6 +332,11 @@ static void PageImageWorker(void* arg) {
                          static_cast<long long>((esp_timer_get_time() - decode_start) / 1000));
                 if (st.reader.page_image_abort.load(std::memory_order_relaxed) ||
                     ctx->token != st.reader.page_image_token.load()) {
+                    // 已解完的當前頁不丟棄：進快取，翻回來或重渲染直接命中。
+                    if (ok && !img->empty()) {
+                        ctx->session->SetCachedPageImage(item.href, item.max_w, item.max_h,
+                                                         std::move(*img), reclaim_generation);
+                    }
                     break;
                 }
                 auto done = std::make_unique<PageImageDoneMsg>();
@@ -405,11 +410,16 @@ static void PageImageWorker(void* arg) {
                 ESP_LOGI(TAG, "operation=page_image stage=prefetch_decode side=%d ok=%d cost=%lldms",
                          side == 0 ? 1 : -1, decoded ? 1 : 0,
                          static_cast<long long>((esp_timer_get_time() - decode_start) / 1000));
-                if (!decoded || image.empty() || PageImageCancelled(*ctx) || !prefetch.Valid()) {
+                if (!decoded || image.empty()) {
                     break;
                 }
+                // 取消只停後續預取；已解完的這一頁照樣進快取，
+                // 避免連續翻頁時每頁都重解（載入中主因之一）。
                 ctx->session->SetCachedPageImage(item.href, item.max_w, item.max_h, std::move(image),
                                                  reclaim_generation);
+                if (PageImageCancelled(*ctx) || !prefetch.Valid()) {
+                    break;
+                }
                 vTaskDelay(1);
             }
         } catch (const std::bad_alloc&) {

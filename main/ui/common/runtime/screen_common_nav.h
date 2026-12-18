@@ -57,4 +57,5 @@ void ScreenRequestHome();
 
 
 /** @brief 在UI上下文处理导航、异步交付、页面更新和公共触摸反馈。 */
-void ScreenPollPendingWork();
+// 回傳本輪是否執行了待處理導航（呼叫端可據此立即渲染目標頁）。
+bool ScreenPollPendingWork();

@@ -3483,6 +3483,42 @@ CbzDocument* BookSession::AcquirePageImageCbz() {
     return page_image_cbz_.get();
 }
 
+namespace {
+// 頁圖快取 L4 打包：面板只有 16 階灰，量化映射與顯示路徑
+// EpdL8Gray 相同（(p*15+127)/255），展開 gray*17 後再量化
+// 回到同一階，顯示無損；快取占用減半，頁數翻倍。
+void PackPageImageL4(RasterImage& img) {
+    const size_t count = size_t(img.width) * img.height;
+    if (count == 0 || img.pixels.size() < count) {
+        return;
+    }
+    std::vector<uint8_t> packed((count + 1) / 2);
+    for (size_t i = 0; i < count; ++i) {
+        const unsigned gray = (unsigned(img.pixels[i]) * 15 + 127) / 255;
+        packed[i / 2] |= static_cast<uint8_t>(gray << ((i & 1) * 4));
+    }
+    img.pixels.swap(packed);
+    img.pixels.shrink_to_fit();
+    img.dsc = {};
+}
+
+bool UnpackPageImageL4(const RasterImage& packed, RasterImage& out) {
+    const size_t count = size_t(packed.width) * packed.height;
+    if (count == 0 || packed.pixels.size() < (count + 1) / 2) {
+        return false;
+    }
+    out.width = packed.width;
+    out.height = packed.height;
+    out.pixels.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+        const unsigned gray = (packed.pixels[i / 2] >> ((i & 1) * 4)) & 15;
+        out.pixels[i] = static_cast<uint8_t>(gray * 17);
+    }
+    out.BindDsc();
+    return true;
+}
+}  // namespace
+
 bool BookSession::TryCopyCachedPageImage(const std::string& href, int max_w, int max_h, RasterImage& out) const try {
     out.Reset();
     FirmwareMemoryDemand demand(size_t(std::max(0, max_w)) * std::max(0, max_h));
@@ -3493,7 +3529,10 @@ bool BookSession::TryCopyCachedPageImage(const std::string& href, int max_w, int
     if (entry == cached_page_images_.end()) {
         return false;
     }
-    out = entry->image;
+    if (!UnpackPageImageL4(entry->image, out)) {
+        out.Reset();
+        return false;
+    }
     std::rotate(entry, entry + 1, cached_page_images_.end());
     return true;
 } catch (const std::bad_alloc&) {
@@ -3565,6 +3604,7 @@ void BookSession::SetCachedPageImage(const std::string& href, int max_w, int max
     if (href.empty() || img.empty()) {
         return;
     }
+    PackPageImageL4(img);
     std::lock_guard<std::mutex> lock(page_image_cache_mu_);
     ReclaimPageImagesLocked();
     size_t used = img.pixels.capacity();

@@ -95,28 +95,36 @@ inline void DownsampleGrayBox(const uint8_t* src, int src_w, int src_h, int stri
         }
         return;
     }
+    // 邊界以 Bresenham 增量推進，免逐像素 int64 除法；
+    // x0/y0 與 floor(x*src_w/out_w) 完全一致，輸出數學不變。
+    // 實測舊寫法 1368x2432->632x1123 吃掉單頁解碼大半成本。
+    int y0 = 0;
+    int y_err = 0;
     for (int y = 0; y < out_h; ++y) {
-        const int y0 = int(int64_t(y) * src_h / out_h);
-        int y1 = int(int64_t(y + 1) * src_h / out_h);
-        if (y1 <= y0) {
-            y1 = y0 + 1;
-        }
+        y_err += src_h;
+        const int y_step = y_err / out_h;
+        y_err %= out_h;
+        const int y1 = y_step > 0 ? y0 + y_step : y0 + 1;
+        const int rows = y1 - y0;
         uint8_t* target = dst + size_t(y) * out_w;
+        int x0 = 0;
+        int x_err = 0;
         for (int x = 0; x < out_w; ++x) {
-            const int x0 = int(int64_t(x) * src_w / out_w);
-            int x1 = int(int64_t(x + 1) * src_w / out_w);
-            if (x1 <= x0) {
-                x1 = x0 + 1;
-            }
+            x_err += src_w;
+            const int x_step = x_err / out_w;
+            x_err %= out_w;
+            const int x1 = x_step > 0 ? x0 + x_step : x0 + 1;
             uint32_t sum = 0;
             for (int sy = y0; sy < y1; ++sy) {
-                const uint8_t* row = src + size_t(sy) * stride;
-                for (int sx = x0; sx < x1; ++sx) {
+                const uint8_t* row = src + size_t(sy) * stride + x0;
+                for (int sx = 0; sx < x1 - x0; ++sx) {
                     sum += row[sx];
                 }
             }
-            const uint32_t count = uint32_t(x1 - x0) * uint32_t(y1 - y0);
+            const uint32_t count = uint32_t(x1 - x0) * uint32_t(rows);
             target[x] = static_cast<uint8_t>((sum + count / 2) / count);
+            x0 += x_step;
         }
+        y0 += y_step;
     }
 }
