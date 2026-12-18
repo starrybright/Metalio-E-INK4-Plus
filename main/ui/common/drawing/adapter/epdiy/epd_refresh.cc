@@ -593,7 +593,14 @@ static void Worker(void*) {
                 PerfRecord(PERF_QUEUE_WAIT, dequeue_us - pending_first_at);
                 pending_first_at = 0;
             }
-            memcpy(hl->front_fb, pending_fb, fb_bytes);
+            // 交換 pending/front 指標代替整幀複製（省約 8ms）；舊 front
+            // 成為新 pending，下次提交整幀覆寫。render_fb 不動，局部
+            // 渲染的舊幀保留語意不變。兩者皆 16 位元組對齊。
+            {
+                uint8_t* old_front = hl->front_fb;
+                hl->front_fb = pending_fb;
+                pending_fb = old_front;
+            }
             sequence = submitted;
             full = pending_full;
             stream = pending_stream;

@@ -43,6 +43,23 @@ typedef struct {
 
 static font_loader_ctx_t s_ctx;
 
+/* 字形描述快取：每幀約 400 次查詢多為重複字，flash 索引二分
+ * 每次約 17 步隨機存取。1024 格直接映射，key 含 codepoint/
+ * size/bpp；以 seqlock 保護跨任務讀寫（UI 為主、worker 偶用）。
+ * 快取未命中（含查無此字）結果一併記住。init/deinit 時清空。 */
+#define GLYPH_CACHE_ENTRIES 1024
+typedef struct {
+    volatile uint32_t seq; /* 奇數=寫入中 */
+    uint64_t key;
+    bool found;
+    GlyphInfo glyph;
+} glyph_cache_entry_t;
+static glyph_cache_entry_t s_glyph_cache[GLYPH_CACHE_ENTRIES];
+
+static glyph_cache_entry_t* glyph_cache_slot(uint64_t key) {
+    return &s_glyph_cache[(key * 2654435761ull >> 22) & (GLYPH_CACHE_ENTRIES - 1)];
+}
+
 static bool header_ok(const fontpack_header_t* hdr, size_t blob_size) {
     if (hdr->magic[0] != FONTPACK_MAGIC_0 || hdr->magic[1] != FONTPACK_MAGIC_1 || hdr->magic[2] != FONTPACK_MAGIC_2 ||
         hdr->magic[3] != FONTPACK_MAGIC_3) {
@@ -95,6 +112,7 @@ static bool seek_read(FILE* fp, uint32_t off, void* dst, size_t n) {
 /* ======================== 公共 ======================== */
 
 void font_loader_deinit(void) {
+    memset(s_glyph_cache, 0, sizeof(s_glyph_cache));
     if (s_ctx.fp != NULL) {
         fclose(s_ctx.fp);
         s_ctx.fp = NULL;
@@ -219,6 +237,25 @@ bool get_glyph(uint32_t codepoint, uint16_t size, uint16_t bpp, GlyphInfo* out_g
     const fontpack_index_entry_t* index = (const fontpack_index_entry_t*)(base + s_ctx.index_offset);
     const uint64_t target = fontpack_make_key(codepoint, size, bpp);
 
+    glyph_cache_entry_t* slot = glyph_cache_slot(target);
+    {
+        const uint32_t seq1 = slot->seq;
+        if ((seq1 & 1u) == 0 && slot->key == target) {
+            const bool found = slot->found;
+            GlyphInfo cached = slot->glyph;
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            if (slot->seq == seq1) {
+                if (found) {
+                    *out_glyph = cached;
+                    s_ctx.last_err = FONT_LOADER_OK;
+                    return true;
+                }
+                s_ctx.last_err = FONT_LOADER_ERR_NOT_FOUND;
+                return false;
+            }
+        }
+    }
+
     int32_t lo = 0;
     int32_t hi = (int32_t)s_ctx.total_items - 1;
     const fontpack_index_entry_t* hit = NULL;
@@ -241,6 +278,13 @@ bool get_glyph(uint32_t codepoint, uint16_t size, uint16_t bpp, GlyphInfo* out_g
     }
 
     if (hit == NULL) {
+        slot->seq++;
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        slot->key = target;
+        slot->found = false;
+        memset(&slot->glyph, 0, sizeof(slot->glyph));
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        slot->seq++;
         s_ctx.last_err = FONT_LOADER_ERR_NOT_FOUND;
         return false;
     }
@@ -274,6 +318,13 @@ bool get_glyph(uint32_t codepoint, uint16_t size, uint16_t bpp, GlyphInfo* out_g
     /* 零拷贝：直接返回 Flash mmap 内位图地址 */
     out_glyph->bitmap = (bmp_len > 0) ? (glyph_ptr + sizeof(fontpack_glyph_meta_t)) : NULL;
 
+    slot->seq++;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    slot->key = target;
+    slot->found = true;
+    slot->glyph = *out_glyph;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    slot->seq++;
     s_ctx.last_err = FONT_LOADER_OK;
     return true;
 }
