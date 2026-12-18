@@ -278,10 +278,10 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
     // The existing 30-phase optical 8-gray table is sufficient for A2 text edges.
     // Reuse it unchanged for reading (including intermediate frames); cleaning stays GC16.
     const bool ota_progress = OtaUpgradeScreen::IsActive() && !cleanup && page == EpdRefreshPageDraw::None;
-    // 均衡檔 DU 改用快速檔 14 相位表（實測每相位約 12.8ms，省約 77ms/幀）；
-    // 清晰檔維持 20 相位，GL/GC 不變。
-    const EpdWaveform* ordinary = (profile >= 1 || ota_progress) && mode == MODE_DU
-                                      ? (profile >= 1 && !ota_progress ? my_waveform_fast_du() : my_waveform_short_du())
+    // 均衡檔 DU 維持 20 相位：14 相位實測省約 77ms/幀，但 Abel 實機
+    // 回報殘影明顯變髒（2026-12-18），不值得；14 相位只留快速檔。
+    const EpdWaveform* ordinary = (profile >= 2 || ota_progress) && mode == MODE_DU
+                                      ? (profile == 2 && !ota_progress ? my_waveform_fast_du() : my_waveform_short_du())
                                       : ProfileWaveform(profile, mode, gray.reader_aa && !cleanup);
     const EpdWaveform* waveform = complete_waveform ? &MY_WAVEFORM : (spatial ? spatial : ordinary);
     const char* path = complete_waveform ? "full"
