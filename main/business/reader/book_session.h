@@ -625,7 +625,7 @@ private:
     struct CachedPageImage {
         std::string href;          // 书内资源路径
         int max_w = 0, max_h = 0;  // 解码目标框
-        RasterImage image;         // 保留原始 L8，不写入显示压暗结果
+        RasterImage image;         // L4 打包像素（每像素 4 位元，面板 16 階無損），dsc 無效
     };
 
     std::string page_image_anchor_; // 最近一次扩展的阅读锚点
