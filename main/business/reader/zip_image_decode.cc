@@ -155,6 +155,7 @@ static bool DecodeJpegHw(ZipReader& zip, int max_w, int max_h, RasterImage& out,
     if (!input) {
         return false;
     }
+    const int64_t read_started = esp_timer_get_time();
     size_t read = 0;
     while (read < size && !AbortRequested(abort)) {
         const size_t n = zip.EntryStreamRead(input + read, std::min(kChunkIo, size - read));
@@ -163,6 +164,7 @@ static bool DecodeJpegHw(ZipReader& zip, int max_w, int max_h, RasterImage& out,
         }
         read += n;
     }
+    const int64_t read_ms = (esp_timer_get_time() - read_started) / 1000;
     JpegHwPlan plan;
     bool ok = false;
     if (read == size && !zip.EntryStreamError() && PlanJpegHwDecode(input, size, &plan)) {
@@ -214,21 +216,27 @@ static bool DecodeJpegHw(ZipReader& zip, int max_w, int max_h, RasterImage& out,
                             engine, &cfg, input, static_cast<uint32_t>(size), frame,
                             static_cast<uint32_t>(out_alloc), &out_size);
                         const int64_t cost_ms = (esp_timer_get_time() - started) / 1000;
+                        int64_t down_ms = 0;
                         if (err == ESP_OK && out_size >= frame_bytes && !AbortRequested(abort)) {
                             try {
                                 out.pixels.assign(size_t(out_w) * out_h, 0xFF);
                                 out.width = static_cast<uint16_t>(out_w);
                                 out.height = static_cast<uint16_t>(out_h);
+                                const int64_t down_started = esp_timer_get_time();
                                 DownsampleGrayBox(frame, plan.src_w, plan.src_h, plan.stride,
                                                   out.pixels.data(), out_w, out_h);
+                                down_ms = (esp_timer_get_time() - down_started) / 1000;
                                 out.BindDsc();
                                 ok = true;
                             } catch (const std::bad_alloc&) {
                                 out.Reset();
                             }
                         }
-                        ESP_LOGI(TAG, "decode=hw jpeg %dx%d -> %dx%d ok=%d err=%d cost=%lldms", plan.src_w,
-                                 plan.src_h, out_w, out_h, ok, static_cast<int>(err), cost_ms);
+                        ESP_LOGI(TAG,
+                                 "decode=hw jpeg %dx%d -> %dx%d ok=%d err=%d cost=%lldms read=%lldms "
+                                 "down=%lldms bytes=%u",
+                                 plan.src_w, plan.src_h, out_w, out_h, ok, static_cast<int>(err), cost_ms,
+                                 read_ms, down_ms, static_cast<unsigned>(size));
                     }
                     heap_caps_free(frame);
                 }
