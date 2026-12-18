@@ -16,7 +16,7 @@
 #endif
 
 static constexpr const char* TAG = "ZipImage";
-static constexpr size_t kChunkIo = 8 * 1024;  // ZIP 条目的分块读取大小
+static constexpr size_t kChunkIo = 64 * 1024;  // ZIP 条目的分块读取大小（8KB 時 FatFS 交易次數主導延遲）
 
 static bool StreamReadExact(ZipReader& zip, uint8_t* dst, size_t n) {
     size_t got = 0;
@@ -38,7 +38,7 @@ static bool AbortRequested(const std::atomic<bool>* abort) {
 // 這層以 16KB 大塊補充、逐小塊供應，CRC 仍在 EntryStreamRead 內對大塊計算。
 struct BufferedZipInput {
     ZipReader* zip = nullptr;
-    uint8_t buffer[16 * 1024];
+    uint8_t buffer[64 * 1024];
     size_t pos = 0;
     size_t len = 0;
 };
@@ -255,7 +255,7 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
         SetError(error, ImageDecodeError::kCancelled);
         return false;
     }
-    if (!zip.OpenEntryStream(entry_name)) {
+    if (!zip.OpenEntryStream(entry_name, /*skip_crc=*/true)) {
         SetError(error, MapZipError(zip.Error()));
         return false;
     }
@@ -272,7 +272,7 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
         SetError(error, ImageDecodeError::kCancelled);
         return false;
     }
-    if (!zip.OpenEntryStream(entry_name)) {
+    if (!zip.OpenEntryStream(entry_name, /*skip_crc=*/true)) {
         SetError(error, MapZipError(zip.Error()));
         return false;
     }
@@ -288,7 +288,7 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
         used_hw = ok;
         if (!ok && !AbortRequested(abort)) {
             zip.CloseEntryStream();
-            if (!zip.OpenEntryStream(entry_name)) {
+            if (!zip.OpenEntryStream(entry_name, /*skip_crc=*/true)) {
                 SetError(error, MapZipError(zip.Error()));
                 return false;
             }
@@ -305,7 +305,7 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
             // 结果，例如流式 kUnsupported 但回退因内存失败应归 kNoMemory
             // 以便上层重试，而不是误报格式不支持。
             zip.CloseEntryStream();
-            if (zip.OpenEntryStream(entry_name)) {
+            if (zip.OpenEntryStream(entry_name, /*skip_crc=*/true)) {
                 ok = DecodeImageBuffered(zip, max_w, max_h, out, abort, error);
             } else {
                 SetError(error, MapZipError(zip.Error()));
@@ -319,10 +319,9 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
         SetError(error, ImageDecodeError::kUnsupported);
     }
 
-    if (AbortRequested(abort)) {
+    if (AbortRequested(abort) && !ok) {
         ESP_LOGI(TAG, "operation=decode_zip result=cancelled");
         SetError(error, ImageDecodeError::kCancelled);
-        ok = false;
         out.Reset();
         std::vector<uint8_t>().swap(out.pixels);
     } else if (zip.EntryStreamError()) {

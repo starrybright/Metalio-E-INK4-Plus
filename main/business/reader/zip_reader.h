@@ -64,7 +64,7 @@ public:
      * @brief 打开条目流式读取（解压后字节流）；同时仅允许一个流。
      * @note 不把整条目装入内存，输入工作区优先使用 PSRAM；打开、读取和关闭须在同一线程配对。
      */
-    bool OpenEntryStream(const char* name);
+    bool OpenEntryStream(const char* name, bool skip_crc = false);
 
     /** @brief 读出解压后数据；返回实际字节数，0 表示 EOF 或错误（结合 StreamEof/StreamError） */
     size_t EntryStreamRead(uint8_t* dst, size_t n);
@@ -119,6 +119,7 @@ private:
     bool stream_eof_ = false;
     bool stream_error_ = false;
     bool stream_store_ = false;
+    bool stream_skip_crc_ = false;  // 頁圖路徑免 CRC（解碼器本身會驗格式）
     uint32_t stream_comp_remain_ = 0;
     uint32_t stream_uncomp_size_ = 0;
     uint32_t stream_expected_crc_ = 0;  // 条目预期校验值

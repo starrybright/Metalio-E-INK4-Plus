@@ -12,7 +12,7 @@ static constexpr uint32_t kSigCentral = 0x02014b50;
 static constexpr uint32_t kSigEnd = 0x06054b50;
 static constexpr uint16_t kMethodStore = 0;
 static constexpr uint16_t kMethodDeflate = 8;
-static constexpr size_t kStreamInBuf = 4096;
+static constexpr size_t kStreamInBuf = 64 * 1024;
 
 static bool ReadExact(FILE* fp, void* buf, size_t n) {
     return std::fread(buf, 1, n, fp) == n;
@@ -138,7 +138,7 @@ bool ZipReader::ListEntries(std::vector<std::string>& out) const {
     return true;
 }
 
-bool ZipReader::OpenEntryStream(const char* name) {
+bool ZipReader::OpenEntryStream(const char* name, bool skip_crc) {
     error_ = BookReadError::kInvalidData;
     CloseEntryStream();
     io_mutex_.lock();
@@ -163,6 +163,7 @@ bool ZipReader::OpenEntryStream(const char* name) {
     }
 
     stream_store_ = (e.method == kMethodStore);
+    stream_skip_crc_ = skip_crc;
     stream_comp_remain_ = remain;
     stream_uncomp_size_ = e.uncomp_size;
     stream_expected_crc_ = e.crc;
@@ -504,10 +505,13 @@ void ZipReader::ReleaseStreamLock() {
 }
 
 size_t ZipReader::ValidateStreamChunk(const uint8_t* bytes, size_t size) {
-    stream_crc_ = crc32(stream_crc_, bytes, static_cast<uInt>(size));
+    if (!stream_skip_crc_) {
+        stream_crc_ = crc32(stream_crc_, bytes, static_cast<uInt>(size));
+    }
     stream_total_ += size;
     if (stream_total_ > stream_uncomp_size_ ||
-        (stream_eof_ && (stream_total_ != stream_uncomp_size_ || stream_crc_ != stream_expected_crc_))) {
+        (stream_eof_ && (stream_total_ != stream_uncomp_size_ ||
+                         (!stream_skip_crc_ && stream_crc_ != stream_expected_crc_)))) {
         error_ = BookReadError::kInvalidData;
         stream_error_ = true;
     }
