@@ -315,9 +315,16 @@ void ConversationPresentation::AddMessage(const char* role, const char* content)
     if (ChatCloudIsYunxin() && (is_a2ui || (role != nullptr && std::strcmp(role, "user") == 0))) {
         FinishYunxinSpeech();
     }
-    if (!is_a2ui && ChatCloudIsYunxin() && role != nullptr &&
-        (std::strcmp(role, "user") == 0 || std::strcmp(role, "assistant") == 0)) {
-        // 网易语音识别与播报文本共用分页和历史保存。
+    // 純文字字幕（小智協定 stt／tts sentence_start、網易語音文字）包成
+    // RichText 顯示；A2UI JSON（{ 或 [ 開頭）維持原解析路徑。
+    const char* first = content;
+    while (*first == ' ' || *first == '\t' || *first == '\n' || *first == '\r') {
+        ++first;
+    }
+    const bool plain_speech = !is_a2ui && *first != '{' && *first != '[' && role != nullptr &&
+                              (std::strcmp(role, "user") == 0 || std::strcmp(role, "assistant") == 0);
+    if (plain_speech) {
+        // 语音识别与播报文本共用分页和历史保存。
         // Build JSON structurally so quotes, newlines and JSON-looking speech stay text.
         root = cJSON_CreateObject();
         auto* body = cJSON_AddObjectToObject(root, "updateComponents");

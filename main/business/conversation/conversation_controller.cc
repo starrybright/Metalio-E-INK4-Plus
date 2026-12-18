@@ -569,6 +569,7 @@ void ConversationController::StopSessionOnTask() {
 
     // 须走 SetDeviceState，否则 PowerPolicy 仍停在 Connecting → NetActive 不断网
     SetDeviceState(kDeviceStateIdle);
+    ClearThinkingIndicator(true);
 
     // 看守二（設計 §3.2 (c)）：收尾位置——會話確實已結束（語音標誌已清、
     // 音訊已釋放、協定已拆、裝置狀態已回 Idle）才通知；不是在 StopSession()
@@ -800,7 +801,60 @@ void ConversationController::StopListeningOnTask() {
         } else {
             protocol_->SendStopListening();
             SetDeviceState(kDeviceStateIdle);
+            // 回覆（stt／tts）到達前先給狀態提示，避免放開後畫面靜止
+            // 5–11 秒看起來像沒反應；逾時由計時器自動清除。
+            ShowThinkingIndicator();
         }
+    }
+}
+
+void ConversationController::ShowThinkingIndicator() {
+    thinking_active_ = true;
+    thinking_ticks_ = 0;
+    ConversationPresentation::SetStatus(LangString_ASSISTANT_THINKING);
+    if (thinking_timer_handle_ == nullptr) {
+        esp_timer_create_args_t args = {
+            .callback =
+                [](void* arg) {
+                    auto* self = static_cast<ConversationController*>(arg);
+                    TaskExecutor::Schedule([self]() {
+                        if (!self->thinking_active_) {
+                            return;
+                        }
+                        if (++self->thinking_ticks_ >= 4) {
+                            // 約 32 秒仍無回覆（ASR 空文字等）：清除提示，
+                            // 不讓狀態列永久停在思考中。
+                            self->ClearThinkingIndicator(true);
+                            return;
+                        }
+                        // 重新宣告狀態，避免狀態列時鐘更新蓋掉提示
+                        ConversationPresentation::SetStatus(LangString_ASSISTANT_THINKING);
+                    });
+                },
+            .arg = this,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "thinking",
+            .skip_unhandled_events = true,
+        };
+        if (esp_timer_create(&args, &thinking_timer_handle_) != ESP_OK) {
+            ESP_LOGW(TAG, "thinking timer unavailable; indicator has no timeout");
+            return;
+        }
+    }
+    esp_timer_stop(thinking_timer_handle_);
+    esp_timer_start_periodic(thinking_timer_handle_, 8000000);
+}
+
+void ConversationController::ClearThinkingIndicator(bool restore_status) {
+    if (!thinking_active_) {
+        return;
+    }
+    thinking_active_ = false;
+    if (thinking_timer_handle_ != nullptr) {
+        esp_timer_stop(thinking_timer_handle_);
+    }
+    if (restore_status && SystemState::GetInstance().Device() == kDeviceStateIdle) {
+        UiRestoreIdleStatus();
     }
 }
 
@@ -898,6 +952,10 @@ void ConversationController::SetDeviceState(DeviceState state) {
     if (system.Phase() == SystemPhase::Updating || system.Phase() == SystemPhase::Restarting ||
         system.Phase() == SystemPhase::Failed || system.Device() == state) {
         return;
+    }
+    if (state != kDeviceStateIdle) {
+        // 新一輪聆聽／開始播報：狀態列由新狀態接管，思考中提示退場
+        ClearThinkingIndicator(false);
     }
     switch (state) {
         case kDeviceStateUnknown:

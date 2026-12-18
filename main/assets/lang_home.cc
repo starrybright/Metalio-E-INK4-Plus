@@ -1198,6 +1198,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(STANDBY, "待命", "Standby", "待命") \
     X(CONNECTING, "连接中...", "Connecting...", "連線中...") \
     X(LISTENING, "聆听中...", "Listening...", "聆聽中...") \
+    X(ASSISTANT_THINKING, "思考中...", "Thinking...", "思考中...") \
     X(SPEAKING, "回答中...", "Speaking...", "回答中...") \
     X(PLEASE_WAIT, "请稍候...", "Please wait...", "請稍候...") \
     X(LOADING_PROTOCOL, "登录服务...", "Logging in...", "登入服務...") \

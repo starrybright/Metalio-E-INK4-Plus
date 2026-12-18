@@ -535,6 +535,7 @@ extern const char* LangString_SETTINGS_TEST_AGING_RUNNING;
 extern const char* LangString_STANDBY;
 extern const char* LangString_CONNECTING;
 extern const char* LangString_LISTENING;
+extern const char* LangString_ASSISTANT_THINKING;
 extern const char* LangString_SPEAKING;
 extern const char* LangString_PLEASE_WAIT;
 extern const char* LangString_LOADING_PROTOCOL;

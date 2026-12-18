@@ -169,6 +169,7 @@ void ConversationController::EnsureProtocolReady() {
             }
 
             ConversationPresentation::SetDisplayMessage("system", "");
+            ClearThinkingIndicator(true);
             SetDeviceState(kDeviceStateIdle);
         };
         if (ChatCloudIsYunxin()) {
@@ -202,6 +203,7 @@ void ConversationController::EnsureProtocolReady() {
                              SystemState::GetInstance().Device() == kDeviceStateListening)) {
                             SetDeviceState(kDeviceStateSpeaking);
                         }
+                        ClearThinkingIndicator(true);
                     });
                 } else if (strcmp(state->valuestring, "stop") == 0) {
                     auto after = [this, current_session]() {
@@ -232,10 +234,11 @@ void ConversationController::EnsureProtocolReady() {
                             ReceiveYunxinText(text->valuestring);
                         } else {
                             TaskExecutor::Schedule(
-                                [current_session, message = std::string(text->valuestring)]() {
+                                [this, current_session, message = std::string(text->valuestring)]() {
                                     if (!current_session()) {
                                         return;
                                     }
+                                    ClearThinkingIndicator(true);
                                     ConversationPresentation::SetDisplayMessage("assistant", message.c_str());
                                 });
                         }

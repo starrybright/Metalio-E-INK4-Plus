@@ -193,6 +193,9 @@ private:
     void SetDeviceState(DeviceState state);
     bool EnsureNetworkReady(const std::function<bool()>& still_needed = {});
     void ReceiveYunxinText(const char* text);
+    // 放開 PTT 後至回覆到達前的「思考中...」狀態提示（逾時自動清除）
+    void ShowThinkingIndicator();
+    void ClearThinkingIndicator(bool restore_status);
     void QueueYunxinTextUpdate();
     void QueueYunxinTextBoundary(std::function<void()> after);
     void ApplyYunxinText(const YunxinTextInbox::Snapshot& snapshot);
@@ -206,6 +209,9 @@ private:
     uint32_t last_error_generation_ = 0;  // 错误所属会话
     void (*wake_)() = nullptr;            // 启动时绑定，运行期间不更换
     esp_timer_handle_t yunxin_text_timer_handle_ = nullptr;
+    esp_timer_handle_t thinking_timer_handle_ = nullptr;
+    bool thinking_active_ = false;   // 僅語音任務執行緒存取
+    uint32_t thinking_ticks_ = 0;    // 思考中提示已持續的計時器週期數
     YunxinTextInbox yunxin_text_inbox_;
     ListeningMode listening_mode_ = kListeningModeAutoStop;
     struct PhotoQuestion {
