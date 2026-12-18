@@ -1362,6 +1362,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AUDIOBOOK_VOICE_COUNT_FMT, "共 %u 种", "%u voices", "共 %u 種") \
     X(BOOK_AUDIOBOOK_PREVIEW, "试听", "Preview", "試聽") \
     X(BOOK_AUDIOBOOK_PREVIEW_FAIL, "试听失败", "Preview failed", "試聽失敗") \
+    X(BOOK_AUDIOBOOK_UNAVAILABLE, "听书服务未配置", "Narration service not configured", "有聲書服務未設定") \
     X(BOOK_FOOTER_BATTERY, "电量", "Battery", "電量") \
     X(BOOK_FOOTER_PROGRESS, "进度", "Progress", "進度") \
     X(COMMON_TIME, "时间", "Time", "時間") \

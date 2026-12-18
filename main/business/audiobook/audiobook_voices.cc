@@ -4,8 +4,8 @@
 #include <cJSON.h>
 #include <esp_log.h>
 #include "audiobook_voices.h"
+#include "audiobook_endpoint.h"
 #include "boards/common/board/board.h"
-#include "infra/network/endpoints/api_endpoints.h"
 #include "infra/network/http/api_http.h"
 #include "sysmgmt/power/policy/power_policy.h"
 #include "sysmgmt/tasks/task_executor.h"
@@ -83,8 +83,8 @@ static bool ParseVoicesJson(const std::string& body, std::vector<AudiobookVoice>
 
 static bool FetchVoicesHttp(std::vector<AudiobookVoice>& out, std::string& error) {
     out.clear();
-    const char* url = kApiAudiobookVoicesUrl;
-    if (url == nullptr || url[0] == '\0') {
+    const AudiobookEndpoint endpoint = AudiobookVoicesEndpoint();
+    if (endpoint.url.empty()) {
         error = "voices url empty";
         return false;
     }
@@ -100,7 +100,11 @@ static bool FetchVoicesHttp(std::vector<AudiobookVoice>& out, std::string& error
     }
     http->SetTimeout(kHttpTimeoutMs);
     ApiApplyCommonHeaders(http);
-    if (!http->Open("GET", url)) {
+    if (endpoint.selfhost) {
+        // Client-Id（硬體亂數 UUID）供自架伺服器閘門驗證，不得記錄其內容。
+        http->SetHeader("Client-Id", Board::GetInstance().GetUuid());
+    }
+    if (!http->Open("GET", endpoint.url)) {
         error = "voices open failed code=" + std::to_string(http->GetLastError());
         return false;
     }

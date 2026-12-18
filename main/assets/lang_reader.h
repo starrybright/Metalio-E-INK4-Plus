@@ -161,6 +161,7 @@ extern const char* LangString_BOOK_AUDIOBOOK_SELECT_VOICE;
 extern const char* LangString_BOOK_AUDIOBOOK_VOICE_COUNT_FMT;
 extern const char* LangString_BOOK_AUDIOBOOK_PREVIEW;
 extern const char* LangString_BOOK_AUDIOBOOK_PREVIEW_FAIL;
+extern const char* LangString_BOOK_AUDIOBOOK_UNAVAILABLE;
 extern const char* LangString_BOOK_READING_SETTINGS;
 extern const char* LangString_BOOK_SELECTED_ITEMS_FMT;
 extern const char* LangString_BOOK_TAP_MENU_REQUIRED;

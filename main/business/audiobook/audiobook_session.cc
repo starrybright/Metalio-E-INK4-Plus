@@ -12,11 +12,11 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "audiobook_session.h"
+#include "audiobook_endpoint.h"
 #include "audiobook_prefs.h"
 #include "audiobook_voices.h"
 #include "boards/common/board/board.h"
 #include "infra/audio/audio_stream_packet.h"
-#include "infra/network/endpoints/api_endpoints.h"
 #include "infra/network/http/api_http.h"
 #include "sysmgmt/audio/audio_runtime.h"
 #include "sysmgmt/power/policy/power_policy.h"
@@ -308,8 +308,13 @@ static void RunSession(uint32_t generation, const std::function<std::string()>& 
         return;
     }
     auto state = std::make_shared<AudiobookReceiveState>();
+    const AudiobookEndpoint endpoint = AudiobookWsEndpoint();
     socket->SetReceiveBufferSize(8192);
     socket->SetHeader("Device-Id", ApiDeviceId().c_str());
+    if (endpoint.selfhost) {
+        // Client-Id（硬體亂數 UUID）供自架伺服器閘門驗證，不得記錄其內容。
+        socket->SetHeader("Client-Id", Board::GetInstance().GetUuid().c_str());
+    }
     socket->OnData([state](const char* data, size_t size, bool binary) { ReceiveAudio(state, data, size, binary); });
     socket->OnDisconnected([state]() {
         std::lock_guard<std::mutex> lock(state->mutex);
@@ -320,11 +325,11 @@ static void RunSession(uint32_t generation, const std::function<std::string()>& 
         state->error = "transport error";
     });
     socket->SetRequestDeadline(esp_timer_get_time() + kReceiveTimeoutUs);
-    if (!kApiAudiobookWsUrl[0]) {
+    if (endpoint.url.empty()) {
         SetSessionError("ws endpoint unavailable", generation);
         return;
     }
-    if (!socket->Connect(kApiAudiobookWsUrl)) {
+    if (!socket->Connect(endpoint.url.c_str())) {
         SetSessionError("ws connect failed", generation, socket->GetLastError());
         return;
     }

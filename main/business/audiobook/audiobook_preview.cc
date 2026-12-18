@@ -13,10 +13,10 @@
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
 #include "audiobook_preview.h"
+#include "audiobook_endpoint.h"
 #include "audiobook_voices.h"
 #include "boards/common/board/board.h"
 #include "business/app_store/app_audio_mp3.h"
-#include "infra/network/endpoints/api_endpoints.h"
 #include "infra/network/http/api_http.h"
 #include "infra/tasks/task_create.h"
 #include "sysmgmt/audio/audio_runtime.h"
@@ -63,8 +63,8 @@ static void FillError(AudiobookPreviewResult& result, const char* message) {
 static bool DownloadPreviewMp3(const char* per, int spd, std::string& body, std::string& error,
                                const std::function<bool()>& wanted) {
     body.clear();
-    const char* url = kApiAudiobookPreviewUrl;
-    if (url == nullptr || url[0] == '\0') {
+    const AudiobookEndpoint endpoint = AudiobookPreviewEndpoint();
+    if (endpoint.url.empty()) {
         error = "preview url empty";
         return false;
     }
@@ -91,8 +91,12 @@ static bool DownloadPreviewMp3(const char* per, int spd, std::string& body, std:
     }
     http->SetTimeout(kHttpTimeoutMs);
     ApiApplyJsonHeaders(http);
+    if (endpoint.selfhost) {
+        // Client-Id（硬體亂數 UUID）供自架伺服器閘門驗證，不得記錄其內容。
+        http->SetHeader("Client-Id", Board::GetInstance().GetUuid());
+    }
     http->SetContent(std::string(request.get()));
-    if (!http->Open("POST", url)) {
+    if (!http->Open("POST", endpoint.url)) {
         error = "preview open failed";
         return false;
     }

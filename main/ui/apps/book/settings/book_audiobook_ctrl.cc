@@ -155,7 +155,7 @@ static bool AudiobookErrorLooksLikeNetwork(const char* err) {
            std::strcmp(err, "synthesize timeout") == 0 || std::strcmp(err, "synthesis send failed") == 0;
 }
 
-/** @brief 听书会话刚进入断网类 Error 时弹一次网络提示 toast。 */
+/** @brief 听书会话刚进入 Error 时弹一次提示 toast（断网类与端点未設定類）。 */
 static void MaybeToastAudiobookNetworkError() {
     static bool s_error_toasted = false;
     const auto state = AudiobookSessionGetState();
@@ -167,7 +167,13 @@ static void MaybeToastAudiobookNetworkError() {
         return;
     }
     s_error_toasted = true;
-    if (!AudiobookErrorLooksLikeNetwork(AudiobookSessionLastError())) {
+    const char* err = AudiobookSessionLastError();
+    if (err != nullptr && std::strcmp(err, "ws endpoint unavailable") == 0) {
+        // 端點未設定（非小智自架或未填自架位址）：明示不可用，不靜默失敗。
+        ScreenShowToast(LangString_BOOK_AUDIOBOOK_UNAVAILABLE);
+        return;
+    }
+    if (!AudiobookErrorLooksLikeNetwork(err)) {
         return;
     }
     ScreenShowToast(LangString_OTA_CHECK_FAILED);

@@ -23,8 +23,8 @@ enum class AudiobookVoiceLoadState : uint8_t {
     Failed,
 };
 
-inline constexpr const char* kAudiobookDefaultPer = "4176"; // 默认音色编码
-inline constexpr const char* kAudiobookDefaultVoiceName = "度有为-磁性男声"; // 默认音色显示名
+inline constexpr const char* kAudiobookDefaultPer = "4176"; // 預設音色編碼（自架伺服器映射 Azure HsiaoChen）
+inline constexpr const char* kAudiobookDefaultVoiceName = "曉臻（預設）"; // 預設音色顯示名（音色表未拉取前）
 
 inline constexpr int kAudiobookSpeedMin = 0;
 inline constexpr int kAudiobookSpeedMax = 15;
