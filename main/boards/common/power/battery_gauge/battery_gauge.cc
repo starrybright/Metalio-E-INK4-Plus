@@ -191,6 +191,20 @@ bool BatteryGauge::InitializeGauge() {
     // 欠压时让保护任务尽快读取电压和电流，充电恢复后再配置。
     deferred_config_ = addr_ == 0x55 && mv <= CX25601N_UV_SHUTDOWN_MV;
     if (addr_ == 0x55 && !deferred_config_) {
+        // 首次配置含解封等待，耗时可达数秒；先按已采电压发布粗估电量，
+        // 避免状态栏空白。只写快照不设 displayed_soc_，配置后 ResetDisplay
+        // 清除粗估，芯片 SOC 首次采样直接接管，不受粗估高低影响。
+        // 初始化全程持有 mutex_，充电保护任务的 ReadVoltageAndCurrent
+        // 取锁失败先行返回，粗估值不会触发其低电关机判断。
+        int32_t ma = 0;
+        const bool have_current = ReadSample(false, ma);
+        const bool charging = have_current && ma > 5;
+        const float estimate = VoltageToPercent(static_cast<uint16_t>(mv), charging);
+        const int stepped = static_cast<int>(estimate) / kSocStepPct * kSocStepPct;
+        const int provisional = std::clamp(stepped, 0, 100 - kSocStepPct);
+        PublishLevel(provisional, charging && provisional < 100, have_current && ma < -5);
+        ESP_LOGI(TAG, "operation=soc_config stage=provisional level=%d voltage=%u mV", provisional,
+                 static_cast<unsigned>(mv));
         sample_.chip_soc = ConfigureBq27220();
         if (!sample_.chip_soc) {
             // 配置耗时较长，回退到电压换算时重新采样。

@@ -93,6 +93,7 @@ void WifiStation::Stop() {
     // Publish unavailable before stopping the radio. A caller may still have
     // observed the old bit, so queries must also handle driver errors below.
     xEventGroupClearBits(event_group_, WIFI_EVENT_CONNECTED);
+    connected_notifier_.Reset();
     lp_paused_ = true;
     fast_reconnect_on_start_ = false;
     scanning_ = false;
@@ -110,6 +111,7 @@ void WifiStation::Stop() {
 
     // Clear event group bits to prevent WaitForConnected from returning prematurely on restart
     xEventGroupClearBits(event_group_, WIFI_EVENT_CONNECTED);
+    connected_notifier_.Reset();
     lp_paused_ = false;
 }
 
@@ -134,6 +136,7 @@ esp_err_t WifiStation::SetUserEnabled(bool enabled) {
     scanning_ = false;
     lp_paused_ = station_netif_ != nullptr;
     xEventGroupClearBits(event_group_, WIFI_EVENT_CONNECTED);
+    connected_notifier_.Reset();
     esp_wifi_scan_stop();
     const esp_err_t err = esp_wifi_stop();
     return err == ESP_ERR_WIFI_NOT_INIT || err == ESP_ERR_WIFI_NOT_STARTED ? ESP_OK : err;
@@ -159,6 +162,7 @@ void WifiStation::PauseForLp() {
     esp_wifi_scan_stop();
     scanning_ = false;
     xEventGroupClearBits(event_group_, WIFI_EVENT_CONNECTED);
+    connected_notifier_.Reset();
     if (driver_ready) {
         esp_err_t err = esp_wifi_stop();
         if (err != ESP_OK) {
@@ -308,37 +312,59 @@ void WifiStation::UnbindStationEvents() {
 }
 
 esp_err_t WifiStation::AdoptConnected(esp_netif_t* netif, const std::string& ssid) {
-    std::lock_guard<std::recursive_mutex> lock(s_lifecycle_mu);
-    if (!netif || station_netif_ || !IsUserEnabled()) {
-        return ESP_ERR_INVALID_STATE;
+    std::function<void(const std::string& ssid)> on_connected;
+    std::string connected_ssid;
+    {
+        std::lock_guard<std::recursive_mutex> lock(s_lifecycle_mu);
+        if (!netif || station_netif_ || !IsUserEnabled()) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        esp_netif_ip_info_t info{};
+        auto error = esp_netif_get_ip_info(netif, &info);
+        if (error != ESP_OK || !info.ip.addr) {
+            return error == ESP_OK ? ESP_ERR_INVALID_STATE : error;
+        }
+        char address[16];
+        esp_ip4addr_ntoa(&info.ip, address, sizeof(address));
+        ip_address_ = address;
+        ssid_ = ssid;
+        connect_queue_.clear();
+        reconnect_count_ = 0;
+        scanning_ = false;
+        lp_paused_ = false;
+        error = BindStationEvents();
+        if (error != ESP_OK) {
+            connected_notifier_.Reset();
+            return error;
+        }
+        // 配网已收到 GOT_IP，发布连接状态后复核交接期间是否断线。
+        wifi_ap_record_t ap{};
+        xEventGroupSetBits(event_group_, WIFI_EVENT_CONNECTED);
+        error = esp_wifi_sta_get_ap_info(&ap);
+        if (error != ESP_OK || ssid != reinterpret_cast<const char*>(ap.ssid)) {
+            xEventGroupClearBits(event_group_, WIFI_EVENT_CONNECTED);
+            // 交接期間 GOT_IP 可能已搶先通知；接管失敗即結束本段連線，
+            // 重置守衛讓下一次連上仍能通知。
+            connected_notifier_.Reset();
+            UnbindStationEvents();
+            return error == ESP_OK ? ESP_ERR_INVALID_STATE : error;
+        }
+        station_netif_ = netif;
+        // 交接期間的斷線事件可能清掉先前發布的 connected bit，驗證通過後補發布。
+        xEventGroupSetBits(event_group_, WIFI_EVENT_CONNECTED);
+        // 與 GOT_IP 路徑共用單次守衛：配網的 GOT_IP 已在接管前發生、不會再來，
+        // 必須在此補觸發 on_connected_；若交接期間又有 GOT_IP 搶先觸發，
+        // TryClaim 失敗就不重複觸發，之後的 GOT_IP 同理被擋下。
+        if (connected_notifier_.TryClaim()) {
+            on_connected = on_connected_;
+            connected_ssid = ssid_;
+        }
     }
-    esp_netif_ip_info_t info{};
-    auto error = esp_netif_get_ip_info(netif, &info);
-    if (error != ESP_OK || !info.ip.addr) {
-        return error == ESP_OK ? ESP_ERR_INVALID_STATE : error;
+    // GOT_IP 路徑在事件任務、不持 s_lifecycle_mu 呼叫回呼；此處同樣在鎖外
+    // 呼叫，避免回呼（顯示通知等）與 lifecycle 操作互相等待而死鎖。
+    if (on_connected) {
+        on_connected(connected_ssid);
     }
-    char address[16];
-    esp_ip4addr_ntoa(&info.ip, address, sizeof(address));
-    ip_address_ = address;
-    ssid_ = ssid;
-    connect_queue_.clear();
-    reconnect_count_ = 0;
-    scanning_ = false;
-    lp_paused_ = false;
-    error = BindStationEvents();
-    if (error != ESP_OK) {
-        return error;
-    }
-    // 配网已收到 GOT_IP，发布连接状态后复核交接期间是否断线。
-    wifi_ap_record_t ap{};
-    xEventGroupSetBits(event_group_, WIFI_EVENT_CONNECTED);
-    error = esp_wifi_sta_get_ap_info(&ap);
-    if (error != ESP_OK || ssid != reinterpret_cast<const char*>(ap.ssid)) {
-        xEventGroupClearBits(event_group_, WIFI_EVENT_CONNECTED);
-        UnbindStationEvents();
-        return error == ESP_OK ? ESP_ERR_INVALID_STATE : error;
-    }
-    station_netif_ = netif;
     return ESP_OK;
 }
 
@@ -477,6 +503,7 @@ void WifiStation::WifiEventHandler(void* arg, esp_event_base_t /*event_base*/, i
     if (!this_->IsUserEnabled() || this_->lp_paused_ || esp_wifi_get_mode(&mode) != ESP_OK || (mode & WIFI_MODE_STA) == 0) {
         if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
             xEventGroupClearBits(this_->event_group_, WIFI_EVENT_CONNECTED);
+            this_->connected_notifier_.Reset();
         }
         return;
     }
@@ -519,6 +546,7 @@ void WifiStation::WifiEventHandler(void* arg, esp_event_base_t /*event_base*/, i
         this_->HandleScanResult();
     } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(this_->event_group_, WIFI_EVENT_CONNECTED);
+        this_->connected_notifier_.Reset();
         if (this_->reconnect_count_ < MAX_RECONNECT_COUNT) {
             this_->scanning_ = false;
             if (this_->on_connect_ && !this_->ssid_.empty()) {
@@ -554,7 +582,9 @@ void WifiStation::IpEventHandler(void* arg, esp_event_base_t /*event_base*/, int
     
     xEventGroupSetBits(this_->event_group_, WIFI_EVENT_CONNECTED);
     this_->scanning_ = false;
-    if (this_->on_connected_) {
+    // 與 AdoptConnected 共用單次守衛：接管後補來的 GOT_IP（或同段連線的
+    // 重複 GOT_IP）不再重複觸發；斷線已 Reset，下一次連上照常觸發。
+    if (this_->connected_notifier_.TryClaim() && this_->on_connected_) {
         this_->on_connected_(this_->ssid_);
     }
     this_->connect_queue_.clear();

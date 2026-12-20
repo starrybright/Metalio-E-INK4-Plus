@@ -11,6 +11,8 @@
 #include <esp_netif.h>
 #include <esp_wifi_types_generic.h>
 
+#include "wifi_connected_notifier.h"
+
 struct WifiApRecord {
     std::string ssid;
     std::string password;
@@ -87,6 +89,7 @@ private:
     esp_netif_t* station_netif_ = nullptr;
     std::atomic<bool> lp_paused_{false}; // 跨任务阻止暂停或停止后的后台连接
     std::atomic<bool> user_enabled_{true}; // 用户手动关闭优先于自动联网及待机恢复
+    WifiConnectedNotifier connected_notifier_; // on_connected 每段連線只觸發一次（GOT_IP 與 Adopt 共用）
     bool fast_reconnect_on_start_ = false; // LP resume：STA_START 直 connect，跳过扫网
     bool scanning_ = false; // 扫网中（未连上时相对关联/重连）
     std::string ssid_;

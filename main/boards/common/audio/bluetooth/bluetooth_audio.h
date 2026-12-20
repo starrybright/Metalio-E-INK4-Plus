@@ -78,6 +78,12 @@ BluetoothAudioState BluetoothAudio_GetState();
 /** @brief 非阻塞下发蓝牙版本查询；串口事务忙时返回 ESP_ERR_TIMEOUT。 */
 esp_err_t BluetoothAudio_QueryVersion();
 
+/**
+ * @brief 版本未知（开机查询逾时或应答丢失）时非阻塞重查，已知时不下发。
+ * @return ESP_OK 版本已知或查询已下发；ESP_ERR_TIMEOUT 上一轮查询未逾时或串口事务忙，稍后再试。
+ */
+esp_err_t BluetoothAudio_RefreshVersionIfUnknown();
+
 /** @brief 复制最近收到的有效蓝牙版本；新查询会清除旧值，尚未收到或缓冲区不足时返回 false。 */
 bool BluetoothAudio_GetVersion(char* version, size_t capacity);
 

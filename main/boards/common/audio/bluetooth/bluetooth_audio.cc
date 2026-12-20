@@ -11,6 +11,7 @@
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
 #include "bluetooth_audio.h"
+#include "bluetooth_version.h"
 #include "bt_chip_ota.h"
 #include "infra/tasks/task_create.h"
 #include "boards/common/audio/audio_codec.h"
@@ -44,6 +45,7 @@ static bool s_expect_mode = false;                    // 已发送模式命令�
 static bool s_mode_ack = false;                       // 已收到模式1成功应答
 static bool s_command_error = false;                  // 本次配置收到失败应答
 static char s_bt_version[64] = {};                    // 最近收到的有效版本，由应答互斥锁保护
+static std::atomic<int64_t> s_version_query_sent_us{0};  // 最近一次成功下发版本查询的时间，节流重查
 static bool s_name_received = false;                  // 已收到名称查询应答
 static bool s_name_matches = false;                   // 模块名称与板级设备名称一致
 
@@ -138,31 +140,6 @@ static bool PowerUnchanged(unsigned epoch) {
     return s_powered.load() && s_power_epoch.load() == epoch;
 }
 
-static bool VersionAtLeast(const char* version, unsigned minor) {
-    if (*version++ != 'V') {
-        return false;
-    }
-    unsigned parts[2]{};
-    for (unsigned i = 0; i < 2; ++i) {
-        if (*version < '0' || *version > '9') {
-            return false;
-        }
-        while (*version >= '0' && *version <= '9') {
-            if (parts[i] > 6553 || (parts[i] == 6553 && *version > '5')) {
-                return false;
-            }
-            parts[i] = parts[i] * 10 + unsigned(*version++ - '0');
-        }
-        if (i == 0 && *version++ != '.') {
-            return false;
-        }
-    }
-    if (*version != '\0') {
-        return false;
-    }
-    return parts[0] > 1 || (parts[0] == 1 && parts[1] >= minor);
-}
-
 static bool QueryIdentity(unsigned epoch, bool name) {
     {
         std::lock_guard<std::mutex> lock(s_reply_mutex);
@@ -176,6 +153,9 @@ static bool QueryIdentity(unsigned epoch, bool name) {
         !SimpleUart::getInstance().sendString(name ? "AT+GLBN=1\r\n" : "AT+GVER=1\r\n")) {
         ESP_LOGW(TAG, "Identity query send failed stage=%s", name ? "name" : "version");
         return false;
+    }
+    if (!name) {
+        s_version_query_sent_us.store(esp_timer_get_time());
     }
     const int64_t deadline = esp_timer_get_time() + kAckTimeoutMs * 1000;
     while (PowerUnchanged(epoch) && esp_timer_get_time() < deadline) {
@@ -202,7 +182,7 @@ static void ConfigureDeviceName(unsigned epoch) {
     }
     {
         std::lock_guard<std::mutex> lock(s_reply_mutex);
-        if (!VersionAtLeast(s_bt_version, 4)) {
+        if (!BluetoothVersionAtLeast(s_bt_version, 1, 4)) {
             return;
         }
     }
@@ -420,6 +400,8 @@ void BluetoothAudio_RequestModeInit() {
 
 void BluetoothAudio_OnPowerOff() {
     s_powered.store(false);
+    // 断电后旧查询不可能再有应答，恢复供电后允许立即重查未知版本。
+    s_version_query_sent_us.store(0);
     #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
     std::lock_guard<std::mutex> lock(s_reply_mutex);
     s_battery_valid_until_us = 0;
@@ -505,12 +487,37 @@ static esp_err_t SendQuery(const char* command, char* clear_reply = nullptr) {
 }
 
 esp_err_t BluetoothAudio_QueryVersion() {
-    return SendQuery("AT+GVER=1\r\n", s_bt_version);
+    const esp_err_t result = SendQuery("AT+GVER=1\r\n", s_bt_version);
+    if (result == ESP_OK) {
+        s_version_query_sent_us.store(esp_timer_get_time());
+    }
+    return result;
+}
+
+esp_err_t BluetoothAudio_RefreshVersionIfUnknown() {
+    {
+        std::lock_guard<std::mutex> lock(s_reply_mutex);
+        if (s_bt_version[0] != '\0') {
+            return ESP_OK;
+        }
+    }
+    // 开机查询逾时或应答丢失时版本保持未知；进蓝牙页重查，但同一轮
+    // 查询未逾时（3 秒）前不重复下发，避免页面轮询刷串口。
+    const int64_t last_sent = s_version_query_sent_us.load();
+    const int64_t now = esp_timer_get_time();
+    if (last_sent != 0 && now - last_sent < 3000000) {
+        return ESP_ERR_TIMEOUT;
+    }
+    const esp_err_t result = SendQuery("AT+GVER=1\r\n", s_bt_version);
+    if (result == ESP_OK) {
+        s_version_query_sent_us.store(now);
+    }
+    return result;
 }
 
 bool BluetoothAudio_SupportsLinkCommands() {
     char version[64];
-    return BluetoothAudio_GetVersion(version, sizeof(version)) && VersionAtLeast(version, 14);
+    return BluetoothAudio_GetVersion(version, sizeof(version)) && BluetoothVersionAtLeast(version, 1, 14);
 }
 
 bool BluetoothAudio_GetVersion(char* version, size_t capacity) {

@@ -61,7 +61,11 @@ void BluetoothConnectDevice(const BtDevice& device);
 /** @brief 移除本地记录，当前连接还需等待芯片确认清除配对。 */
 void BluetoothForgetDevice(const BtDevice& device);
 
-/** @brief 在语音或录音工作任务中切换通路，开麦前限时等待 SCO 确认。 */
+/**
+ * @brief 记录耳机麦期望状态并在后台对账 SCO 通路，立即返回不阻塞调用方。
+ * @note SCO 建立/断开在后台完成（约 200ms 起、失败清理最长约 2 秒）；
+ *       失败保留各客户端持有位，下一次请求再重试。未连接模式二时不记录。
+ */
 void BluetoothRequestVoicePath(AudioClient client, bool need_mic);
 
 /** @brief 提交模块复位；复位前等待调用方提供的安全窗口，不借用页面。 */

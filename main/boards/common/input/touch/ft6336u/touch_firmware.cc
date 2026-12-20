@@ -60,17 +60,36 @@ static bool CheckController(TouchFirmwareTransport& io, bool upgrade) {
     #else
     (void)upgrade;
     #endif
-    // 关闭升级或异常恢复时只确认应用可用，不重新刷写。
+    // 关闭升级或异常恢复时只确认应用可用，不重新刷写。ID 只读探测按升级
+    // 路径相同的节奏重试（5 次、间隔 200ms），单次 I²C 瞬断或芯片启动
+    // 较慢不应直接停用触控；仍读不到才判定应用不可用。
     const uint8_t id_reg = 0xa3, id2_reg = 0x9f;
-    uint8_t chip = 0, chip2 = 0;
-    return io.Read(&id_reg, 1, &chip, 1) && chip == 0x64 && io.Read(&id2_reg, 1, &chip2, 1) && chip2 == 0x26;
+    for (int i = 0; i < 5; ++i) {
+        uint8_t chip = 0, chip2 = 0;
+        if (io.Read(&id_reg, 1, &chip, 1) && chip == 0x64 && io.Read(&id2_reg, 1, &chip2, 1) && chip2 == 0x26) {
+            if (i > 0) {
+                ESP_LOGI(TAG, "touch ID recovered after %d retries", i);
+            }
+            return true;
+        }
+        if (i < 4) {
+            io.Delay(200);
+        }
+    }
+    return false;
 }
 
 bool TouchFirmware_PrepareOnBoot() {
     // 复位线与 4G 共用，所有硬件复位均在网络初始化前完成。
-    for (int attempt = 0; attempt < 2; ++attempt) {
+    // 第 1 次尝试升级（协议内含一次强制重试），其后两次只做硬件复位加
+    // ID 探测恢复、不重新刷写；多一次复位覆盖瞬断后芯片未就绪的情况，
+    // 失败路径最坏多约 2 秒开机时间，成功路径不受影响。
+    for (int attempt = 0; attempt < 3; ++attempt) {
         if (attempt) {
-            ESP_LOGW(TAG, "touch init failed, resetting before retry");
+            ESP_LOGW(TAG, "touch init failed, resetting before retry %d", attempt);
+            if (attempt > 1) {
+                vTaskDelay(pdMS_TO_TICKS(500));
+            }
         }
         epd_board_adapter_tp_reset();
         if (!shared_i2c_bus_lock(1000)) {

@@ -9,6 +9,7 @@
 #include "assets/lang_config.h"
 #include "assets/lang_screen.h"
 #include "business/bluetooth/bluetooth_control.h"
+#include "boards/common/audio/bluetooth/bluetooth_audio.h"
 #include "boards/common/storage/sd_access.h"
 #include "ui/apps/settings/bluetooth/bluetooth_screen.h"
 #include "ui/apps/settings/settings_common.h"
@@ -688,6 +689,9 @@ void BluetoothScreen::OnActivated() {
     Bluetooth_screen_active = true;
     ReleaseHidAlt();
     BluetoothStartControl();
+    // 开机版本查询逾时时版本保持未知，换机/清配对会被误报需 V1.14+；
+    // 进蓝牙页重查（已知不下发、未逾时不重复下发，见 RefreshVersionIfUnknown）。
+    BluetoothAudio_RefreshVersionIfUnknown();
     if (!Bluetooth_query_name()) {
         Bluetooth_show_status(LangString_BT_NAME_FAILED);
     }
@@ -746,6 +750,8 @@ static void Bluetooth_restore_mode_ui() {
 }
 
 static void PollBluetoothControl() {
+    // 进页当下串口事务忙或查询逾时时，页面停留期间以节流间隔补查未知版本。
+    BluetoothAudio_RefreshVersionIfUnknown();
     if (audio_devices_page && s_mount_generation != SdAccessMountGeneration()) {
         s_mount_generation = SdAccessMountGeneration();
         s_detail = {};
