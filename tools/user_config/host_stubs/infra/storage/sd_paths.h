@@ -9,6 +9,7 @@
 #define SD_PATH_SYS_CONFIG SD_PATH_SETTINGS "/sys_config.json"
 #define SD_PATH_READER_DATA SD_PATH_SETTINGS "/reader_data.json"
 #define SD_PATH_KEY_BINDINGS SD_PATH_SETTINGS "/key_bindings.json"
+#define SD_PATH_BT_AUDIO_DEVICES SD_PATH_SETTINGS "/bluetooth_audio_devices.json"
 #define SD_PATH_WIFI_CONFIG SD_PATH_SETTINGS "/wificonfig.json"
 #define SD_PATH_SYSTEM SD_PATH_SETTINGS "/system"
 #define SD_PATH_TELEPHONY SD_PATH_SYSTEM "/telephony"

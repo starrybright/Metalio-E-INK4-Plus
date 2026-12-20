@@ -16,25 +16,33 @@ static constexpr SettingsLangOption kLangOptions[] = {
     {"zh-TW", &LangString_SETTINGS_LANG_ZH_TW},
     {"en-US", &LangString_SETTINGS_LANG_EN_US},
 };
-static constexpr int kLangOptionCount = sizeof(kLangOptions) / sizeof(kLangOptions[0]);
 
-struct SettingsLangUi {
-    lv_obj_t* rows[kLangOptionCount] = {};  // 语言选项行
-    lv_obj_t* ime_zhuyin = nullptr;         // 輸入法開關：注音（僅 zh-TW）
-    lv_obj_t* ime_pinyin = nullptr;         // 輸入法開關：拼音
-    lv_obj_t* ime_english = nullptr;        // 輸入法開關：英文
-};
-
-static SettingsLangUi s_ui;
-
-static void RefreshLangOptions() {
-    for (int i = 0; i < kLangOptionCount; ++i) {
-        if (s_ui.rows[i] != nullptr) {
-            SettingsSetListRowCurrent(s_ui.rows[i],
-                                  std::strcmp(LangCode, kLangOptions[i].code) == 0);
+const char* SettingsLanguageName() {
+    for (const auto& option : kLangOptions) {
+        if (std::strcmp(LangCode, option.code) == 0) {
+            return *option.title;
         }
     }
+    return LangCode;
 }
+
+void SettingsCreateLanguageList(lv_obj_t* parent, lv_event_cb_t select) {
+    auto* group = SettingsCreateListGroup(parent);
+    for (const auto& option : kLangOptions) {
+        const bool current = std::strcmp(LangCode, option.code) == 0;
+        auto* row = SettingsCreateListRow(group, *option.title, "", current ? nullptr : select,
+                                          reinterpret_cast<intptr_t>(option.code), false);
+        SettingsSetListRowCurrent(row, current);
+    }
+}
+
+struct SettingsImeUi {
+    lv_obj_t* ime_zhuyin = nullptr;   // 輸入法開關：注音（僅 zh-TW）
+    lv_obj_t* ime_pinyin = nullptr;   // 輸入法開關：拼音
+    lv_obj_t* ime_english = nullptr;  // 輸入法開關：英文
+};
+
+static SettingsImeUi s_ui;
 
 static void RefreshImeOptions() {
     const ImeEnabled enabled = ImePrefsGet();
@@ -47,16 +55,6 @@ static void RefreshImeOptions() {
     if (s_ui.ime_english != nullptr) {
         lv_obj_set_state(s_ui.ime_english, LV_STATE_CHECKED, enabled.english);
     }
-}
-
-static void OnLangOptionClicked(lv_event_t* e) {
-    const char* code = static_cast<const char*>(lv_event_get_user_data(e));
-    if (code == nullptr || std::strcmp(LangCode, code) == 0) {
-        return;
-    }
-    // 内存先切；NVS 由 SetLanguage 异步落盘（勿在 LVGL 任务直接写 flash）
-    LangSetLanguage(code, true);
-    ScreenNavigateReplace(SettingsScreen::CreateCurrent);
 }
 
 static void OnImeOptionClicked(lv_event_t* e) {
@@ -83,15 +81,12 @@ static void OnImeOptionClicked(lv_event_t* e) {
 }
 
 void SettingsLanguageTab_Build(lv_obj_t* page) {
-    s_ui = {};
-
+    s_ui = {};  // 上一頁的開關指標已隨頁面銷毀，先清再掛
     auto* section = SettingsCreateSection(page, LangString_SETTINGS_LANG_TITLE);
-
-    auto* group = SettingsCreateListGroup(section);
-    for (int i = 0; i < kLangOptionCount; ++i) {
-        s_ui.rows[i] = SettingsCreateListRow(group, *kLangOptions[i].title, "", OnLangOptionClicked,
-                                               reinterpret_cast<intptr_t>(kLangOptions[i].code), false);
-    }
+    SettingsCreateLanguageList(section, [](lv_event_t* event) {
+        LangSetLanguage(static_cast<const char*>(lv_event_get_user_data(event)), true);
+        ScreenNavigateReplace(SettingsScreen::CreateCurrent);
+    });
 
     auto* ime_section = SettingsCreateSection(page, LangString_SETTINGS_IME_TITLE);
     auto* ime_group = SettingsCreateListGroup(ime_section);
@@ -102,7 +97,6 @@ void SettingsLanguageTab_Build(lv_obj_t* page) {
     s_ui.ime_english = SettingsCreateToggle(ime_group, LangString_IME_MODE_ENGLISH, OnImeOptionClicked);
     SettingsCreateSectionHint(ime_section, LangString_SETTINGS_IME_HINT);
 
-    RefreshLangOptions();
     RefreshImeOptions();
 }
 

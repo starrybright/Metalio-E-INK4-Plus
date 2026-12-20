@@ -2,6 +2,7 @@
 // Host-test stub for boards/metalio-e-ink4-plus/config.h (values copied from
 // the real header for the 470-tw build).
 #define BOARD_TYPE "metalio-e-ink4-plus-global"
+#define CONFIG_PRODUCT_GLOBAL 1
 #define CONFIG_IDF_TARGET_ESP32S31 1
 #define CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL 4096
 #define BOARD_DEFAULT_LANGUAGE "zh-TW"

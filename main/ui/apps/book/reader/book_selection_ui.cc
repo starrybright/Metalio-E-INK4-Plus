@@ -381,7 +381,7 @@ static void OnAskAi(lv_event_t*) {
     // 面板開著時計時翻頁，關閉後頁面已變、選取恢復不了（S4 守門
     // 會丟棄）。恢復選取或丟棄暫存時再依原狀態處理。
     if (s_pending_restore.auto_turn_was_enabled) {
-        SetReaderAutoTurnEnabled(false);
+        StopReaderAutoTurn();  // 上游 94 以 Stop/SyncFromPrefs 取代 SetEnabled
     }
     BookReadingAiOpenWithSelection(text, range);
     if (!BookReadingAiIsOpen()) {
@@ -612,7 +612,7 @@ void BookSelectionHandleLongPress(lv_event_t* e) {
     SelectionUndoReset(s_undo);  // S14：進選取模式重置快照，復原鈕變灰
     s_bar_at_top = false;  // S3：遲滯重置，首次依當下選區位置決定（ShowBar 內校正）
     s_auto_turn_was_enabled = ReaderAutoTurnEnabled();
-    SetReaderAutoTurnEnabled(false);  // 选区内停掉自动翻页计时
+    StopReaderAutoTurn();  // 上游 94 以 Stop/SyncFromPrefs 取代 SetEnabled  // 选区内停掉自动翻页计时
     st.reader.selection_page = st.reader.session->CurrentPage();
     st.reader.selection_suppress_click = true;  // 抬起那次 CLICKED 吃掉
     HapticPulseIfEnabled();
@@ -758,7 +758,7 @@ void BookSelectionExit() {
     SelectionUndoReset(s_undo);  // S14：取消／完成畫線／離開閱讀清除快照
     if (s_auto_turn_was_enabled) {
         s_auto_turn_was_enabled = false;
-        SetReaderAutoTurnEnabled(true);
+        SyncReaderAutoTurnFromPrefs();  // 依已保存偏好恢復（上游 94 新 API）
     }
     if (was_active && st.reader.content != nullptr && st.reader.session != nullptr &&
         st.reader.session->IsOpen()) {
@@ -774,7 +774,7 @@ void BookSelectionDiscardPendingRestore(bool resume_auto_turn) {
     const bool auto_turn_was_enabled = s_pending_restore.auto_turn_was_enabled;
     s_pending_restore = PendingSelectionRestore{};
     if (resume_auto_turn && auto_turn_was_enabled) {
-        SetReaderAutoTurnEnabled(true);
+        SyncReaderAutoTurnFromPrefs();  // 依已保存偏好恢復（上游 94 新 API）
     }
 }
 

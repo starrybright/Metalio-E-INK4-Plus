@@ -74,7 +74,14 @@ std::string FirmwareCheckUrl() {
     // CloudZao 雲端未設定時，改向小智自架伺服器查詢韌體（其 OTA 回應含 firmware 欄位）；
     // 未設定自架位址則不查詢，避免向官方雲端索取不相符的韌體。
     // 位址優先 sh_ota_url（小智自架），未遷移裝置沿用 xz_ota_url。
-    Settings settings("chat_cloud", false);
+    // 對話偏好命名空間上游 v2.0.94 改名（chat_cloud_gl/chat_cloud_cn，
+    // 定義在 sysmgmt/storage/user_config.h）；infra 層不得引用 sysmgmt
+    // 標頭，故在此依產品版本選名，須與 kChatCloudNvsNamespace 保持一致。
+#if CONFIG_PRODUCT_GLOBAL
+    Settings settings("chat_cloud_gl", false);
+#else
+    Settings settings("chat_cloud_cn", false);
+#endif
     const std::string selfhost = TrimAsciiSpace(settings.GetString("sh_ota_url", ""));
     if (IsCustomXiaozhiOtaUrl(selfhost)) {
         return selfhost;

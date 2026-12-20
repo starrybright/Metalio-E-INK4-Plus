@@ -448,6 +448,7 @@ idf_component_register(
         ${CELLULAR_SRCS}
         "business/diagnostics/camera_diagnostic.cc"
         "business/mcp_tool/mcp_tools.cc"
+        "business/device_profile.cc"
         "business/yunxin_binding/yunxin_binding.cc"
         "infra/storage/settings.cc"
         "sysmgmt/storage/user_config.cc"

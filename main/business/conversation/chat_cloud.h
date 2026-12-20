@@ -14,7 +14,7 @@
 #include "infra/network/cloud_configuration.h"
 #include "infra/network/endpoints/api_endpoints.h"
 #include "infra/storage/settings.h"
-#include "config.h"
+#include "sysmgmt/storage/user_config.h"
 
 enum class ChatCloudProvider { Baiwen = 0, Xiaozhi = 1, Yunxin = 2, XiaozhiSelfhost = 3 };
 inline constexpr int kChatCloudProviderCount = 4;
@@ -94,7 +94,7 @@ inline bool ChatCloudCopySessionNamespace(const char* from, const char* to) {
  *       不阻擋本次開機（維持原服務商）。
  */
 inline bool ChatCloudMigrateToSelfhost(const std::string& xz_ota_url, bool xz_tts) {
-    Settings settings("chat_cloud", true);
+    Settings settings(kChatCloudNvsNamespace, true);
     if (!settings.SetString("sh_ota_url", XiaozhiOtaUrlTrim(xz_ota_url)) ||
         !settings.SetBool("sh_tts", xz_tts) ||
         !settings.SetInt("provider", static_cast<int>(ChatCloudProvider::XiaozhiSelfhost)) ||
@@ -112,7 +112,7 @@ inline bool ChatCloudMigrateToSelfhost(const std::string& xz_ota_url, bool xz_tt
 
 /** @brief 在内部 RAM 启动任务中加载云服务配置，须先于界面和网络任务执行 */
 inline void ChatCloudInitializeFromNvs() {
-    Settings settings("chat_cloud");
+    Settings settings(kChatCloudNvsNamespace);
     int stored = settings.GetInt("provider", static_cast<int>(kChatCloudDefaultProvider));
     std::string xz_ota_url = settings.GetString("xz_ota_url", "");
     if (SelfhostMigrationNeeded(stored, xz_ota_url, settings.GetBool("sh_migrated", false))) {
@@ -151,7 +151,7 @@ inline bool ChatCloudSaveProvider(ChatCloudProvider provider) try {
     if (static_cast<int>(provider) < 0 || static_cast<int>(provider) >= kChatCloudProviderCount) {
         return false;
     }
-    Settings settings("chat_cloud", true);
+    Settings settings(kChatCloudNvsNamespace, true);
     if (!settings.SetInt("provider", static_cast<int>(provider)) || !settings.Commit()) {
         return false;
     }
@@ -197,7 +197,7 @@ inline bool ChatCloudSpeechPlaybackEnabled() {
  * @return 成功返回 true；失败保留原开关，百问服务的播报设置由远端管理。
  */
 inline bool ChatCloudSaveLocalTtsEnabled(bool enabled) try {
-    Settings settings("chat_cloud", true);
+    Settings settings(kChatCloudNvsNamespace, true);
     if (!settings.SetBool(ChatCloudLocalTtsKey(ChatCloudActiveProvider()), enabled) || !settings.Commit()) {
         return false;
     }
@@ -274,7 +274,7 @@ inline bool ChatCloudSaveXiaozhiOtaUrl(const std::string& url) try {
     if (!url.empty() && !XiaozhiOtaUrlValid(url)) {
         return false;
     }
-    Settings settings("chat_cloud", true);
+    Settings settings(kChatCloudNvsNamespace, true);
     if (!settings.SetString("xz_ota_url", url) || !settings.Commit()) {
         return false;
     }
@@ -317,7 +317,7 @@ inline bool ChatCloudSaveSelfhostOtaUrl(const std::string& url) try {
     if (!url.empty() && !XiaozhiOtaUrlValid(url)) {
         return false;
     }
-    Settings settings("chat_cloud", true);
+    Settings settings(kChatCloudNvsNamespace, true);
     if (!settings.SetString("sh_ota_url", url) || !settings.Commit()) {
         return false;
     }

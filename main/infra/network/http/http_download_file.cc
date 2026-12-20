@@ -72,7 +72,8 @@ void HttpDownloadConfigureActivity(void (*begin)(), void (*end)()) {
 
 bool DownloadHttpToFile(const char* url, const char* tmp_path, const char* expected_sha256, uint64_t expected_total,
                         HttpDownloadProgressFn on_progress, void* progress_user, std::string& err_out,
-                        DownloadGate* gate, StorageError* storage_error, bool resume) {
+                        DownloadGate* gate, StorageError* storage_error, HttpDownloadIdentity identity,
+                        bool resume) {
     StorageError local_error;
     if (!storage_error) {
         storage_error = &local_error;
@@ -138,10 +139,12 @@ bool DownloadHttpToFile(const char* url, const char* tmp_path, const char* expec
             return false;
         }
         http_raw->SetTimeout(kHttpTimeoutMs);
-        ApiApplyCommonHeaders(http_raw);
-        // 自架伺服器（Drive 代理等）以 Device-Id＋Client-Id 雙標頭驗證裝置身分；
-        // Client-Id 為硬體亂數 UUID，不得記錄其內容。
-        http_raw->SetHeader("Client-Id", Board::GetInstance().GetUuid());
+        if (identity == HttpDownloadIdentity::Device) {
+            ApiApplyCommonHeaders(http_raw);
+            // 自架伺服器（Drive 代理等）以 Device-Id＋Client-Id 雙標頭驗證裝置身分；
+            // Client-Id 為硬體亂數 UUID，不得記錄其內容。Anonymous（外部資源）兩者皆不送。
+            http_raw->SetHeader("Client-Id", Board::GetInstance().GetUuid());
+        }
         if (offset > 0) {
             http_raw->SetHeader("Range", "bytes=" + std::to_string(offset) + "-");
         }

@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <string_view>
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -31,6 +32,7 @@
 #include "business/reader/book_reader_prefs.h"
 #include "business/wallpaper/wallpaper_selection_guard.h"
 #include "business/reader/book_home_snapshot.h"
+#include "business/device_profile.h"
 #include "business/transfer/sd_files.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "infra/platform/system_info.h"
@@ -40,6 +42,7 @@
 #include "sysmgmt/power/policy/power_policy.h"
 #include "sysmgmt/system_control.h"
 #include "sysmgmt/tasks/task_executor.h"
+#include "nvs_namespace_migration.h"
 #include "user_config.h"
 
 static constexpr const char* TAG = "UserConfig";
@@ -59,7 +62,7 @@ enum class ConfigKind {
 enum class ConfigScope {
     Shared, // 系统共享配置
     Board, // 当前板卡共用参数
-    Device, // 当前 MAC 对应的屏幕参数
+    Device, // 当前 MAC 对应的硬件参数
     Reading, // 阅读摘要文件的共享数据
 };
 enum class ConfigRead {
@@ -69,8 +72,8 @@ enum class ConfigRead {
     Unavailable, // 读取或内存失败，不允许重置
 };
 struct ConfigField {
-    const char* ns; // 原 NVS 命名空间
-    const char* key; // 原 NVS 键名
+    const char* ns; // NVS 命名空间
+    const char* key; // NVS 与 JSON 共用的键名
     ConfigKind kind; // JSON 类型及 NVS 编码方式
     ConfigScope scope; // 共享、板卡、设备或阅读摘要归属
     int initial; // 数值及布尔默认值
@@ -85,7 +88,8 @@ struct ConfigField {
 #define CFG_SCREEN(key, value, low, high) {"screen", key, ConfigKind::Integer, ConfigScope::Device, value, low, high}
 #define CFG_READING(key, kind, value, text, limit) {"reader", key, ConfigKind::kind, ConfigScope::Reading, value, 0, limit, text}
 static const ConfigField kFields[] = {
-    CFG_TEXT("ui", "language", LANG_DEFAULT_CODE, 5),
+    {kBoardUiNvsNamespace, "language", ConfigKind::String, ConfigScope::Board, 0, 0, 5, LANG_DEFAULT_CODE},
+    {kBoardUiNvsNamespace, "setup_done", ConfigKind::Integer, ConfigScope::Board, -1, -1, 0},
     CFG_BOOL("ime", "zhuyin", true),
     CFG_BOOL("ime", "pinyin", true),
     CFG_BOOL("ime", "english", true),
@@ -130,6 +134,7 @@ static const ConfigField kFields[] = {
     CFG_INT("reader", "hide_prog", 0, 0, 1),
     CFG_INT("reader", "page_turn", BOARD_READER_PAGE_TURN_DEFAULT, 0, 2),
     CFG_INT("reader", "auto_turn_s", BOARD_READER_AUTO_TURN_SECONDS, BOARD_READER_AUTO_TURN_MIN_SECONDS, BOARD_READER_AUTO_TURN_MAX_SECONDS),
+    CFG_INT("reader", "auto_turn", 0, 0, 1),
     CFG_INT("reader", "shake_turn", 0, 0, 1),
     CFG_INT("reader", "shake_level5", 3, 1, 5),
     CFG_TEXT("reader", "tap_zones", "123123123", 9),
@@ -166,15 +171,18 @@ static const ConfigField kFields[] = {
     CFG_INT("clock", "offset", 28800, -50400, 1000000),
     CFG_TEXT("clock", "timezone", "", 96),
     CFG_BOOL("clock", "auto_time", true),
-    CFG_INT("chat_cloud", "provider", BOARD_CHAT_PROVIDER_DEFAULT, 0, 3),
-    CFG_TEXT("chat_cloud", "xz_ota_url", "", 0),
-    CFG_TEXT("chat_cloud", "sh_ota_url", "", 0),
-    CFG_BOOL("chat_cloud", "xz_tts", true),
-    CFG_BOOL("chat_cloud", "yx_tts", true),
-    CFG_BOOL("chat_cloud", "sh_tts", true),
+    {kChatCloudNvsNamespace, "provider", ConfigKind::Integer, ConfigScope::Board, BOARD_CHAT_PROVIDER_DEFAULT, 0, 3},
+    {kChatCloudNvsNamespace, "xz_ota_url", ConfigKind::String, ConfigScope::Board, 0, 0, 0, ""},
+    {kChatCloudNvsNamespace, "sh_ota_url", ConfigKind::String, ConfigScope::Board, 0, 0, 0, ""},
+    {kChatCloudNvsNamespace, "xz_tts", ConfigKind::Boolean, ConfigScope::Board, true, 0, 1},
+    {kChatCloudNvsNamespace, "yx_tts", ConfigKind::Boolean, ConfigScope::Board, true, 0, 1},
+    {kChatCloudNvsNamespace, "sh_tts", ConfigKind::Boolean, ConfigScope::Board, true, 0, 1},
     CFG_TEXT("ota", "skip_ver", "", 0),
     CFG_BOOL("ota", "manual_confirm", true),
     CFG_TEXT("app_store", "server", "", 0),
+#ifdef BOARD_CX2271_SENSE_MILLIOHM
+    {"battery", "gauge", ConfigKind::Integer, ConfigScope::Device, -1, -1, 1},
+#endif
     CFG_SCREEN("full_refresh_n", BOARD_DISPLAY_PARTIALS_PER_FULL, 1, INT32_MAX - 2),
 #if CONFIG_IDF_TARGET_ESP32S31
     CFG_SCREEN("refresh_profile", BOARD_REFRESH_PROFILE_DEFAULT, 0, 2),
@@ -424,7 +432,7 @@ static bool ValidValue(const ConfigField& field, const cJSON* value) {
         return false;
     }
     const int number = value->valueint;
-    if (HasKey(field, "provider") && !std::strcmp(field.ns, "chat_cloud")) {
+    if (HasKey(field, "provider") && !std::strcmp(field.ns, kChatCloudNvsNamespace)) {
         return number >= 0 && number <= 3;  // 百問/小智/網易/小智自架
     }
     if (HasKey(field, "offset") && !std::strcmp(field.ns, "clock")) {
@@ -452,7 +460,7 @@ static bool ValidValue(const ConfigField& field, const cJSON* value) {
     if (HasKey(field, "standby_off_s")) {
         return std::find(std::begin(kPowerPolicyStandbyOffOptionsSec), std::end(kPowerPolicyStandbyOffOptionsSec), number) != std::end(kPowerPolicyStandbyOffOptionsSec);
     }
-    if (field.scope == ConfigScope::Board) {
+    if (HasKey(field, "current_ma") || HasKey(field, "ichg_ma")) {
         constexpr int options[] = BOARD_CHARGE_CURRENT_OPTIONS_MA;
         return std::find(std::begin(options), std::end(options), number) != std::end(options);
     }
@@ -518,8 +526,17 @@ static cJSON* FieldOwner(cJSON* root, ConfigScope scope, bool create) {
     return device.release();
 }
 
+// 板型标识已区分国内版和国际版，JSON 分组名无需再带版本后缀。
+static const char* ProductGroup(std::string_view ns) {
+    if (ns == kBoardUiNvsNamespace) {
+        return "ui";
+    }
+    return ns == kChatCloudNvsNamespace ? "chat_cloud" : nullptr;
+}
+
 static cJSON* FieldGroup(cJSON* root, const ConfigField& field, bool create) {
-    return ConfigChild(FieldOwner(root, field.scope, create), field.ns, create);
+    const char* group = field.scope == ConfigScope::Board ? ProductGroup(field.ns) : nullptr;
+    return ConfigChild(FieldOwner(root, field.scope, create), group ? group : field.ns, create);
 }
 
 static bool PutField(cJSON* root, const ConfigField& field, cJSON* value) {
@@ -714,8 +731,12 @@ static bool ClearPrivateNvs() {
     // 本项目仅翻页器使用片上 NimBLE。启动复查在协议栈初始化、配对导入之前完成。
     ConfigNvsBatch existing;
     ConfigNvsBatch batch(true);
-    for (const char* ns : {"nimble_bond", "weather", "telephony", "workbuddy",
-                           "websocket", "mqtt", "yx_websocket", "yx_mqtt", "factory_test"}) {
+    for (const char* ns : {
+        #if CONFIG_BOARD_TYPE_METALIO_E_INK_4
+        "bq27220", // 固定型号没有触发重新配置的型号字段。
+        #endif
+        "nimble_bond", "weather", "telephony", "workbuddy",
+        "websocket", "mqtt", "yx_websocket", "yx_mqtt", "factory_test"}) {
         s_failure_stage = ns;
         // 只读探测，避免为未使用的服务创建永久占用 NVS 的空命名空间。
         s_nvs_error = existing.Open(ns);
@@ -880,6 +901,43 @@ static ConfigRead ReadJson(const std::string& path, ConfigJson& root) {
     return ConfigRead::Ok;
 }
 
+static bool RemoveSharedProductPreferences(cJSON* root) {
+    bool removed = false;
+    for (cJSON* shared = cJSON_IsObject(root) ? root->child : nullptr; shared; shared = shared->next) {
+        if (!cJSON_IsObject(shared) || !shared->string || std::strcmp(shared->string, "shared")) {
+            continue;
+        }
+        // 按节点删除，避免重复分组或字段只清理首项。
+        cJSON* next_group;
+        for (cJSON* group = shared->child; group; group = next_group) {
+            next_group = group->next;
+            const std::string_view name = group->string ? group->string : "";
+            const bool ui = name == "ui";
+            if (!cJSON_IsObject(group) || (!ui && name != "chat_cloud")) {
+                continue;
+            }
+            cJSON* next_field;
+            for (cJSON* field = group->child; field; field = next_field) {
+                next_field = field->next;
+                const std::string_view key = field->string ? field->string : "";
+                // 我方 xz/sh 欄位同為 Board scope，舊 shared 分組殘值一併清掉，
+                // 避免與板卡節點的新值混淆（NVS 遷移已先複製，見下方遷移）。
+                if (ui ? (key == "language" || key == "setup_done")
+                       : (key == "provider" || key == "yx_tts" || key == "xz_ota_url" ||
+                          key == "sh_ota_url" || key == "xz_tts" || key == "sh_tts")) {
+                    cJSON_Delete(cJSON_DetachItemViaPointer(group, field));
+                    removed = true;
+                }
+            }
+            if (!group->child) {
+                cJSON_Delete(cJSON_DetachItemViaPointer(shared, group));
+                removed = true;
+            }
+        }
+    }
+    return removed;
+}
+
 static bool RemoveUuid(cJSON* root) {
     bool removed = false;
     cJSON* boards = cJSON_GetObjectItemCaseSensitive(root, "boards");
@@ -1018,8 +1076,9 @@ static bool ImportJson(cJSON* root, bool reading, bool defaults) {
         return false;
     }
     if (invalid) {
+        const char* group = ProductGroup(first_invalid->ns);
         ESP_LOGW(TAG, "operation=load file=%s invalid_fields=%u first=%s.%s reason=%s action=use_defaults; JSON retained",
-                 reading ? "reader_data" : "sys_config", invalid, first_invalid->ns, first_invalid->key, first_reason);
+                 reading ? "reader_data" : "sys_config", invalid, group ? group : first_invalid->ns, first_invalid->key, first_reason);
     }
     return true;
 }
@@ -1096,6 +1155,7 @@ static bool SyncFile(bool reading) {
     }
     bool write = created || restoring;
     if (!reading) {
+        write |= RemoveSharedProductPreferences(root.get());
         write |= RemoveUuid(root.get());
     }
     {
@@ -1103,6 +1163,8 @@ static bool SyncFile(bool reading) {
         for (size_t i = 0; i < kFieldCount; ++i) {
             const auto& field = kFields[i];
             // 既有鏡像缺鍵時以 NVS 現值補齊，避免不完整鏡像長期缺鍵並在匯入時覆寫設定。
+            // 此判定涵蓋上游 v2.0.94「板卡節點逐項補齊產品偏好」（Board scope
+            // 的 language/setup_done/provider 等缺鍵同樣在此補齊）。
             // 桌布檔名 JSON 空字串而 NVS 有選擇時同樣回填修復鏡像。
             bool missing_key = false;
             if (fresh && !created && !restoring && IsReading(field) == reading) {
@@ -1185,6 +1247,7 @@ static bool ClearPrivateFiles() {
     for (const char* path : {
              SD_PATH_PHONE_CONTACTS ".tmp", SD_PATH_PHONE_CONTACTS ".backup", SD_PATH_PHONE_CONTACTS,
              SD_PATH_CALL_LOG ".tmp", SD_PATH_CALL_LOG ".backup", SD_PATH_CALL_LOG,
+             SD_PATH_BT_AUDIO_DEVICES ".tmp", SD_PATH_BT_AUDIO_DEVICES ".backup", SD_PATH_BT_AUDIO_DEVICES,
              SD_PATH_KEY_BINDINGS ".tmp", SD_PATH_KEY_BINDINGS ".backup", SD_PATH_KEY_BINDINGS,
              SD_PATH_WIFI_CONFIG ".tmp", SD_PATH_WIFI_CONFIG ".bak", SD_PATH_WIFI_CONFIG}) {
         if (unlink(path) != 0 && errno != ENOENT) {
@@ -1321,12 +1384,183 @@ static void CommitChanges(nvs_handle_t handle) {
     }
 }
 
+
+// ---- NVS 命名空間改名遷移（上游 v2.0.94：ui->ui_global/ui_cn、
+// chat_cloud->chat_cloud_gl/chat_cloud_cn）----
+// 必須在 SyncConfigs 之前執行：SD JSON 同步會把缺鍵欄位以預設值
+// 寫入新命名空間，之後遷移會誤判「新已有值」而跳過複製，語言與
+// provider/xz/sh 位址就退回預設。舊值保留不刪，降版仍可用。
+// 同時做開機引導防攔截：既有設定存在且 setup_done 未寫入時自動
+// 標記完成；全新裝置與恢復原廠後（setup_done=-1 已寫入）不標記。
+namespace {
+
+struct LegacyMigrationValue {
+    bool source_exists = false;
+    bool target_exists = false;
+    int32_t int_value = 0;
+    uint8_t uint_value = 0;
+    std::string text_value;
+};
+
+struct LegacyMigrationNs {
+    const char* old_ns;
+    const char* new_ns;
+    const NvsMigrationKey* keys;
+    size_t key_count;
+    std::array<LegacyMigrationValue, 8> values{};
+    bool setup_done_present = false; // 僅 ui 命名空間使用
+};
+
+bool LegacyKeyExists(nvs_handle_t handle, const NvsMigrationKey& key) {
+    switch (key.kind) {
+        case NvsMigrationKind::Int32: {
+            int32_t value = 0;
+            return nvs_get_i32(handle, key.key, &value) == ESP_OK;
+        }
+        case NvsMigrationKind::UInt8: {
+            uint8_t value = 0;
+            return nvs_get_u8(handle, key.key, &value) == ESP_OK;
+        }
+        case NvsMigrationKind::String: {
+            size_t length = 0;
+            return nvs_get_str(handle, key.key, nullptr, &length) == ESP_OK;
+        }
+    }
+    return false;
+}
+
+// 讀舊值並探測新值；回傳此命名空間是否帶有既有設定訊號。
+bool LegacyMigrationScan(LegacyMigrationNs& ns) {
+    bool has_existing = false;
+    ConfigNvsBatch source;
+    const esp_err_t source_err = source.Open(ns.old_ns);
+    ConfigNvsBatch target;
+    const esp_err_t target_err = target.Open(ns.new_ns);
+    if ((source_err != ESP_OK && source_err != ESP_ERR_NVS_NOT_FOUND) ||
+        (target_err != ESP_OK && target_err != ESP_ERR_NVS_NOT_FOUND)) {
+        ESP_LOGW(TAG, "operation=nvs_migrate ns=%s stage=probe source=%d target=%d action=retry_next_boot",
+                 ns.old_ns, int(source_err), int(target_err));
+        return false;
+    }
+    for (size_t i = 0; i < ns.key_count; ++i) {
+        const NvsMigrationKey& key = ns.keys[i];
+        LegacyMigrationValue& value = ns.values[i];
+        if (target_err == ESP_OK) {
+            value.target_exists = LegacyKeyExists(target.handle, key);
+        }
+        if (source_err == ESP_OK) {
+            esp_err_t err = ESP_ERR_NVS_NOT_FOUND;
+            switch (key.kind) {
+                case NvsMigrationKind::Int32:
+                    err = nvs_get_i32(source.handle, key.key, &value.int_value);
+                    break;
+                case NvsMigrationKind::UInt8:
+                    err = nvs_get_u8(source.handle, key.key, &value.uint_value);
+                    break;
+                case NvsMigrationKind::String: {
+                    size_t length = 0;
+                    err = nvs_get_str(source.handle, key.key, nullptr, &length);
+                    if (err == ESP_OK && length > 0) {
+                        value.text_value.assign(length, '\0');
+                        err = nvs_get_str(source.handle, key.key, value.text_value.data(), &length);
+                        if (err == ESP_OK && !value.text_value.empty() && value.text_value.back() == '\0') {
+                            value.text_value.pop_back();
+                        }
+                    }
+                    break;
+                }
+            }
+            // 型別不符視為無舊值，不把異常資料搬進新命名空間。
+            value.source_exists = err == ESP_OK;
+        }
+        if (key.counts_as_existing &&
+            ((value.source_exists &&
+              (key.kind != NvsMigrationKind::String || !value.text_value.empty())) ||
+             value.target_exists)) {
+            has_existing = true;
+        }
+    }
+    if (target_err == ESP_OK && !std::strcmp(ns.old_ns, "ui")) {
+        int32_t setup_done = -1;
+        ns.setup_done_present = nvs_get_i32(target.handle, "setup_done", &setup_done) == ESP_OK;
+    }
+    return has_existing;
+}
+
+void LegacyMigrationApply(LegacyMigrationNs& ns, bool auto_mark_setup_done) {
+    bool need_write = auto_mark_setup_done;
+    for (size_t i = 0; i < ns.key_count; ++i) {
+        need_write |= NvsMigrationDecide(ns.values[i].source_exists, ns.values[i].target_exists) ==
+                      NvsMigrationAction::Copy;
+    }
+    if (!need_write) {
+        return;
+    }
+    ConfigNvsBatch target(true);
+    if (target.Open(ns.new_ns) != ESP_OK) {
+        ESP_LOGW(TAG, "operation=nvs_migrate ns=%s stage=open_target action=retry_next_boot", ns.new_ns);
+        return;
+    }
+    unsigned copied = 0;
+    bool ok = true;
+    for (size_t i = 0; i < ns.key_count; ++i) {
+        const NvsMigrationKey& key = ns.keys[i];
+        const LegacyMigrationValue& value = ns.values[i];
+        if (NvsMigrationDecide(value.source_exists, value.target_exists) != NvsMigrationAction::Copy) {
+            continue;
+        }
+        esp_err_t err = ESP_OK;
+        switch (key.kind) {
+            case NvsMigrationKind::Int32:
+                err = nvs_set_i32(target.handle, key.key, value.int_value);
+                break;
+            case NvsMigrationKind::UInt8:
+                err = nvs_set_u8(target.handle, key.key, value.uint_value);
+                break;
+            case NvsMigrationKind::String:
+                err = nvs_set_str(target.handle, key.key, value.text_value.c_str());
+                break;
+        }
+        ok &= err == ESP_OK;
+        copied += err == ESP_OK ? 1 : 0;
+    }
+    if (auto_mark_setup_done) {
+        ok &= nvs_set_i32(target.handle, "setup_done", 0) == ESP_OK;
+    }
+    target.dirty = true;
+    ok = target.Commit() && ok;
+    ESP_LOGI(TAG, "operation=nvs_migrate from=%s to=%s copied=%u setup_done=%d result=%s", ns.old_ns,
+             ns.new_ns, copied, auto_mark_setup_done ? 1 : 0, ok ? "ok" : "failed_retry_next_boot");
+}
+
+}  // namespace
+
+static void MigrateLegacyNvsNamespaces() {
+    LegacyMigrationNs namespaces[] = {
+        {"ui", kBoardUiNvsNamespace, kUiMigrationKeys, std::size(kUiMigrationKeys)},
+        {"chat_cloud", kChatCloudNvsNamespace, kChatCloudMigrationKeys,
+         std::size(kChatCloudMigrationKeys)},
+    };
+    bool has_existing = false;
+    for (auto& ns : namespaces) {
+        has_existing |= LegacyMigrationScan(ns);
+    }
+    const bool auto_mark =
+        NvsSetupDoneShouldAutoMark(namespaces[0].setup_done_present, has_existing);
+    for (size_t i = 0; i < std::size(namespaces); ++i) {
+        LegacyMigrationApply(namespaces[i], i == 0 && auto_mark);
+    }
+}
+
 void UserConfigInitialize() try {
     if (s_initialized.load()) {
         return;
     }
     s_mac = SystemInfo::GetMacAddress();
     s_changes.resize(kFieldCount);
+    // 命名空間遷移與 setup_done 防攔截須先於 SD JSON 同步（見上方說明）；
+    // 恢復原廠待處理時同步的 ApplyPendingDefaults 會覆寫為預設，不受影響。
+    MigrateLegacyNvsNamespaces();
     if (!LoadResetPending()) {
         ESP_LOGE(TAG, "operation=initialize stage=reset_state code=%d", int(s_nvs_error));
         return;
@@ -1380,7 +1614,7 @@ bool UserConfigRestoreDefaults(unsigned generation) try {
         ESP_LOGW(TAG, "operation=reset stage=storage reason=busy_or_changed");
         return false;
     }
-    if (!status && !ClearPrivateFiles()) {
+    if (!DeviceProfileReset(!status) || (!status && !ClearPrivateFiles())) {
         return false;
     }
     const uint8_t local = kResetNvsPending | kResetPrivatePending | (status ? kResetWifiPending : 0);

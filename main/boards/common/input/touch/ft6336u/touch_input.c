@@ -16,7 +16,6 @@
 #include "touch_input.h"
 #include "touch_point_select.h"
 #include "config.h"
-#include "boards/common/display/epdiy/panel/epd_board_adapter.h"
 #include "boards/common/bus/i2c/shared_i2c_bus.h"
 
 #define TAG "touch_input"
@@ -27,10 +26,8 @@
 // 自 TD_STATUS 連讀 11 bytes：buf[1..4]=P1、buf[5..6]=P1 weight/misc、
 // buf[7..10]=P2（暫存器 0x09..0x0C，FT6x36 datasheet 3.1.4-3.1.7）。
 #define FT_TOUCH_READ_LEN 11
-#define FT_REG_CHIP_ID 0xA3
-#define FT_REG_FW_VER 0xA6
-#define FT_REG_INT_MODE 0xA4
-#define FT_CHIP_ID_6336 0x64
+// 開機 reset／chip 探測／INT_MODE 已搬至 TouchFirmware_PrepareOnBoot
+// （上游 v2.0.94），本檔只負責採樣；呼叫端須先完成 PrepareOnBoot。
 
 #define FT_EVENT_DOWN 0
 #define FT_EVENT_UP 1
@@ -86,15 +83,6 @@ static esp_err_t ft_read(uint8_t reg, uint8_t* buf, size_t n) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t ret = shared_i2c_bus_transmit_receive_locked(EPDIY_I2C_PORT, TOUCH_I2C_ADDR, &reg, 1, buf, n, 50);
-    shared_i2c_bus_unlock();
-    return ret;
-}
-
-static esp_err_t ft_write(uint8_t reg, uint8_t val) {
-    if (!shared_i2c_bus_lock(I2C1_LOCK_MS)) {
-        return ESP_ERR_TIMEOUT;
-    }
-    esp_err_t ret = shared_i2c_bus_write_reg_locked(EPDIY_I2C_PORT, TOUCH_I2C_ADDR, reg, &val, 1, 50);
     shared_i2c_bus_unlock();
     return ret;
 }
@@ -364,23 +352,10 @@ bool touch_input_init(void) {
     };
     gpio_config(&io);
 
-    epd_board_adapter_tp_reset();
-
-    uint8_t chip = 0;
-    uint8_t fw = 0;
-    esp_err_t id_err = ft_read(FT_REG_CHIP_ID, &chip, 1);
-    ft_read(FT_REG_FW_VER, &fw, 1);
-    if (id_err != ESP_OK) {
-        ESP_LOGE(TAG, "no ACK at 0x%02X INT=%d (%s)", TOUCH_I2C_ADDR, gpio_get_level(TOUCH_INT_PIN),
-                 esp_err_to_name(id_err));
-        return false;
-    }
-    // 0x00：按下期间 INT 保持低 → 下降沿起采，feed 续采至抬起
-    ft_write(FT_REG_INT_MODE, 0x00);
-
     // 閾值診斷（89.29）：驅動不寫 THGROUP/THDIFF，沿用面板專屬晶片
     // 韌體預設；讀回實際值留日誌，供邊緣弱訊號是否被濾掉的後續評估
     // （無實機讀值與 A/B 證據前不改閾值，避免誤觸風險）。
+    // 開機探測已在 TouchFirmware_PrepareOnBoot 完成，此處僅唯讀診斷。
     uint8_t th_group = 0;
     uint8_t th_diff = 0;
     const esp_err_t th_err = ft_read(FT_REG_TH_GROUP, &th_group, 1);
@@ -412,8 +387,7 @@ bool touch_input_init(void) {
     }
 
     s_ok = true;
-    ESP_LOGI(TAG, "ok chip=0x%02X%s fw=0x%02X INT=GPIO%d level=%d mode=irq+feed", chip,
-             chip == FT_CHIP_ID_6336 ? " (FT6336)" : "", fw, (int)TOUCH_INT_PIN, gpio_get_level(TOUCH_INT_PIN));
+    ESP_LOGI(TAG, "INT=GPIO%d level=%d mode=irq+feed", (int)TOUCH_INT_PIN, gpio_get_level(TOUCH_INT_PIN));
     return true;
 }
 

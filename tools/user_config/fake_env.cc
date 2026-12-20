@@ -285,3 +285,6 @@ SdFileStatus SdFileDelete(const char* path, bool recursive, uint32_t* deleted,
     return ec ? SdFileStatus::Failed : SdFileStatus::Ok;
 }
 bool SystemRequestReboot() { return true; }
+
+// Upstream v2.0.94 reset-flow addition.
+bool DeviceProfileReset(bool) { return true; }
