@@ -22,7 +22,7 @@
 static const char* SdData_TAG = "SdLayout";
 static const char* const kSdDataCacheSuffixes[] = {".cpg",    ".idx",  ".rsi",     ".rsi.tmp",
                                                    ".rsi.backup", ".a2l8", ".a2i1", ".stb.a2l8"};
-static const char* const kReadingSuffixes[] = {".pos", ".bmk", ".pdir"};
+static const char* const kReadingSuffixes[] = {".pos", ".bmk", ".pdir", ".pimg"};
 static const char* const kRecoveryTails[] = {"", ".tmp", ".backup", ".previous", ".tmp.previous"};
 static constexpr char kBookMetadataFile[] = "/metadata.json";
 static std::mutex s_book_records;
@@ -96,7 +96,8 @@ static std::string SdDataKey(const std::string& relative) {
 
 static bool SdDataIsReadingRecord(const char* suffix) {
     return !std::strncmp(suffix, ".pos", 4) || !std::strncmp(suffix, ".bmk", 4) ||
-           !std::strncmp(suffix, ".pdir", 5);
+           !std::strncmp(suffix, ".pdir", 5) ||
+           !std::strncmp(suffix, ".pimg", 5);
 }
 
 static std::string SdDataRecordDirectory(const std::string& relative, const std::string& key) {
@@ -113,6 +114,9 @@ static std::string SdDataRecordFile(const std::string& directory, const char* su
     }
     if (!std::strncmp(suffix, ".pdir", 5)) {
         return directory + "/page-direction" + (suffix + 5);
+    }
+    if (!std::strncmp(suffix, ".pimg", 5)) {
+        return directory + "/page-image" + (suffix + 5);
     }
     return directory + "/bookmarks" + suffix;
 }
@@ -448,7 +452,7 @@ std::string SdDataBookPath(const char* book, const char* suffix) {
         }
     }
     bool ok = true;
-    const bool temporary = !std::strcmp(suffix, ".pos") || !std::strcmp(suffix, ".bmk") || !std::strcmp(suffix, ".pdir");
+    const bool temporary = !std::strcmp(suffix, ".pos") || !std::strcmp(suffix, ".bmk") || !std::strcmp(suffix, ".pdir") || !std::strcmp(suffix, ".pimg");
     const auto legacy = SdDataLegacyBookPath(book, suffix);
     const bool old = SdDataHasData(legacy, temporary, ok);
     if (!ok) {

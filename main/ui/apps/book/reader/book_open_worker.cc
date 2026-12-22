@@ -35,6 +35,7 @@
 #include "ui/apps/book/book_text_util.h"
 #include "ui/apps/book/reader/book_auto_turn.h"
 #include "ui/apps/book/reader/book_layout_worker.h"
+#include "ui/apps/book/reader/book_page_image.h"
 #include "ui/apps/book/reader/book_reader_body.h"
 #include "ui/apps/book/reader/book_reader_overlay.h"
 #include "ui/apps/book/reader/book_selection_ui.h"  // S4：重開完成恢復暫存選取
@@ -395,6 +396,7 @@ void StartOpenWorker(int book_index) try {
     }
 
     const uint32_t token = st.reader.open_token.fetch_add(1) + 1;
+    BookGuidedViewSetEnabled(false);  // guided 是會話狀態，開書重置
     st.reader.opening.store(true);
     st.reader.deferred_cleanup = false;
     st.reader.opening_format = st.shelf.books[static_cast<size_t>(book_index)].format;

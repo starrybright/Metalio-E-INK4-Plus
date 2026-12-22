@@ -1437,6 +1437,12 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_PAGE_LOAD_FAILED, "无法加载页面", "Cannot load page", "無法載入頁面") \
     X(BOOK_PAGE_UNSUPPORTED, "此页格式不支持，请经 Drive 转换后再读", "Unsupported page format. Convert via Drive first.", "此頁格式不支援，請經 Drive 轉換後再讀") \
     X(BOOK_PAGE_DIRECTION, "翻页方向", "Page direction", "翻頁方向") \
+    X(BOOK_GUIDED_VIEW, "分段放大", "Guided view", "分段放大") \
+    X(BOOK_TRIM_WHITE, "去白边", "Trim margins", "去白邊") \
+    X(BOOK_CONTRAST, "对比", "Contrast", "對比") \
+    X(BOOK_CONTRAST_ORIGINAL, "原图", "Original", "原圖") \
+    X(BOOK_CONTRAST_DEEPEN, "加深", "Deeper", "加深") \
+    X(BOOK_CONTRAST_LIGHTEN, "加淡", "Lighter", "加淡") \
     X(BOOK_FONT_COMPLETE_HINT, "补全字体请查看官方说明", "Complete the font. See the official instructions.", "補齊字型請查看官方說明") \
     X(BOOK_FONT_HINT_VIEW, "查看", "View", "查看") \
     X(BOOK_FONT_HELP_TITLE, "补全官方字体", "Complete the official font", "補齊官方字型") \

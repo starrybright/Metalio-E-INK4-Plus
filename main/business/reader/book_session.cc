@@ -1610,6 +1610,8 @@ void BookSession::Close() {
         cbz_.reset();
     }
     right_to_left_ = false;
+    page_trim_white_ = false;
+    page_contrast_ = 0;
     ebook_spine_.clear();
     page_images_mode_ = false;
     ClearTxtIndex();
@@ -1873,6 +1875,25 @@ bool BookSession::OpenImpl(const BookInfo& info) {
     }
     if (!ok) {
         return false;
+    }
+    if (page_images_mode_) {
+        // 每書頁面圖顯示設定（.pimg）：trim=0/1、contrast=0/1/2，
+        // 缺檔或內容不符一律預設（去白邊關、原圖），不擋開書。
+        const std::string pimg = SdDataBookPath(info.path.c_str(), ".pimg");
+        if (!pimg.empty()) {
+            if (FILE* fp = std::fopen(pimg.c_str(), "rb")) {
+                char buf[64] = {};
+                const size_t n = std::fread(buf, 1, sizeof(buf) - 1, fp);
+                std::fclose(fp);
+                const std::string text(buf, n);
+                page_trim_white_ = text.find("trim=1") != std::string::npos;
+                if (text.find("contrast=1") != std::string::npos) {
+                    page_contrast_ = 1;
+                } else if (text.find("contrast=2") != std::string::npos) {
+                    page_contrast_ = 2;
+                }
+            }
+        }
     }
     source_chapter_count_ = chapter_count_;
     open_ = true;
@@ -2226,6 +2247,34 @@ void BookSession::SetRightToLeft(bool rtl) {
         std::fputs(rtl ? "rtl\n" : "ltr\n", fp);
         std::fclose(fp);
     }
+}
+
+namespace {
+// .pimg 兩項一起寫，避免單項切換洗掉另一項。
+void SavePageImagePrefs(const BookSession& session, const std::string& book_path) {
+    if (book_path.empty()) {
+        return;
+    }
+    const std::string pimg = SdDataBookPath(book_path.c_str(), ".pimg");
+    if (pimg.empty()) {
+        return;
+    }
+    if (FILE* fp = std::fopen(pimg.c_str(), "wb")) {
+        std::fprintf(fp, "trim=%d\ncontrast=%d\n", session.PageTrimWhite() ? 1 : 0,
+                     session.PageContrast());
+        std::fclose(fp);
+    }
+}
+}  // namespace
+
+void BookSession::SetPageTrimWhite(bool enabled) {
+    page_trim_white_ = enabled;
+    SavePageImagePrefs(*this, info_.path);
+}
+
+void BookSession::SetPageContrast(int mode) {
+    page_contrast_ = std::clamp(mode, 0, 2);
+    SavePageImagePrefs(*this, info_.path);
 }
 
 uint32_t BookSession::StructureFingerprint() const {

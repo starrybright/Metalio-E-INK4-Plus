@@ -380,7 +380,17 @@ bool QueueReaderPageTurn(int dir) {
     if (dir == 0 || !st.reader.session || !st.reader.session->IsOpen()) {
         return false;
     }
-    return RequestReaderNavigation(BookSession::NavigationKind::kDelta, dir);
+    // Guided view：先逐格推進，格走完才換頁（點按／橫滑／蓋板鍵／
+    // 晃動共用此路徑，格序方向已在顯示管線依 rtl 排好）。
+    if (BookGuidedViewAdvance(dir)) {
+        RequestRenderReaderPage();
+        return true;
+    }
+    const bool moved = RequestReaderNavigation(BookSession::NavigationKind::kDelta, dir);
+    if (!moved) {
+        st.reader.guided_enter_last = false;  // 已在書首／書尾，格序不動
+    }
+    return moved;
 }
 
 void RequestBackHome() {
@@ -725,6 +735,9 @@ bool RequestReaderNavigation(BookNavKind kind, int value) {
     }
     if (BookFontReloadBusy()) {
         return false;
+    }
+    if (kind != BookNavKind::kDelta && kind != BookNavKind::kRefresh) {
+        BookGuidedViewResetCell();  // 目錄／書籤／進度跳轉停第一格
     }
     if (kind == BookNavKind::kRefresh &&
         (pending || ready || (page_work_busy && !prefetching && page_work_generation == generation))) {

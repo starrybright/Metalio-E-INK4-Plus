@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdio>
 #include <cstdint>
 #include <memory>
 #include <new>
@@ -15,9 +16,11 @@
 #include "infra/tasks/task_create.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "assets/lang_config.h"
+#include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/drawing/rendering/epd_content_policy.h"
 #include "ui/apps/book/reader/book_page_image.h"
 #include "boards/common/storage/sd_access.h"
+#include "business/reader/page_image_view.h"
 #include "business/reader/reader.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
@@ -442,10 +445,182 @@ static void PageImageWorker(void* arg) {
     vTaskDeleteWithCaps(nullptr);
 }
 
+bool BookGuidedViewEnabled() {
+    auto& st = Book_State();
+    return st.reader.guided_view && st.reader.session && st.reader.session->IsPageImagesMode();
+}
+
+void BookGuidedViewSetEnabled(bool enabled) {
+    auto& st = Book_State();
+    st.reader.guided_view = enabled;
+    st.reader.guided_cell = 0;
+    st.reader.guided_cells = 1;
+    st.reader.guided_enter_last = false;
+    st.reader.guided_href.clear();
+}
+
+void BookGuidedViewResetCell() {
+    auto& st = Book_State();
+    st.reader.guided_cell = 0;
+    st.reader.guided_enter_last = false;
+    st.reader.guided_href.clear();
+}
+
+bool BookGuidedViewAdvance(int dir) {
+    auto& st = Book_State();
+    if (!BookGuidedViewEnabled() || dir == 0) {
+        return false;
+    }
+    const int next = st.reader.guided_cell + (dir > 0 ? 1 : -1);
+    if (next < 0) {
+        st.reader.guided_enter_last = true;  // 換到上一頁後停最後一格
+        return false;
+    }
+    if (next >= std::max(1, st.reader.guided_cells)) {
+        st.reader.guided_enter_last = false;  // 換到下一頁停第一格
+        return false;
+    }
+    st.reader.guided_cell = next;
+    return true;
+}
+
+void BookPageImageDecodeSize(int item_w, int item_h, int* out_w, int* out_h) {
+    auto& st = Book_State();
+    int num = 1;
+    int den = 1;
+    if (BookGuidedViewEnabled()) {
+        num = 2;  // 放大裁切來源：2x 解碼，格圖約視口解析度
+    } else if (st.reader.session && st.reader.session->PageTrimWhite()) {
+        num = 5;  // 裁後放大約 1.15x，1.25x 解碼避免放大模糊
+        den = 4;
+    }
+    *out_w = std::min(1700, std::max(1, item_w * num / den));
+    *out_h = std::min(2600, std::max(1, item_h * num / den));
+}
+
+namespace {
+
+// 去白邊矩形單格快取：同頁逐格推進／重繪不重掃全圖。
+struct TrimCache {
+    std::string key;
+    int img_w = 0;
+    int img_h = 0;
+    page_image_view::Rect rect;
+};
+TrimCache s_trim_cache;
+
+// 頁面圖顯示後處理：去白邊 → guided 格 → fit 視口縮放 → 對比 LUT。
+// 任一步失敗回原圖（暫時性失敗不覆蓋可顯示頁面）。回傳值擁有權同入參。
+RasterImage* TransformPageImage(RasterImage* img) try {
+    auto& st = Book_State();
+    auto* session = st.reader.session.get();
+    if (!session || !session->IsPageImagesMode() || img->empty()) {
+        return img;
+    }
+    const bool trim = session->PageTrimWhite();
+    const int contrast = session->PageContrast();
+    const bool guided = BookGuidedViewEnabled();
+    if (!trim && contrast == 0 && !guided) {
+        return img;
+    }
+    const int view_w = std::max(1, static_cast<int>(st.reader.viewport_w));
+    const int view_h = std::max(1, static_cast<int>(st.reader.viewport_h));
+    const int64_t t0 = esp_timer_get_time();
+
+    page_image_view::Rect src{0, 0, img->width, img->height};
+    if (trim) {
+        const std::string key = st.reader.page_image_displayed_href + "#" +
+                                std::to_string(session->ChapterIndex());
+        if (s_trim_cache.key == key && s_trim_cache.img_w == img->width &&
+            s_trim_cache.img_h == img->height) {
+            src = s_trim_cache.rect;
+        } else {
+            src = page_image_view::TrimWhiteBorder(img->pixels.data(), img->width,
+                                                   img->height, img->width);
+            s_trim_cache = {key, img->width, img->height, src};
+        }
+    }
+    if (guided) {
+        const auto grid = page_image_view::GuidedGrid(src.w, src.h, view_w, view_h);
+        const std::string key = st.reader.page_image_displayed_href + "#" +
+                                std::to_string(session->ChapterIndex());
+        if (st.reader.guided_href != key) {
+            st.reader.guided_href = key;
+            st.reader.guided_cell = st.reader.guided_enter_last ? grid.cells() - 1 : 0;
+            st.reader.guided_enter_last = false;
+        }
+        st.reader.guided_cells = grid.cells();
+        st.reader.guided_cell = std::clamp(st.reader.guided_cell, 0, grid.cells() - 1);
+        src = page_image_view::GuidedCellRect(src, grid, st.reader.guided_cell,
+                                              session->RightToLeft());
+    }
+    // fit 進視口（guided 允許放大到填滿，整頁模式只縮不放）。
+    const double scale = std::min(static_cast<double>(view_w) / src.w,
+                                  static_cast<double>(view_h) / src.h);
+    int out_w = std::max(1, static_cast<int>(src.w * scale));
+    int out_h = std::max(1, static_cast<int>(src.h * scale));
+    if (!guided && !trim) {
+        out_w = img->width;  // 只調對比：尺寸不動
+        out_h = img->height;
+    }
+    auto* out = new RasterImage();
+    out->width = static_cast<uint16_t>(out_w);
+    out->height = static_cast<uint16_t>(out_h);
+    out->pixels.resize(static_cast<size_t>(out_w) * out_h);
+    const auto& lut = page_image_view::ContrastLut(contrast);
+    // box 平均縮放（放大時退化為最近鄰），邊界 Bresenham 推進免除法。
+    int y0 = 0;
+    int y_err = 0;
+    for (int y = 0; y < out_h; ++y) {
+        y_err += src.h;
+        const int y_step = y_err / out_h;
+        y_err %= out_h;
+        const int y1 = y_step > 0 ? y0 + y_step : y0 + 1;
+        uint8_t* target = out->pixels.data() + static_cast<size_t>(y) * out_w;
+        int x0 = 0;
+        int x_err = 0;
+        for (int x = 0; x < out_w; ++x) {
+            x_err += src.w;
+            const int x_step = x_err / out_w;
+            x_err %= out_w;
+            const int x1 = x_step > 0 ? x0 + x_step : x0 + 1;
+            uint32_t sum = 0;
+            for (int sy = y0; sy < y1; ++sy) {
+                const uint8_t* row = img->pixels.data() +
+                                     static_cast<size_t>(src.y + sy) * img->width + src.x + x0;
+                for (int sx = 0; sx < x1 - x0; ++sx) {
+                    sum += row[sx];
+                }
+            }
+            const uint32_t count = static_cast<uint32_t>(x1 - x0) * (y1 - y0);
+            target[x] = lut[(sum + count / 2) / count];
+            x0 += x_step;
+        }
+        y0 += y_step;
+    }
+    out->BindDsc();
+    ESP_LOGI(TAG,
+             "operation=page_image stage=transform trim=%d contrast=%d guided=%d "
+             "cell=%d/%d src=%dx%d out=%dx%d cost=%lldms",
+             trim ? 1 : 0, contrast, guided ? 1 : 0, st.reader.guided_cell,
+             st.reader.guided_cells, src.w, src.h, out_w, out_h,
+             static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+    delete img;
+    return out;
+} catch (const std::bad_alloc&) {
+    ESP_LOGW(TAG, "operation=page_image stage=transform result=no_memory");
+    return img;
+}
+
+}  // namespace
+
 void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, EpdContentRole role) {
     if (slot == nullptr || heap_img == nullptr || !lv_obj_is_valid(slot)) {
         delete heap_img;
         return;
+    }
+    if (role == EpdContentRole::Illustration) {
+        heap_img = TransformPageImage(heap_img);
     }
     lv_obj_clean(slot);
     heap_img->BindDsc();
@@ -464,6 +639,25 @@ void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, EpdContentRole
     Book_DisableScroll(image);
     if (role == EpdContentRole::Illustration) {
         lv_obj_center(image);
+        if (BookGuidedViewEnabled()) {
+            // 格序指示：右上角 n/N，白底黑框、台北黑體小字。
+            auto& st = Book_State();
+            auto* badge = lv_label_create(slot);
+            char text[16];
+            std::snprintf(text, sizeof(text), "%d/%d", st.reader.guided_cell + 1,
+                          std::max(1, st.reader.guided_cells));
+            lv_label_set_text(badge, text);
+            lv_obj_set_style_text_font(badge, UiFont(UiFontRole::Caption), 0);
+            lv_obj_set_style_bg_color(badge, lv_color_white(), 0);
+            lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_color(badge, lv_color_black(), 0);
+            lv_obj_set_style_border_width(badge, 1, 0);
+            lv_obj_set_style_pad_hor(badge, 6, 0);
+            lv_obj_set_style_pad_ver(badge, 2, 0);
+            lv_obj_align(badge, LV_ALIGN_TOP_RIGHT, -8, 8);
+            lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+            Book_DisableScroll(badge);
+        }
     }
 }
 
@@ -504,8 +698,11 @@ void StartPageImageWorker(int direction) try {
     ctx->session = st.reader.session.get();
     if (prefetch) {
         ctx->prefetch = FirmwarePrefetchAllowed();
-        ctx->frame_w = ctx->session->ViewportWidth();
-        ctx->frame_h = ctx->session->ViewportHeight();
+        // 預取與當前頁同解碼尺寸（guided 2x／去白邊 1.25x），
+        // 否則翻頁快取鍵不符、每頁重解。
+        BookPageImageDecodeSize(ctx->session->ViewportWidth(),
+                                ctx->session->ViewportHeight(), &ctx->frame_w,
+                                &ctx->frame_h);
         BookSourcePosition first, end;
         if (ctx->session->CaptureBookmarkRange(first, end)) {
             ctx->chapter = first.chapter;

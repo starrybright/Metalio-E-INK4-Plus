@@ -6,6 +6,7 @@
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
+#include "ui/apps/book/reader/book_page_image.h"
 #include "business/reader/book_reader_prefs.h"
 #include "business/audiobook/audiobook_prefs.h"
 #include "ui/common/widgets/screen_frontlight.h"
@@ -108,6 +109,11 @@ static void ExecuteReaderAutoTurn(void*) {
     if (!s_auto_turn_enabled.load() || AudiobookPrefsEnabled() || !AutoTurnReadingVisible() ||
         ReaderPageWorkPending() || TouchUiFingerIsDown() || TouchUiHasPendingEdges()) {
         ResetReaderAutoTurnDeadline();
+        return;
+    }
+    // Guided view 開啟時自動翻頁先逐格推進，格走完才換頁。
+    if (BookGuidedViewAdvance(1)) {
+        RequestRenderReaderPage();
         return;
     }
     RequestReaderNavigation(BookSession::NavigationKind::kDelta, 1);

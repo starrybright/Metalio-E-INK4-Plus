@@ -246,6 +246,22 @@ public:
     /** @brief 切換本書翻頁方向並寫入 per-book 記錄（.pdir） */
     void SetRightToLeft(bool rtl);
 
+    /** @brief 本書去白邊開關（每書記憶 .pimg，預設關） */
+    bool PageTrimWhite() const {
+        return page_images_mode_ && page_trim_white_;
+    }
+
+    /** @brief 設定本書去白邊並寫入 per-book 記錄（.pimg） */
+    void SetPageTrimWhite(bool enabled);
+
+    /** @brief 本書對比檔位：0 原圖 / 1 加深 / 2 加淡（每書記憶 .pimg） */
+    int PageContrast() const {
+        return page_images_mode_ ? page_contrast_ : 0;
+    }
+
+    /** @brief 設定本書對比檔位並寫入 per-book 記錄（.pimg） */
+    void SetPageContrast(int mode);
+
     /** @brief 按资源路径和目标框匹配页图缓存，命中后拷贝到 out，不读盘 */
     bool TryCopyCachedPageImage(const std::string& href, int max_w, int max_h, RasterImage& out) const;
 
@@ -572,6 +588,8 @@ private:
     std::unique_ptr<CbzDocument> cbz_;
     std::unique_ptr<CbzDocument> page_image_cbz_;  // 圖片任務獨占，跨批次複用索引
     bool right_to_left_ = false;
+    bool page_trim_white_ = false;  // 去白邊（每書 .pimg）
+    int page_contrast_ = 0;         // 對比檔位 0/1/2（每書 .pimg）
     // .ebook 可见章 → 文件章下标（跳过空章）
     std::vector<int> ebook_spine_;
     bool page_images_mode_ = false;

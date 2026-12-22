@@ -39,6 +39,7 @@
 #include "ui/apps/book/reader/book_layout_debounce.h"
 #include "ui/apps/book/reader/book_layout_worker.h"
 #include "ui/apps/book/reader/book_note_editor.h"
+#include "ui/apps/book/reader/book_page_image.h"
 #include "ui/apps/book/reader/book_reader_body.h"
 #include "ui/apps/book/reader/book_reading_ai.h"
 #include "ui/apps/book/reader/book_reader_orient.h"
@@ -1013,6 +1014,42 @@ static void SheetPageDirection(lv_event_t* e) {
     RequestSettingsSheetPaint();
 }
 
+// 頁面圖顯示設定（guided／去白邊／對比）：切換即時重繪正文，
+// 設定卡保持開啟；快取存原圖，不需失效。
+static void SheetGuidedViewToggle(lv_event_t* e) {
+    lv_event_stop_bubbling(e);
+    BookGuidedViewSetEnabled(!BookGuidedViewEnabled());
+    RequestSettingsSheetPaint();
+    CancelReaderPageWork();
+    RequestRenderReaderPage();
+}
+
+static void SheetTrimWhiteToggle(lv_event_t* e) {
+    lv_event_stop_bubbling(e);
+    auto& st = Book_State();
+    if (!st.reader.session) {
+        return;
+    }
+    st.reader.session->SetPageTrimWhite(!st.reader.session->PageTrimWhite());
+    BookGuidedViewResetCell();
+    RequestSettingsSheetPaint();
+    CancelReaderPageWork();
+    RequestRenderReaderPage();
+}
+
+static void SheetPageContrast(lv_event_t* e) {
+    lv_event_stop_bubbling(e);
+    const int mode = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+    auto& st = Book_State();
+    if (!st.reader.session || st.reader.session->PageContrast() == mode) {
+        return;
+    }
+    st.reader.session->SetPageContrast(mode);
+    RequestSettingsSheetPaint();
+    CancelReaderPageWork();
+    RequestRenderReaderPage();
+}
+
 static void SheetBackground(lv_event_t* e) {
     lv_event_stop_bubbling(e);
     const int mode = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
@@ -1084,6 +1121,13 @@ static bool SettingsSwitchOn(lv_event_cb_t event) {
     }
     if (event == SheetAudiobookToggle) {
         return AudiobookPrefsEnabled();
+    }
+    if (event == SheetGuidedViewToggle) {
+        return BookGuidedViewEnabled();
+    }
+    if (event == SheetTrimWhiteToggle) {
+        const auto& session = Book_State().reader.session;
+        return session && session->PageTrimWhite();
     }
     return BookReaderPrefsAutoTurn() != 0;
 }
@@ -1484,7 +1528,9 @@ static void BuildSheetSettings(lv_obj_t* body) {
     } else if (page == kSettingsTurning) {
         const int column = SettingsColumn(body, {LangString_BOOK_TURN_TITLE, LangString_BOOK_AUTO_TURN,
                                                  LangString_BOOK_TURN_INTERVAL, LangString_BOOK_SHAKE_TURN,
-                                                 LangString_BOOK_SHAKE_LEVEL, LangString_BOOK_PAGE_DIRECTION});
+                                                 LangString_BOOK_SHAKE_LEVEL, LangString_BOOK_PAGE_DIRECTION,
+                                                 LangString_BOOK_GUIDED_VIEW, LangString_BOOK_TRIM_WHITE,
+                                                 LangString_BOOK_CONTRAST});
         const char* labels[] = {LangString_SETTINGS_SCREEN_PAGE_DIRECT, LangString_BOOK_TURN_PUSH};
         const int values[] = {kBookReaderPageTurnSlide, kBookReaderPageTurnWipe};
         SettingsRow(body, LangString_BOOK_TURN_TITLE, BOARD_SUPPORTS_PAGE_WIPE ? 2 : 1, labels, SheetPageTurn, values,
@@ -1501,6 +1547,14 @@ static void BuildSheetSettings(lv_obj_t* body) {
             const int dir_values[] = {0, 1};
             SettingsRow(body, LangString_BOOK_PAGE_DIRECTION, 2, directions, SheetPageDirection, dir_values,
                         st.reader.session->RightToLeft() ? 1 : 0, false, 0, column);
+            AddSwitchRow(body, LangString_BOOK_GUIDED_VIEW, SheetGuidedViewToggle, column);
+            AddSwitchRow(body, LangString_BOOK_TRIM_WHITE, SheetTrimWhiteToggle, column);
+            const char* contrasts[] = {LangString_BOOK_CONTRAST_ORIGINAL,
+                                       LangString_BOOK_CONTRAST_DEEPEN,
+                                       LangString_BOOK_CONTRAST_LIGHTEN};
+            const int contrast_values[] = {0, 1, 2};
+            SettingsRow(body, LangString_BOOK_CONTRAST, 3, contrasts, SheetPageContrast,
+                        contrast_values, st.reader.session->PageContrast(), false, 0, column);
         }
     }
 }

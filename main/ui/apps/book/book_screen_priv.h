@@ -177,6 +177,14 @@ struct BookUiState {
 
         std::vector<PageImagePending> page_image_pending;
         std::string page_image_displayed_href;  // 已上屏的整頁圖；選單開關據此免重載
+        // Guided view 分段放大（頁面圖專用，會話狀態不持久化）：
+        // 開啟後翻頁先逐格推進、格走完才換頁；cells 由顯示管線
+        // 依實際圖尺寸算出後回填，enter_last 表示往回換頁後停最後一格。
+        bool guided_view = false;
+        int guided_cell = 0;
+        int guided_cells = 1;
+        bool guided_enter_last = false;
+        std::string guided_href;  // 目前格序所屬頁；換頁時重算
         // 底栏总页旁：编排中 / 完成
         lv_timer_t* layout_hint_timer = nullptr;
         int64_t layout_hint_done_until_us = 0;

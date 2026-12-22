@@ -497,8 +497,13 @@ void RenderReaderPage() {
         lv_obj_clear_flag(slot, LV_OBJ_FLAG_CLICKABLE);
         Book_DisableScroll(slot);
 
+        int decode_w = item.image_w;
+        int decode_h = img_h;
+        if (page_images) {
+            BookPageImageDecodeSize(item.image_w, img_h, &decode_w, &decode_h);
+        }
         RasterImage cached;
-        if (st.reader.session->TryCopyCachedPageImage(item.image_href, item.image_w, img_h, cached) &&
+        if (st.reader.session->TryCopyCachedPageImage(item.image_href, decode_w, decode_h, cached) &&
             !cached.empty()) {
             auto* heap_img = new RasterImage(std::move(cached));
             if (page_images) {
@@ -513,8 +518,8 @@ void RenderReaderPage() {
             lv_obj_center(label);
             BookUiState::PageImagePending pending;
             pending.href = item.image_href;
-            pending.max_w = item.image_w;
-            pending.max_h = img_h;
+            pending.max_w = decode_w;
+            pending.max_h = decode_h;
             pending.slot = slot;
             st.reader.page_image_pending.push_back(std::move(pending));
         }
