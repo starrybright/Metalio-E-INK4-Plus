@@ -150,6 +150,8 @@ extern const char* LangString_BOOK_CHAPTER_NEXT;
 extern const char* LangString_BOOK_PAGE_PREV;
 extern const char* LangString_BOOK_PAGE_NEXT;
 extern const char* LangString_BOOK_PAGE_FMT;
+extern const char* LangString_BOOK_METADATA_VOLUME_FMT;
+extern const char* LangString_BOOK_METADATA_NUMBER_FMT;
 extern const char* LangString_BOOK_COMIC_SETTING_SAVED;
 extern const char* LangString_BOOK_FONT_SELECT;
 extern const char* LangString_BOOK_AUDIOBOOK;

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "infra/image/gray_box.h"
 
 // S31 硬體 JPEG 解碼的純邏輯：資格判定與灰階降採樣。
 // 硬體限制（esp_driver_jpeg jpeg_parse_marker.c / jpeg_decode.c 查證）：
@@ -78,53 +79,13 @@ inline bool PlanJpegHwDecode(const uint8_t* data, size_t len, JpegHwPlan* plan) 
 }
 
 // 灰階 box 平均降採樣：src（stride 列寬）-> dst（out_w x out_h）。
+// 實作共用 gray_box 核心（2x2 特化、邊界表、倒數乘法）；
 // 1368x2432 -> 684x1216 時每輸出像素為 2x2 平均，畫質優於 TJpgDec
 // 1/2 IDCT 跳像素；同尺寸時逐列複製（只取 src_w 寬，捨 MCU padding）。
+// cache_x/cache_y 為呼叫端持有的邊界表快取，可為 nullptr。
 inline void DownsampleGrayBox(const uint8_t* src, int src_w, int src_h, int stride, uint8_t* dst, int out_w,
-                              int out_h) {
-    if (!src || !dst || src_w <= 0 || src_h <= 0 || out_w <= 0 || out_h <= 0) {
-        return;
-    }
-    if (src_w == out_w && src_h == out_h) {
-        for (int y = 0; y < out_h; ++y) {
-            const uint8_t* row = src + size_t(y) * stride;
-            uint8_t* target = dst + size_t(y) * out_w;
-            for (int x = 0; x < out_w; ++x) {
-                target[x] = row[x];
-            }
-        }
-        return;
-    }
-    // 邊界以 Bresenham 增量推進，免逐像素 int64 除法；
-    // x0/y0 與 floor(x*src_w/out_w) 完全一致，輸出數學不變。
-    // 實測舊寫法 1368x2432->632x1123 吃掉單頁解碼大半成本。
-    int y0 = 0;
-    int y_err = 0;
-    for (int y = 0; y < out_h; ++y) {
-        y_err += src_h;
-        const int y_step = y_err / out_h;
-        y_err %= out_h;
-        const int y1 = y_step > 0 ? y0 + y_step : y0 + 1;
-        const int rows = y1 - y0;
-        uint8_t* target = dst + size_t(y) * out_w;
-        int x0 = 0;
-        int x_err = 0;
-        for (int x = 0; x < out_w; ++x) {
-            x_err += src_w;
-            const int x_step = x_err / out_w;
-            x_err %= out_w;
-            const int x1 = x_step > 0 ? x0 + x_step : x0 + 1;
-            uint32_t sum = 0;
-            for (int sy = y0; sy < y1; ++sy) {
-                const uint8_t* row = src + size_t(sy) * stride + x0;
-                for (int sx = 0; sx < x1 - x0; ++sx) {
-                    sum += row[sx];
-                }
-            }
-            const uint32_t count = uint32_t(x1 - x0) * uint32_t(rows);
-            target[x] = static_cast<uint8_t>((sum + count / 2) / count);
-            x0 += x_step;
-        }
-        y0 += y_step;
-    }
+                              int out_h, gray_box::BoundaryTable* cache_x = nullptr,
+                              gray_box::BoundaryTable* cache_y = nullptr) {
+    gray_box::BoxResample(src, stride, 0, 0, src_w, src_h, dst, out_w, out_h, nullptr, cache_x,
+                          cache_y);
 }

@@ -337,6 +337,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_PAGE_PREV, "上一页", "Previous page", "上一頁") \
     X(BOOK_PAGE_NEXT, "下一页", "Next page", "下一頁") \
     X(BOOK_PAGE_FMT, "第%d页", "Page %d", "第%d頁") \
+    X(BOOK_METADATA_VOLUME_FMT, "%s 第%d卷", "%s Vol. %d", "%s 第%d卷") \
+    X(BOOK_METADATA_NUMBER_FMT, "%s #%s", "%s #%s", "%s #%s") \
     X(BOOK_COMIC_SETTING_SAVED, "设置已保存，漫画暂不支持应用此项设置", "Saved. This setting does not apply to comics.", "設定已儲存，漫畫暫不支援套用此項設定") \
     X(BOOK_FONT_SELECT, "选择字体", "Choose font", "選擇字型") \
     X(BOOK_READING_SETTINGS, "阅读设置", "Reading settings", "閱讀設定") \
@@ -1519,6 +1521,12 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_DOWNLOAD, "下载", "Download", "下載") \
     X(CLOUD_DOWNLOADED, "已下载", "Downloaded", "已下載") \
     X(CLOUD_CONVERTING, "转换中", "Converting", "轉換中") \
+    X(CLOUD_CONVERTING_FMT, "转换中 %d%%", "Converting %d%%", "轉換中 %d%%") \
+    X(CLOUD_CONVERT_FAILED, "转换失败", "Conversion failed", "轉換失敗") \
+    X(CLOUD_CONVERT_FAILED_TIMEOUT, "转换失败：超时", "Conversion failed: timed out", "轉換失敗：逾時") \
+    X(CLOUD_CONVERT_FAILED_UNSUPPORTED, "转换失败：格式不支持", "Conversion failed: unsupported format", "轉換失敗：格式不支援") \
+    X(CLOUD_CONVERT_FAILED_SOURCE, "转换失败：来源无法读取", "Conversion failed: source unavailable", "轉換失敗：來源無法讀取") \
+    X(CLOUD_CONVERT_FAILED_TOO_LARGE, "转换失败：档案过大", "Conversion failed: file too large", "轉換失敗：檔案過大") \
     X(CLOUD_UPDATE_AVAILABLE, "有更新", "Update", "有更新") \
     X(CLOUD_PROCESSING, "处理中", "Processing", "處理中") \
     X(CLOUD_SYNCING, "同步中", "Syncing", "同步中") \

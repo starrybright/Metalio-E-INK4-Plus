@@ -219,12 +219,17 @@ static bool DecodeJpegHw(ZipReader& zip, int max_w, int max_h, RasterImage& out,
                         int64_t down_ms = 0;
                         if (err == ESP_OK && out_size >= frame_bytes && !AbortRequested(abort)) {
                             try {
-                                out.pixels.assign(size_t(out_w) * out_h, 0xFF);
+                                // resize 為 default-init 不填值，box 寫滿每像素。
+                                out.pixels.resize(size_t(out_w) * out_h);
                                 out.width = static_cast<uint16_t>(out_w);
                                 out.height = static_cast<uint16_t>(out_h);
                                 const int64_t down_started = esp_timer_get_time();
+                                // 邊界表快取僅在此 hw_mutex 序列化路徑使用。
+                                static gray_box::BoundaryTable box_table_x;
+                                static gray_box::BoundaryTable box_table_y;
                                 DownsampleGrayBox(frame, plan.src_w, plan.src_h, plan.stride,
-                                                  out.pixels.data(), out_w, out_h);
+                                                  out.pixels.data(), out_w, out_h, &box_table_x,
+                                                  &box_table_y);
                                 down_ms = (esp_timer_get_time() - down_started) / 1000;
                                 out.BindDsc();
                                 ok = true;
@@ -331,7 +336,7 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
         ESP_LOGI(TAG, "operation=decode_zip result=cancelled");
         SetError(error, ImageDecodeError::kCancelled);
         out.Reset();
-        std::vector<uint8_t>().swap(out.pixels);
+        out.ReleasePixels();
     } else if (zip.EntryStreamError()) {
         ESP_LOGW(TAG, "operation=decode_zip result=read_error");
         if (ok) {
@@ -339,7 +344,7 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
         }
         ok = false;
         out.Reset();
-        std::vector<uint8_t>().swap(out.pixels);
+        out.ReleasePixels();
     }
     if (ok) {
         SetError(error, ImageDecodeError::kNone);

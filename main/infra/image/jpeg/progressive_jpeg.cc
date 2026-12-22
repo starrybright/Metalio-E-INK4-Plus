@@ -394,13 +394,13 @@ bool DecodeProgressiveJpeg(const uint8_t* data, size_t len, int max_w, int max_h
     stbi_image_free(gray);
     if (!ok && ctx.no_memory && !(cancelled && cancelled(context))) {
         out.Reset();
-        std::vector<uint8_t>().swap(out.pixels);
+        out.ReleasePixels();
         s_decode = nullptr;
         return JpegDecodeProgressiveFallback(data, nullptr, len, max_w, max_h, out, cancelled, context, error);
     }
     if (!ok) {
         out.Reset();
-        std::vector<uint8_t>().swap(out.pixels);
+        out.ReleasePixels();
         if (cancelled == nullptr || !cancelled(context)) {
             ESP_LOGW("ProgressiveJpeg", "decode rejected/failed %dx%d bytes=%u budget=%u: %s", width, height,
                      unsigned(len), unsigned(ctx.limit),

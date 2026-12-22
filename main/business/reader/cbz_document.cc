@@ -39,8 +39,9 @@ bool CbzDocument::Open(const char* path) {
         return false;
     }
     error_ = BookReadError::kNone;
-    ESP_LOGI(TAG, "cbz open pages=%u rtl=%d", static_cast<unsigned>(pages_.size()),
-             ManifestRightToLeft() ? 1 : 0);
+    ESP_LOGI(TAG, "cbz open pages=%u rtl=%d chapters=%u",
+             static_cast<unsigned>(pages_.size()), ManifestRightToLeft() ? 1 : 0,
+             static_cast<unsigned>(manifest_.chapters.size()));
     return true;
 }
 

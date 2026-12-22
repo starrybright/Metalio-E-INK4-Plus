@@ -632,7 +632,7 @@ static bool DecodePngRows(ImageStreamPngReadFn read, ImageStreamPngSkipFn skip, 
     }
     const bool original_size = max_w == 0 && max_h == 0;
     FirmwareMemoryDemand demand(kPngWorkspaceBytes);
-    std::vector<uint8_t>().swap(out.pixels);
+    out.ReleasePixels();
     ImageStreamPngStream s{};
     s.alpha = alpha;
     s.error = error;
@@ -951,7 +951,7 @@ static bool DecodePngRows(ImageStreamPngReadFn read, ImageStreamPngSkipFn skip, 
                      static_cast<unsigned>(h));
         }
         out.Reset();
-        std::vector<uint8_t>().swap(out.pixels);
+        out.ReleasePixels();
         return false;
     }
     out.BindDsc();

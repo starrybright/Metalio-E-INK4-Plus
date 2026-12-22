@@ -638,6 +638,7 @@ private:
     // TXT 解析目录；EPUB 保存原生目录，首项目标页用于首页入口判断；EBOOK 保存章标题。
     std::vector<TocEntry> toc_;
     std::vector<BookSourcePosition> epub_toc_positions_;  // 原生目录映射到稳定正文块，随导航游标发布
+    std::vector<int> cbz_toc_start_pages_;  // CBZ 章節目錄各項起始頁（1-based），與 toc_ 平行；無章節為空
 
 
     struct CachedPageImage {

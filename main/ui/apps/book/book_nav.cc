@@ -200,7 +200,7 @@ static void ReclaimReaderPrefetch(void*) {
     if (lock.owns_lock()) {
         // 游标可能拥有 SD 工作文件，留在 UI 清理；先归还独占的大块像素。
         for (auto& page : prefetched) {
-            std::vector<uint8_t>().swap(page->raster.pixels);
+            page->raster.ReleasePixels();
             page->background.reset();
         }
         if (prefetching) {

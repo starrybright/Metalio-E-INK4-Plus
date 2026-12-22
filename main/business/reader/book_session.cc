@@ -29,6 +29,7 @@
 #include "book_progress_cache.h"
 #include "infra/image/image_geometry.h"
 #include "infra/image/image_decode.h"
+#include "infra/image/gray_box.h"
 #include "infra/storage/file_write.h"
 #include "infra/storage/sd_data_layout.h"
 #include "sysmgmt/tasks/task_executor.h"
@@ -2203,6 +2204,15 @@ bool BookSession::OpenCbz(const char* path) {
     if (!cbz_->Title().empty()) {
         display_title_ = cbz_->Title();
     }
+    // manifest metadata 組字優先於檔名；作者回填（書架同款見
+    // book_cover_sidecar LoadCoverFromDocument）。
+    const std::string metadata_title = cbz_pages::ComposeMetadataTitle(
+        cbz_->Metadata(), LangString_BOOK_METADATA_VOLUME_FMT,
+        LangString_BOOK_METADATA_NUMBER_FMT);
+    if (!metadata_title.empty()) {
+        display_title_ = metadata_title;
+    }
+    display_author_ = cbz_->Metadata().author;
     page_images_mode_ = true;
     SetVerticalWriting(false);
     SetLineSpacing(0, 0);
@@ -2224,12 +2234,28 @@ bool BookSession::OpenCbz(const char* path) {
         }
     }
     ClearToc();
-    for (int i = 0; i < chapter_count_; ++i) {
-        TocEntry item;
-        char title[48];
-        std::snprintf(title, sizeof(title), LangString_BOOK_PAGE_FMT, i + 1);
-        item.title = title;
-        toc_.push_back(std::move(item));
+    if (!cbz_->Chapters().empty()) {
+        // 章節目錄：toc_ 為章名＋depth 縮排，起始頁平行保存；
+        // page clamp 到實際頁數（伺服器已正規化，此為防禦）。
+        toc_.reserve(cbz_->Chapters().size());
+        cbz_toc_start_pages_.reserve(cbz_->Chapters().size());
+        for (const auto& chapter : cbz_->Chapters()) {
+            TocEntry item;
+            item.title = chapter.title;
+            item.depth = static_cast<uint16_t>(chapter.depth);
+            toc_.push_back(std::move(item));
+            cbz_toc_start_pages_.push_back(
+                std::clamp(chapter.page, 1, std::max(1, chapter_count_)));
+        }
+    } else {
+        // 無章節（舊 manifest／直放 CBZ）：維持逐頁「第 N 頁」目錄。
+        for (int i = 0; i < chapter_count_; ++i) {
+            TocEntry item;
+            char title[48];
+            std::snprintf(title, sizeof(title), LangString_BOOK_PAGE_FMT, i + 1);
+            item.title = title;
+            toc_.push_back(std::move(item));
+        }
     }
     return true;
 }
@@ -2385,7 +2411,11 @@ bool BookSession::ResolveTocPreview(int index) {
     if (info_.format == BookFormat::kEbook) {
         target.source_chapter = ebook_spine_[index];
     } else if (info_.format == BookFormat::kCbz) {
-        target.source_chapter = index;
+        // 章節目錄跳起始頁；無章節時目錄項即頁序。
+        target.source_chapter =
+            index < static_cast<int>(cbz_toc_start_pages_.size())
+                ? cbz_toc_start_pages_[static_cast<size_t>(index)] - 1
+                : index;
     } else if (owner->epub_) {
         if (owner->epub_->Toc().empty()) {
             target.source_chapter = index;
@@ -2843,7 +2873,10 @@ bool BookSession::BuildReadingChapters(uint32_t generation) {
                 const uint32_t raw = ebook ? ebook_spine_[i] : i;
                 const uint32_t end = i + 1 < source_chapter_count_ ? (ebook ? ebook_spine_[i + 1] : i + 1) : source_end;
                 int toc_index = i < static_cast<int>(toc_.size()) ? i : -1;
-                if (epub && !epub->Toc().empty()) {
+                if (!cbz_toc_start_pages_.empty()) {
+                    // 章節目錄：最後一個起始頁 <= 目前頁的章節（同頁取後者）。
+                    toc_index = cbz_pages::TocIndexForPage(cbz_toc_start_pages_, i + 1);
+                } else if (epub && !epub->Toc().empty()) {
                     toc_index = -1;
                     for (size_t entry = 0; entry < epub_toc_positions_.size(); ++entry) {
                         if (epub_toc_positions_[entry].chapter <= raw) {
@@ -3541,11 +3574,9 @@ void PackPageImageL4(RasterImage& img) {
     if (count == 0 || img.pixels.size() < count) {
         return;
     }
-    std::vector<uint8_t> packed((count + 1) / 2);
-    for (size_t i = 0; i < count; ++i) {
-        const unsigned gray = (unsigned(img.pixels[i]) * 15 + 127) / 255;
-        packed[i / 2] |= static_cast<uint8_t>(gray << ((i & 1) * 4));
-    }
+    RasterImage::PixelBuffer packed;
+    packed.resize((count + 1) / 2);  // default-init，PackL4 寫滿每位元組
+    gray_box::PackL4(img.pixels.data(), count, packed.data());
     img.pixels.swap(packed);
     img.pixels.shrink_to_fit();
     img.dsc = {};
@@ -3558,11 +3589,8 @@ bool UnpackPageImageL4(const RasterImage& packed, RasterImage& out) {
     }
     out.width = packed.width;
     out.height = packed.height;
-    out.pixels.resize(count);
-    for (size_t i = 0; i < count; ++i) {
-        const unsigned gray = (packed.pixels[i / 2] >> ((i & 1) * 4)) & 15;
-        out.pixels[i] = static_cast<uint8_t>(gray * 17);
-    }
+    out.pixels.resize(count);  // default-init 不零填，展開寫滿每像素
+    gray_box::UnpackL4(packed.pixels.data(), count, out.pixels.data());
     out.BindDsc();
     return true;
 }
@@ -3571,18 +3599,24 @@ bool UnpackPageImageL4(const RasterImage& packed, RasterImage& out) {
 bool BookSession::TryCopyCachedPageImage(const std::string& href, int max_w, int max_h, RasterImage& out) const try {
     out.Reset();
     FirmwareMemoryDemand demand(size_t(std::max(0, max_w)) * std::max(0, max_h));
-    std::lock_guard<std::mutex> lock(page_image_cache_mu_);
-    ReclaimPageImagesLocked();
-    auto entry = std::find_if(cached_page_images_.begin(), cached_page_images_.end(),
-                              [&](const auto& e) { return e.href == href && e.max_w == max_w && e.max_h == max_h; });
-    if (entry == cached_page_images_.end()) {
-        return false;
+    RasterImage packed_copy;
+    {
+        std::lock_guard<std::mutex> lock(page_image_cache_mu_);
+        ReclaimPageImagesLocked();
+        auto entry = std::find_if(cached_page_images_.begin(), cached_page_images_.end(),
+                                  [&](const auto& e) { return e.href == href && e.max_w == max_w && e.max_h == max_h; });
+        if (entry == cached_page_images_.end()) {
+            return false;
+        }
+        // 只在鎖內複製 L4 打包圖（半尺寸 memcpy）並更新 LRU；
+        // 整頁展開移到鎖外，期間預取不再被擋。
+        packed_copy = entry->image;
+        std::rotate(entry, entry + 1, cached_page_images_.end());
     }
-    if (!UnpackPageImageL4(entry->image, out)) {
+    if (!UnpackPageImageL4(packed_copy, out)) {
         out.Reset();
         return false;
     }
-    std::rotate(entry, entry + 1, cached_page_images_.end());
     return true;
 } catch (const std::bad_alloc&) {
     out.Reset();
@@ -3855,6 +3889,7 @@ bool BookSession::PrevPage() {
 
 void BookSession::ClearToc() {
     toc_.clear();
+    cbz_toc_start_pages_.clear();
 }
 
 void BookSession::ClearLivePreview() {
@@ -4328,6 +4363,7 @@ bool BookSession::FinishStructureLayout(const LayoutAnchor& anchor, uint32_t gen
         staged.info_ = info_;
         staged.toc_ = toc_;
         staged.epub_toc_positions_ = epub_toc_positions_;
+        staged.cbz_toc_start_pages_ = cbz_toc_start_pages_;
         staged.ebook_spine_ = ebook_spine_;
         staged.chapter_count_ = staged.source_chapter_count_ = source_chapter_count_;
         staged.page_images_mode_ = page_images_mode_;
@@ -4353,6 +4389,7 @@ bool BookSession::FinishStructureLayout(const LayoutAnchor& anchor, uint32_t gen
                 }
                 staged.toc_ = toc_;
                 staged.epub_toc_positions_ = epub_toc_positions_;
+                staged.cbz_toc_start_pages_ = cbz_toc_start_pages_;
             }
         }
         if (!staged.source_sizes_) {
@@ -4497,6 +4534,7 @@ void BookSession::CommitLiveRelayout(const LayoutAnchor& anchor) {
         auto& staged = *pending_structure_;
         toc_.swap(staged.toc_);
         epub_toc_positions_.swap(staged.epub_toc_positions_);
+        cbz_toc_start_pages_.swap(staged.cbz_toc_start_pages_);
         reading_chapters_ = std::move(staged.reading_chapters_);
         source_sizes_ = std::move(staged.source_sizes_);
         chapter_count_ = staged.chapter_count_;
@@ -4626,6 +4664,11 @@ const TocEntry* BookSession::TocAt(int index) const {
 }
 
 int BookSession::CurrentTocIndex() const {
+    if (!cbz_toc_start_pages_.empty()) {
+        // CBZ 章節目錄：chapter_index_ 即頁序（結構完成前後皆然），
+        // 直接由起始頁映射，不依賴結構掃描結果。
+        return cbz_pages::TocIndexForPage(cbz_toc_start_pages_, chapter_index_ + 1);
+    }
     if (structure_pending_) {
         return preview_toc_index_;
     }
@@ -4838,6 +4881,16 @@ bool BookSession::GoToToc(int index) {
     if (index < 0 || index >= TocCount() || !reading_chapters_) {
         return false;
     }
+    if (info_.format == BookFormat::kCbz &&
+        index < static_cast<int>(cbz_toc_start_pages_.size())) {
+        const int start_page = cbz_toc_start_pages_[static_cast<size_t>(index)] - 1;
+        for (size_t i = 0; i < reading_chapters_->size(); ++i) {
+            if (static_cast<int>((*reading_chapters_)[i].first.chapter) == start_page) {
+                return LoadChapter(static_cast<int>(i));
+            }
+        }
+        return false;
+    }
     const auto& positions = navigation_source_ ? navigation_source_->epub_toc_positions_ : epub_toc_positions_;
     if (info_.format == BookFormat::kEpub && static_cast<size_t>(index) < positions.size()) {
         const int chapter = ReadingChapterForPosition(positions[index]);
@@ -4853,6 +4906,12 @@ bool BookSession::GoToToc(int index) {
 
 std::string BookSession::CurrentTocTitle() const {
     if (page_images_mode_) {
+        // 有章節目錄時頁腳顯示章名；首章之前或無章節維持「第 N 頁」。
+        const int index = CurrentTocIndex();
+        if (!cbz_toc_start_pages_.empty() && index >= 0 &&
+            static_cast<size_t>(index) < TocEntries().size()) {
+            return TocEntries()[static_cast<size_t>(index)].title;
+        }
         char title[48];
         std::snprintf(title, sizeof(title), LangString_BOOK_PAGE_FMT, chapter_index_ + 1);
         return title;

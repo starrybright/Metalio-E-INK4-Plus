@@ -27,6 +27,7 @@
 #include "ui/common/runtime/modal.h"
 #include "business/cloud/cloud_resource_service.h"
 #include "boards/common/storage/sd_access.h"
+#include "business/cloud/cloud_convert_merge.h"
 #include "business/cloud/cloud_download_queue.h"
 #include "infra/storage/sd_paths.h"
 #include "ui/apps/wallpaper/wallpaper_list.h"
@@ -108,6 +109,8 @@ struct CloudPageState {
     CloudResourceStage painted_stage = CloudResourceStage::Queued;
     int painted_percent = -1;
     int64_t download_painted_us = 0;
+    int64_t last_convert_poll_us = 0;   // 上次轉換進度輪詢時刻（5 秒節流）
+    bool request_is_convert_poll = false;  // request 為輕量合併輪詢而非完整清單
     struct Chrome {
         lv_obj_t* screen = nullptr;
         lv_obj_t* list_body = nullptr;
@@ -227,6 +230,12 @@ static void StartNextCloudDownload();
 static void RefreshDownloadRows();
 static void Cloud_OnDownloadClicked(lv_event_t* e);
 static void ApplyCloudDownloadResult(const CloudResourceRequest& result);
+static const char* ConvertFailText(const CloudPushResource& item);
+static void MarkItemConvertState(size_t index);
+static void RefreshConvertRow(int index);
+static void UpdateDownloadButton(lv_obj_t* button, int index);
+static void ApplyConvertPollResult(CloudResourceRequest& result);
+static void MaybeScheduleConvertPoll();
 
 static bool ItemMatchesTab(const CloudPushResource& item, int tab) {
     if (tab <= 0) {
@@ -423,6 +432,89 @@ static int64_t LocalFileSize(const CloudPushResource& item) {
     return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) ? static_cast<int64_t>(info.st_size) : -1;
 }
 
+// failed 原因在地化：statusReason token 分類後對應三語字串，
+// 未知原因顯示通用轉換失敗，不直接秀伺服器原文。
+static const char* ConvertFailText(const CloudPushResource& item) {
+    switch (cloud_convert::ClassifyFailReason(item.status_reason)) {
+        case cloud_convert::FailReason::kTimeout:
+            return LangString_CLOUD_CONVERT_FAILED_TIMEOUT;
+        case cloud_convert::FailReason::kUnsupported:
+            return LangString_CLOUD_CONVERT_FAILED_UNSUPPORTED;
+        case cloud_convert::FailReason::kSourceUnavailable:
+            return LangString_CLOUD_CONVERT_FAILED_SOURCE;
+        case cloud_convert::FailReason::kTooLarge:
+            return LangString_CLOUD_CONVERT_FAILED_TOO_LARGE;
+        default:
+            return LangString_CLOUD_CONVERT_FAILED;
+    }
+}
+
+// 依 item.status 與本機檔案狀態標記佇列狀態（完整清單與輕量
+// 合併共用）。下載中/等待中/待同步的列不被 ready 重估打斷佇列。
+static void MarkItemConvertState(size_t index) {
+    auto& state = s_cloud;
+    if (index >= state.data.items.size()) {
+        return;
+    }
+    const auto& item = state.data.items[index];
+    const int64_t local_size = LocalFileSize(item);
+    switch (cloud_convert::ParseStatus(item.status)) {
+        case cloud_convert::Status::kConverting:
+            state.downloads.MarkConverting(index, local_size >= 0);
+            return;
+        case cloud_convert::Status::kFailed:
+            state.downloads.MarkConvertFailed(index, local_size >= 0, ConvertFailText(item));
+            return;
+        default:
+            break;
+    }
+    const auto entry_state = state.downloads.Entry(index).state;
+    if (entry_state == CloudDownloadState::Waiting ||
+        entry_state == CloudDownloadState::Downloading ||
+        entry_state == CloudDownloadState::Cancelling ||
+        entry_state == CloudDownloadState::SyncPending) {
+        return;
+    }
+    if (local_size >= 0 && item.file_size > 0 &&
+        static_cast<uint64_t>(local_size) != item.file_size) {
+        // 大小不同視為有更新（sha 全檔比對太貴；同大小不同內容偵測不到）。
+        state.downloads.MarkUpdateAvailable(index);
+    } else if (local_size >= 0) {
+        state.downloads.MarkDownloaded(index);
+    } else {
+        state.downloads.MarkDownloadable(index);
+    }
+}
+
+// 只更新變化列的副標與按鈕，不重建清單（頁碼/多選/佇列不動）。
+static void RefreshConvertRow(int index) {
+    auto& st = s_cloud;
+    if (index < 0 || index >= static_cast<int>(st.data.items.size())) {
+        return;
+    }
+    lv_obj_t* row = FindListRow(index);
+    if (!row) {
+        return;
+    }
+    const uint32_t count = lv_obj_get_child_count(row);
+    if (count < 4) {
+        return;
+    }
+    const auto& item = st.data.items[static_cast<size_t>(index)];
+    const auto& entry = st.downloads.Entry(static_cast<size_t>(index));
+    lv_obj_t* meta = lv_obj_get_child(row, count - 2);
+    const std::string meta_text = entry.error.empty()
+                                      ? std::string(item.TypeLabel()) + " · " +
+                                            FormatFileSizeString(item.file_size)
+                                      : entry.error;
+    const std::string line2 =
+        ScreenEllipsizeText(meta_text, UiFont(), std::max<lv_coord_t>(1, lv_obj_get_width(meta)));
+    if (std::strcmp(lv_label_get_text(meta), line2.c_str()) != 0) {
+        lv_label_set_text(meta, line2.c_str());
+    }
+    UpdateDownloadButton(lv_obj_get_child(row, count - 1), index);
+}
+
 static int SelectedCount() {
     int count = 0;
     for (char flag : s_cloud.data.selected) {
@@ -474,11 +566,21 @@ static lv_coord_t DownloadButtonWidth() {
     const char* labels[] = {LangString_CLOUD_DOWNLOAD, LangString_TRANSFER_WAITING,
                           LangString_TRANSFER_CANCELLING, LangString_CLOUD_DOWNLOADED,
                           LangString_CLOUD_PROCESSING, LangString_CLOUD_SYNCING, LangString_CLOUD_SYNC_PENDING,
-                          LangString_CLOUD_CONVERTING, LangString_CLOUD_UPDATE_AVAILABLE};
+                          LangString_CLOUD_CONVERTING, LangString_CLOUD_UPDATE_AVAILABLE,
+                          LangString_CLOUD_CONVERT_FAILED};
+    char converting_sample[32];
+    std::snprintf(converting_sample, sizeof(converting_sample),
+                  LangString_CLOUD_CONVERTING_FMT, 100);
     int width = UiSx(90);
     for (const char* text : labels) {
         lv_point_t size{};
         lv_text_get_size(&size, text, UiFont(UiFontRole::Caption), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        width = std::max<int>(width, size.x + UiSx(16));
+    }
+    {
+        lv_point_t size{};
+        lv_text_get_size(&size, converting_sample, UiFont(UiFontRole::Caption), 0, 0,
+                         LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         width = std::max<int>(width, size.x + UiSx(16));
     }
     return width;
@@ -500,7 +602,7 @@ static void UpdateDownloadButton(lv_obj_t* button, int index) {
     }
     const auto& entry = st.downloads.Entry(index);
     const char* text = LangString_CLOUD_DOWNLOAD;
-    char progress[16];
+    char progress[32];
     bool enabled = true;
     switch (entry.state) {
         case CloudDownloadState::Waiting:
@@ -517,9 +619,31 @@ static void UpdateDownloadButton(lv_obj_t* button, int index) {
         case CloudDownloadState::SyncPending:
             text = LangString_CLOUD_SYNC_PENDING;
             break;
-        case CloudDownloadState::Converting:
-            text = LangString_CLOUD_CONVERTING;
+        case CloudDownloadState::Converting: {
+            const int percent =
+                index >= 0 && index < static_cast<int>(st.data.items.size())
+                    ? cloud_convert::Percent(
+                          st.data.items[static_cast<size_t>(index)].progress_done,
+                          st.data.items[static_cast<size_t>(index)].progress_total)
+                    : -1;
+            if (percent >= 0) {
+                std::snprintf(progress, sizeof(progress), LangString_CLOUD_CONVERTING_FMT,
+                              percent);
+                text = progress;
+            } else {
+                text = LangString_CLOUD_CONVERTING;
+            }
             enabled = false;
+            break;
+        }
+        case CloudDownloadState::Failed:
+            // 轉換失敗顯示失敗態（點按看原因）；下載失敗維持可重試。
+            if (index >= 0 && index < static_cast<int>(st.data.items.size()) &&
+                cloud_convert::ParseStatus(st.data.items[static_cast<size_t>(index)].status) ==
+                    cloud_convert::Status::kFailed) {
+                text = LangString_CLOUD_CONVERT_FAILED;
+                enabled = false;
+            }
             break;
         case CloudDownloadState::UpdateAvailable:
             text = LangString_CLOUD_UPDATE_AVAILABLE;
@@ -871,6 +995,7 @@ static void ScheduleCloudFetch() {
         return;
     }
     state.request = CloudFetchResources();
+    state.request_is_convert_poll = false;
     state.data.waiting_net = false;
     state.data.refresh_pending = false;
     state.data.loading = state.request != nullptr;
@@ -893,18 +1018,9 @@ static void ApplyCloudFetchResult(CloudResourceRequest& result) try {
     // Drive 是書庫清單而非待辦佇列：不自動下載全部，只標記本機已存在的檔案。
     state.downloads.Stop();
     for (size_t i = 0; i < state.data.items.size(); ++i) {
-        const auto& item = state.data.items[i];
-        const int64_t local_size = LocalFileSize(item);
-        if (!item.status.empty() && strcasecmp(item.status.c_str(), "converting") == 0) {
-            state.downloads.MarkConverting(i, local_size >= 0);
-        } else if (local_size >= 0 && item.file_size > 0 &&
-                   static_cast<uint64_t>(local_size) != item.file_size) {
-            // 大小不同視為有更新（sha 全檔比對太貴；同大小不同內容偵測不到）。
-            state.downloads.MarkUpdateAvailable(i);
-        } else if (local_size >= 0) {
-            state.downloads.MarkDownloaded(i);
-        }
+        MarkItemConvertState(i);
     }
+    state.last_convert_poll_us = esp_timer_get_time();
     state.data.selected.assign(state.data.items.size(), 0);
     state.data.multi = false;
     RefreshFooterMode();
@@ -922,6 +1038,52 @@ static void ApplyCloudFetchResult(CloudResourceRequest& result) try {
     state.data.error = LangString_COMMON_MEMORY_RETRY;
     ESP_LOGE(TAG, "operation=fetch stage=queue result=no_memory");
     RenderListPage();
+}
+
+// 輕量合併輪詢結果：以 task_id 對齊只更新變化列；失敗/取消
+// 靜默保留現況（下一輪再試），不打擾頁碼/多選/下載佇列。
+static void ApplyConvertPollResult(CloudResourceRequest& result) try {
+    auto& state = s_cloud;
+    if (result.failed || result.gate.IsCancelled()) {
+        return;
+    }
+    const auto changes = cloud_convert::Merge(state.data.items, result.items);
+    for (const auto& change : changes) {
+        if (change.to != cloud_convert::Status::kConverting || change.status_changed) {
+            MarkItemConvertState(change.index);
+        }
+        RefreshConvertRow(static_cast<int>(change.index));
+    }
+    if (!changes.empty()) {
+        RefreshDownloadSummary();
+    }
+} catch (const std::bad_alloc&) {
+    ESP_LOGE(TAG, "operation=convert_poll stage=merge result=no_memory");
+}
+
+// 有 converting 且傳輸頁可見時每 5 秒輕量輪詢；下載中/對話框
+// 開啟/已有請求在途時暫停，無 converting 即停。
+static void MaybeScheduleConvertPoll() {
+    auto& state = s_cloud;
+    const int64_t now = esp_timer_get_time();
+    cloud_convert::PollContext ctx;
+    ctx.has_converting = cloud_convert::HasConverting(state.data.items);
+    ctx.mode_app = state.data.mode == kCloudModeApp && state.data.fetch_done &&
+                   !state.data.refresh_pending && ScreenAlive();
+    ctx.downloading = state.downloads.Current() >= 0 || CloudResourcesBusy();
+    ctx.dialog_open = state.dialogs.dialog_mask != nullptr ||
+                      state.dialogs.storage_error_mask != nullptr;
+    ctx.request_inflight = state.request != nullptr;
+    ctx.elapsed_ms = (now - state.last_convert_poll_us) / 1000;
+    if (!cloud_convert::ShouldPoll(ctx)) {
+        return;
+    }
+    state.last_convert_poll_us = now;
+    state.request = CloudFetchResources();
+    state.request_is_convert_poll = state.request != nullptr;
+    if (state.request) {
+        state.request_generation = state.xfer.op_generation;
+    }
 }
 
 static void AbortDownloadJobFromUi() {
@@ -980,6 +1142,12 @@ static void StartResourceDownload(int index, CloudSaveChoice choice) try {
     }
     if (index < 0 || index >= static_cast<int>(state.data.items.size()) || SyncBusy() || state.data.refresh_pending) {
         return;
+    }
+    const auto convert_status =
+        cloud_convert::ParseStatus(state.data.items[static_cast<size_t>(index)].status);
+    if (convert_status == cloud_convert::Status::kConverting ||
+        convert_status == cloud_convert::Status::kFailed) {
+        return;  // 轉換中/失敗不可下載（避免吃伺服器 409）
     }
     if (state.downloads.Enqueue(index)) {
         StartNextCloudDownload();
@@ -1079,9 +1247,15 @@ static void OnMultiDownload(lv_event_t* /*e*/) {
         return;
     }
     for (size_t i = 0; i < st.data.items.size(); ++i) {
-        if (st.data.selected[i]) {
-            st.downloads.Enqueue(i);
+        if (!st.data.selected[i]) {
+            continue;
         }
+        const auto convert_status = cloud_convert::ParseStatus(st.data.items[i].status);
+        if (convert_status == cloud_convert::Status::kConverting ||
+            convert_status == cloud_convert::Status::kFailed) {
+            continue;
+        }
+        st.downloads.Enqueue(i);
     }
     ExitMultiMode();
     StartNextCloudDownload();
@@ -1105,7 +1279,21 @@ static void Cloud_OnDownloadClicked(lv_event_t* e) {
     }
     const auto status = state.downloads.Entry(index).state;
     if (status == CloudDownloadState::Converting) {
-        ScreenShowToast(LangString_CLOUD_CONVERTING);
+        const auto& item = state.data.items[static_cast<size_t>(index)];
+        const int percent = cloud_convert::Percent(item.progress_done, item.progress_total);
+        if (percent >= 0) {
+            char text[32];
+            std::snprintf(text, sizeof(text), LangString_CLOUD_CONVERTING_FMT, percent);
+            ScreenShowToast(text);
+        } else {
+            ScreenShowToast(LangString_CLOUD_CONVERTING);
+        }
+        return;
+    }
+    if (index >= 0 && index < static_cast<int>(state.data.items.size()) &&
+        cloud_convert::ParseStatus(state.data.items[static_cast<size_t>(index)].status) ==
+            cloud_convert::Status::kFailed) {
+        ScreenShowToast(ConvertFailText(state.data.items[static_cast<size_t>(index)]));
         return;
     }
     if (status == CloudDownloadState::Downloading) {
@@ -1768,6 +1956,7 @@ static void CancelCloudRequest() {
     state.downloads.Stop();
     CloudCancelResourceRequest(state.request);
     state.request.reset();
+    state.request_is_convert_poll = false;
     state.downloads.Finish(false, false, "");
     state.data.waiting_net = false;
     state.data.loading = false;
@@ -1786,8 +1975,17 @@ static void PollCloudPage() {
             return;
         }
         const auto request = std::move(state.request);
+        const bool convert_poll = state.request_is_convert_poll;
+        state.request_is_convert_poll = false;
         if (OpStillValid(state.request_generation)) {
-            if (state.downloads.Current() >= 0) {
+            if (convert_poll) {
+                // 對話框開啟/下載中暫停合併：丟棄本輪，下一輪再抓。
+                if (!state.data.refresh_pending && state.data.mode == kCloudModeApp &&
+                    state.downloads.Current() < 0 && !state.dialogs.dialog_mask &&
+                    !state.dialogs.storage_error_mask) {
+                    ApplyConvertPollResult(*request);
+                }
+            } else if (state.downloads.Current() >= 0) {
                 ApplyCloudDownloadResult(*request);
             } else if (request->operation == CloudResourceOperation::Fetch) {
                 if (!state.data.refresh_pending) {
@@ -1805,6 +2003,7 @@ static void PollCloudPage() {
         }
     } else {
         StartNextCloudDownload();
+        MaybeScheduleConvertPoll();
     }
 }
 

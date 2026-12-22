@@ -27,6 +27,7 @@
 #include "book_library.h"
 #include "ebook_document.h"
 #include "epub_document.h"
+#include "assets/lang_reader.h"
 #include "cbz_document.h"
 #include "reader_image_budget.h"
 
@@ -296,6 +297,17 @@ static bool LoadCoverFromDocument(BookInfo& info, int max_w, int max_h, RasterIm
         CbzDocument doc;
         if (!doc.Open(info.path.c_str()) || (abort && abort->load())) {
             return false;
+        }
+        // manifest metadata 回填書架顯示名/作者（同 EPUB 路徑）；
+        // 封面快取命中時不開文件、不回填，EPUB 同此既有限制。
+        const std::string metadata_title = cbz_pages::ComposeMetadataTitle(
+            doc.Metadata(), LangString_BOOK_METADATA_VOLUME_FMT,
+            LangString_BOOK_METADATA_NUMBER_FMT);
+        if (!metadata_title.empty()) {
+            info.title = metadata_title;
+        }
+        if (!doc.Metadata().author.empty()) {
+            info.author = doc.Metadata().author;
         }
         const bool ok = doc.DecodeCoverImageToL8(max_w, max_h, auth_out, abort);
         if (!ok) {

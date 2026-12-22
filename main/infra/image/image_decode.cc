@@ -453,7 +453,7 @@ bool DecodeImageFileToL8(const char* path, int max_w, int max_h, RasterImage& ou
     buf.reset();
     if (!ok && result == ImageDecodeError::kNoMemory && !(cancelled && cancelled(context))) {
         out.Reset();
-        std::vector<uint8_t>().swap(out.pixels);
+        out.ReleasePixels();
         file.reset(std::fopen(path, "rb"));
         if (!file) {
             CaptureStorageError(storage_error, StorageStage::Open, errno);

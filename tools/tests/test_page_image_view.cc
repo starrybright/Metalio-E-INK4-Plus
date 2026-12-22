@@ -1,5 +1,6 @@
 // Host test: g++ -std=c++17 -I main tools/tests/test_page_image_view.cc -o /tmp/test_page_image_view && /tmp/test_page_image_view
 #include <cstdio>
+#include <string>
 #include <vector>
 #include "business/reader/page_image_view.h"
 
@@ -99,6 +100,41 @@ int main() {
     Check("deepen darkens mid", ContrastLut(1)[128] < 128);
     Check("lighten brightens mid", ContrastLut(2)[128] > 128);
     Check("bad mode identity", ContrastLut(9)[128] == 128);
+
+
+    // 去白邊 16 格 LRU：鍵含書籍身分、尺寸進鍵、LRU 淘汰。
+    {
+        TrimRectCache cache;
+        Rect out;
+        cache.Store("bookA\n0001.jpg#0", 1368, 1936, Rect{10, 20, 100, 200});
+        Check("trim lru hit", cache.Lookup("bookA\n0001.jpg#0", 1368, 1936, &out) &&
+                                  out.x == 10 && out.w == 100);
+        Check("trim lru book identity in key",
+              !cache.Lookup("bookB\n0001.jpg#0", 1368, 1936, &out));
+        Check("trim lru size in key",
+              !cache.Lookup("bookA\n0001.jpg#0", 855, 1210, &out));
+        // 填滿 16 格後最舊被淘汰；命中刷新順序。
+        for (int i = 0; i < 15; ++i) {
+            cache.Store("bookA\np" + std::to_string(i) + "#0", 100, 100, Rect{i, 0, 1, 1});
+        }
+        Check("trim lru at capacity", cache.count == TrimRectCache::kCapacity);
+        Check("trim lru refresh oldest",
+              cache.Lookup("bookA\n0001.jpg#0", 1368, 1936, &out));
+        cache.Store("bookA\nnew#0", 100, 100, Rect{99, 0, 1, 1});
+        Check("trim lru refreshed survives",
+              cache.Lookup("bookA\n0001.jpg#0", 1368, 1936, &out));
+        Check("trim lru evicts least recent",
+              !cache.Lookup("bookA\np0#0", 100, 100, &out));
+        // 同鍵覆寫不增格數。
+        const size_t before = cache.count;
+        cache.Store("bookA\nnew#0", 100, 100, Rect{1, 2, 3, 4});
+        Check("trim lru overwrite same key",
+              cache.count == before && cache.Lookup("bookA\nnew#0", 100, 100, &out) &&
+                  out.x == 1 && out.h == 4);
+        cache.Clear();
+        Check("trim lru clear", cache.count == 0 &&
+                                    !cache.Lookup("bookA\nnew#0", 100, 100, &out));
+    }
 
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail;

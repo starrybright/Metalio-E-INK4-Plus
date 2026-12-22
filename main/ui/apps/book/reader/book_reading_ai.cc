@@ -92,7 +92,7 @@ static void ResetPageMode() {
     s_page_mode = false;
     s_page_ref = ReadingAiPageRef{};
     s_page_thumb.Reset();
-    std::vector<uint8_t>().swap(s_page_thumb.pixels);
+    s_page_thumb.ReleasePixels();
     s_thumb_slot = nullptr;
     ++s_thumb_generation;  // 在跑的背景解碼結果作廢
     s_thumb_pending = false;

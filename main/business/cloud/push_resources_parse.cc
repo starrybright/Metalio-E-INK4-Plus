@@ -465,8 +465,13 @@ bool ParsePushResourceObject(const cJSON* obj, CloudPushResource& out) {
     const cJSON* format = cJSON_GetObjectItemCaseSensitive(obj, "format");
     const cJSON* status = cJSON_GetObjectItemCaseSensitive(obj, "status");
     const cJSON* page_count = cJSON_GetObjectItemCaseSensitive(obj, "pageCount");
+    const cJSON* progress_done = cJSON_GetObjectItemCaseSensitive(obj, "progressDone");
+    const cJSON* progress_total = cJSON_GetObjectItemCaseSensitive(obj, "progressTotal");
+    const cJSON* status_reason = cJSON_GetObjectItemCaseSensitive(obj, "statusReason");
+    // converting/failed 尚無下載位址，downloadUrl 可缺。
     const bool converting = cJSON_IsString(status) && status->valuestring != nullptr &&
-                            strcasecmp(status->valuestring, "converting") == 0;
+                            (strcasecmp(status->valuestring, "converting") == 0 ||
+                             strcasecmp(status->valuestring, "failed") == 0);
 
     if (!cJSON_IsString(resource_type) || resource_type->valuestring == nullptr || !cJSON_IsString(task_id) ||
         task_id->valuestring == nullptr || task_id->valuestring[0] == '\0' || !cJSON_IsString(name) ||
@@ -495,6 +500,11 @@ bool ParsePushResourceObject(const cJSON* obj, CloudPushResource& out) {
         out.status = status->valuestring;
     }
     ParseUint64Field(page_count, &out.page_count);
+    ParseUint64Field(progress_done, &out.progress_done);
+    ParseUint64Field(progress_total, &out.progress_total);
+    if (cJSON_IsString(status_reason) && status_reason->valuestring != nullptr) {
+        out.status_reason = status_reason->valuestring;
+    }
     ParseUint64Field(file_size, &out.file_size);
     if (cJSON_IsString(sha256) && sha256->valuestring != nullptr) {
         out.sha256 = sha256->valuestring;

@@ -13,7 +13,7 @@ esp_err_t CameraCapturePreview(RasterImage& image, const CameraCaptureRequest& r
     if (result == ESP_OK) {
         image.width = gray.width;
         image.height = gray.height;
-        image.pixels = std::move(gray.pixels);
+        image.pixels.assign(gray.pixels.begin(), gray.pixels.end());
     }
     return result;
 }

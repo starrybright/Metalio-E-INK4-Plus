@@ -21,6 +21,7 @@
 #include "ui/apps/book/reader/book_page_image.h"
 #include "boards/common/storage/sd_access.h"
 #include "business/reader/page_image_view.h"
+#include "infra/image/gray_box.h"
 #include "business/reader/reader.h"
 #include "ui/apps/book/book_nav.h"
 #include "ui/apps/book/book_screen_priv.h"
@@ -500,14 +501,12 @@ void BookPageImageDecodeSize(int item_w, int item_h, int* out_w, int* out_h) {
 
 namespace {
 
-// 去白邊矩形單格快取：同頁逐格推進／重繪不重掃全圖。
-struct TrimCache {
-    std::string key;
-    int img_w = 0;
-    int img_h = 0;
-    page_image_view::Rect rect;
-};
-TrimCache s_trim_cache;
+// 去白邊矩形 16 格 LRU（鍵含書籍身分，換書全清）與 box 邊界表
+// 快取；皆僅 UI 執行緒的 transform 路徑使用。
+page_image_view::TrimRectCache s_trim_cache;
+std::string s_trim_cache_book;
+gray_box::BoundaryTable s_box_table_x;
+gray_box::BoundaryTable s_box_table_y;
 
 // 頁面圖顯示後處理：去白邊 → guided 格 → fit 視口縮放 → 對比 LUT。
 // 任一步失敗回原圖（暫時性失敗不覆蓋可顯示頁面）。回傳值擁有權同入參。
@@ -523,27 +522,43 @@ RasterImage* TransformPageImage(RasterImage* img) try {
     if (!trim && contrast == 0 && !guided) {
         return img;
     }
+    const int64_t t0 = esp_timer_get_time();
+    const uint8_t* lut = contrast != 0 ? page_image_view::ContrastLut(contrast).data() : nullptr;
+    auto log_done = [&](int src_w, int src_h, int out_w, int out_h) {
+        ESP_LOGI(TAG,
+                 "operation=page_image stage=transform trim=%d contrast=%d guided=%d "
+                 "cell=%d/%d src=%dx%d out=%dx%d cost=%lldms",
+                 trim ? 1 : 0, contrast, guided ? 1 : 0, st.reader.guided_cell,
+                 st.reader.guided_cells, src_w, src_h, out_w, out_h,
+                 static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+    };
+    // 對比-only 快路徑：原地 LUT，不配置、不縮放（尺寸不變）。
+    if (!trim && !guided) {
+        gray_box::ApplyLutInPlace(img->pixels.data(), img->pixels.size(), lut);
+        log_done(img->width, img->height, img->width, img->height);
+        return img;
+    }
     const int view_w = std::max(1, static_cast<int>(st.reader.viewport_w));
     const int view_h = std::max(1, static_cast<int>(st.reader.viewport_h));
-    const int64_t t0 = esp_timer_get_time();
 
     page_image_view::Rect src{0, 0, img->width, img->height};
+    // 鍵含書籍身分：換書同 href 同尺寸不得誤命中舊去白邊矩形。
+    const std::string key = session->Info().path + "\n" +
+                            st.reader.page_image_displayed_href + "#" +
+                            std::to_string(session->ChapterIndex());
     if (trim) {
-        const std::string key = st.reader.page_image_displayed_href + "#" +
-                                std::to_string(session->ChapterIndex());
-        if (s_trim_cache.key == key && s_trim_cache.img_w == img->width &&
-            s_trim_cache.img_h == img->height) {
-            src = s_trim_cache.rect;
-        } else {
+        if (s_trim_cache_book != session->Info().path) {
+            s_trim_cache.Clear();
+            s_trim_cache_book = session->Info().path;
+        }
+        if (!s_trim_cache.Lookup(key, img->width, img->height, &src)) {
             src = page_image_view::TrimWhiteBorder(img->pixels.data(), img->width,
                                                    img->height, img->width);
-            s_trim_cache = {key, img->width, img->height, src};
+            s_trim_cache.Store(key, img->width, img->height, src);
         }
     }
     if (guided) {
         const auto grid = page_image_view::GuidedGrid(src.w, src.h, view_w, view_h);
-        const std::string key = st.reader.page_image_displayed_href + "#" +
-                                std::to_string(session->ChapterIndex());
         if (st.reader.guided_href != key) {
             st.reader.guided_href = key;
             st.reader.guided_cell = st.reader.guided_enter_last ? grid.cells() - 1 : 0;
@@ -557,56 +572,28 @@ RasterImage* TransformPageImage(RasterImage* img) try {
     // fit 進視口（guided 允許放大到填滿，整頁模式只縮不放）。
     const double scale = std::min(static_cast<double>(view_w) / src.w,
                                   static_cast<double>(view_h) / src.h);
-    int out_w = std::max(1, static_cast<int>(src.w * scale));
-    int out_h = std::max(1, static_cast<int>(src.h * scale));
-    if (!guided && !trim) {
-        out_w = img->width;  // 只調對比：尺寸不動
-        out_h = img->height;
+    const int out_w = std::max(1, static_cast<int>(src.w * scale));
+    const int out_h = std::max(1, static_cast<int>(src.h * scale));
+    // 整頁未裁且尺寸不變：identity 直接回原圖，對比原地套。
+    if (src.x == 0 && src.y == 0 && src.w == img->width && src.h == img->height &&
+        out_w == img->width && out_h == img->height) {
+        gray_box::ApplyLutInPlace(img->pixels.data(), img->pixels.size(), lut);
+        log_done(src.w, src.h, out_w, out_h);
+        return img;
     }
-    auto* out = new RasterImage();
+    auto out_owner = std::make_unique<RasterImage>();
+    RasterImage* out = out_owner.get();
     out->width = static_cast<uint16_t>(out_w);
     out->height = static_cast<uint16_t>(out_h);
+    // PixelBuffer resize 為 default-init（不零填），box 寫滿每像素。
     out->pixels.resize(static_cast<size_t>(out_w) * out_h);
-    const auto& lut = page_image_view::ContrastLut(contrast);
-    // box 平均縮放（放大時退化為最近鄰），邊界 Bresenham 推進免除法。
-    int y0 = 0;
-    int y_err = 0;
-    for (int y = 0; y < out_h; ++y) {
-        y_err += src.h;
-        const int y_step = y_err / out_h;
-        y_err %= out_h;
-        const int y1 = y_step > 0 ? y0 + y_step : y0 + 1;
-        uint8_t* target = out->pixels.data() + static_cast<size_t>(y) * out_w;
-        int x0 = 0;
-        int x_err = 0;
-        for (int x = 0; x < out_w; ++x) {
-            x_err += src.w;
-            const int x_step = x_err / out_w;
-            x_err %= out_w;
-            const int x1 = x_step > 0 ? x0 + x_step : x0 + 1;
-            uint32_t sum = 0;
-            for (int sy = y0; sy < y1; ++sy) {
-                const uint8_t* row = img->pixels.data() +
-                                     static_cast<size_t>(src.y + sy) * img->width + src.x + x0;
-                for (int sx = 0; sx < x1 - x0; ++sx) {
-                    sum += row[sx];
-                }
-            }
-            const uint32_t count = static_cast<uint32_t>(x1 - x0) * (y1 - y0);
-            target[x] = lut[(sum + count / 2) / count];
-            x0 += x_step;
-        }
-        y0 += y_step;
-    }
+    gray_box::BoxResample(img->pixels.data(), img->width, src.x, src.y, src.w, src.h,
+                          out->pixels.data(), out_w, out_h, lut, &s_box_table_x,
+                          &s_box_table_y);
     out->BindDsc();
-    ESP_LOGI(TAG,
-             "operation=page_image stage=transform trim=%d contrast=%d guided=%d "
-             "cell=%d/%d src=%dx%d out=%dx%d cost=%lldms",
-             trim ? 1 : 0, contrast, guided ? 1 : 0, st.reader.guided_cell,
-             st.reader.guided_cells, src.w, src.h, out_w, out_h,
-             static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+    log_done(src.w, src.h, out_w, out_h);
     delete img;
-    return out;
+    return out_owner.release();
 } catch (const std::bad_alloc&) {
     ESP_LOGW(TAG, "operation=page_image stage=transform result=no_memory");
     return img;

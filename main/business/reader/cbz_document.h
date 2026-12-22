@@ -36,6 +36,13 @@ public:
     bool ManifestRightToLeft() const {
         return manifest_.has_direction && manifest_.right_to_left;
     }
+    // manifest metadata/chapters (server pack v3); empty for plain CBZ.
+    const cbz_pages::Metadata& Metadata() const {
+        return manifest_.metadata;
+    }
+    const std::vector<cbz_pages::Chapter>& Chapters() const {
+        return manifest_.chapters;
+    }
     // Emits exactly one kImage block (href = entry name). Never decodes:
     // structure scan and neighbor prefetch call this for every page.
     bool StreamChapterBlocks(int page_index, const ContentBlockSink& sink);

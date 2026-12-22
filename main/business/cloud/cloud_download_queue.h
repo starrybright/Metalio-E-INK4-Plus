@@ -47,6 +47,11 @@ public:
     void MarkRemoved(size_t index);
     void MarkConverting(size_t index, bool saved);
     void MarkUpdateAvailable(size_t index);
+    // 轉換失敗：Failed 態＋在地化原因（error 欄位顯示於列副標）。
+    // 不可由 Enqueue 直接重下（伺服器冷卻中），UI 點按只顯示原因。
+    void MarkConvertFailed(size_t index, bool saved, const std::string& error);
+    // 轉換完成且本機無檔：回到可下載（Cancelled 態，Enqueue 可入列）。
+    void MarkDownloadable(size_t index);
 
     /** @brief 获取只由 UI 调度线程访问的条目状态 */
     const CloudDownloadEntry& Entry(size_t index) const;

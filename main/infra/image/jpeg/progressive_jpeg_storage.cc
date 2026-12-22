@@ -255,7 +255,7 @@ bool JpegDecodeProgressiveFallback(const uint8_t* data, FILE* input, size_t size
         out.BindDsc();
     } else {
         out.Reset();
-        std::vector<uint8_t>().swap(out.pixels);
+        out.ReleasePixels();
         if (local_error) {
             LogStorageError("ProgressiveJpeg", local_error);
         } else if (!error && ctx.error != ImageDecodeError::kCancelled && ctx.error != ImageDecodeError::kFileIo) {

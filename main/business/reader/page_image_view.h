@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <utility>
 
 // 頁面圖顯示後處理的純邏輯：guided view 分段放大格線、去白邊裁切、
 // 對比 LUT。只吃像素與尺寸，不碰 LVGL／檔案，供主機測試直接驗證。
@@ -186,5 +188,59 @@ inline const std::array<uint8_t, 256>& ContrastLut(int mode) {
     }
     return kIdentity;
 }
+
+// 去白邊矩形 16 格 LRU：鍵由呼叫端組成，須含書籍身分＋href＋
+// 章節（換書同 href 同尺寸不得誤命中舊矩形）；解碼尺寸另存欄位
+// 比對，guided／去白邊開關改尺寸自然失效，對比切換不失效。
+// 僅 UI 執行緒使用（transform 路徑），不加鎖。
+struct TrimRectCache {
+    static constexpr size_t kCapacity = 16;
+    struct Entry {
+        std::string key;
+        int img_w = 0;
+        int img_h = 0;
+        Rect rect;
+    };
+    std::array<Entry, kCapacity> entries;  // [0] 最近使用
+    size_t count = 0;
+
+    bool Lookup(const std::string& key, int img_w, int img_h, Rect* rect) {
+        for (size_t i = 0; i < count; ++i) {
+            if (entries[i].key == key && entries[i].img_w == img_w &&
+                entries[i].img_h == img_h) {
+                *rect = entries[i].rect;
+                Entry hit = std::move(entries[i]);
+                for (size_t j = i; j > 0; --j) {
+                    entries[j] = std::move(entries[j - 1]);
+                }
+                entries[0] = std::move(hit);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void Store(std::string key, int img_w, int img_h, Rect rect) {
+        size_t slot = count < kCapacity ? count++ : kCapacity - 1;
+        for (size_t i = 0; i < count; ++i) {
+            if (entries[i].key == key && entries[i].img_w == img_w &&
+                entries[i].img_h == img_h) {
+                slot = i;
+                break;
+            }
+        }
+        for (size_t j = slot; j > 0; --j) {
+            entries[j] = std::move(entries[j - 1]);
+        }
+        entries[0] = Entry{std::move(key), img_w, img_h, rect};
+    }
+
+    void Clear() {
+        count = 0;
+        for (auto& entry : entries) {
+            entry.key.clear();
+        }
+    }
+};
 
 }  // namespace page_image_view

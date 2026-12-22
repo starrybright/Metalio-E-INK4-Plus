@@ -43,7 +43,7 @@ bool DecodeImageFileOverlay(const char* path, int max_w, int max_h, RasterImage&
         ~FailureCleanup() {
             if (!success) {
                 image.Reset();
-                std::vector<uint8_t>().swap(image.pixels);
+                image.ReleasePixels();
                 std::vector<uint8_t>().swap(alpha);
             }
         }

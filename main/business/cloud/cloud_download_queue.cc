@@ -167,3 +167,31 @@ void CloudDownloadQueue::MarkUpdateAvailable(size_t index) {
     entries_[index].state = CloudDownloadState::UpdateAvailable;
     entries_[index].error.clear();
 }
+
+void CloudDownloadQueue::MarkConvertFailed(size_t index, bool saved, const std::string& error) {
+    if (index >= entries_.size() || static_cast<int>(index) == current_) {
+        return;
+    }
+    const auto found = std::find(pending_.begin(), pending_.end(), index);
+    if (found != pending_.end()) {
+        pending_.erase(found);
+    }
+    entries_[index].saved = saved;
+    entries_[index].replace_saved = false;
+    entries_[index].state = CloudDownloadState::Failed;
+    entries_[index].error = error;
+}
+
+void CloudDownloadQueue::MarkDownloadable(size_t index) {
+    if (index >= entries_.size() || static_cast<int>(index) == current_) {
+        return;
+    }
+    const auto found = std::find(pending_.begin(), pending_.end(), index);
+    if (found != pending_.end()) {
+        pending_.erase(found);
+    }
+    entries_[index].saved = false;
+    entries_[index].replace_saved = false;
+    entries_[index].state = CloudDownloadState::Cancelled;
+    entries_[index].error.clear();
+}

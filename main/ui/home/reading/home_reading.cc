@@ -28,6 +28,7 @@
 #include "business/reader/list_thumbnail_cache.h"
 #include "business/reader/reader_types.h"
 #include "infra/diagnostics/firmware_memory.h"
+#include "infra/image/raster_image.h"
 #include "sysmgmt/tasks/task_executor.h"
 #include "ui/application_ui.h"
 #include "ui/apps/book/book_text_util.h"
@@ -59,7 +60,7 @@ static constexpr int kButtonHeight = ReadingY(63);
 
 struct ReadingHomeBook {
     BookInfo info;
-    std::vector<uint8_t> cover_pixels; // 卡片独占像素，展示时不修改书架缓存
+    RasterImage::PixelBuffer cover_pixels; // 卡片独占像素，展示时不修改书架缓存
     lv_image_dsc_t cover{}; // 普通封面使用 L8，当前封面有外部留白时使用 AL88
     int progress = -1; // 阅读进度，千分比
 };
