@@ -189,6 +189,16 @@ inline const std::array<uint8_t, 256>& ContrastLut(int mode) {
     return kIdentity;
 }
 
+// 預取准入：快取條目以 L4 打包存放（每像素半位元組），准入只須
+// 預留打包後尺寸；解碼瞬時 L8 工作集由預取 scope 的 PSRAM 准入
+// 另行把關。用整幀 L8 尺寸當門檻會在快取滿載邊際永久擋下預取
+// （2026-12-22 跳頁後 used=5,085,072、budget=5,892,520，差額
+// 807,448 < 整幀，每次切頁 current miss、預取零解碼）。
+inline bool PrefetchCacheAdmission(size_t used, size_t budget, size_t frame_pixels) {
+    const size_t packed = (frame_pixels + 1) / 2;
+    return used <= budget && packed <= budget - used;
+}
+
 // 去白邊矩形 16 格 LRU：鍵由呼叫端組成，須含書籍身分＋href＋
 // 章節（換書同 href 同尺寸不得誤命中舊矩形）；解碼尺寸另存欄位
 // 比對，guided／去白邊開關改尺寸自然失效，對比切換不失效。

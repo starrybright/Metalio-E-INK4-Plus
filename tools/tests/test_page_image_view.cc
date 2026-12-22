@@ -136,6 +136,19 @@ int main() {
                                     !cache.Lookup("bookA\nnew#0", 100, 100, &out));
     }
 
+    // 預取准入以 L4 打包尺寸計：2026-12-22 跳頁後實測
+    // used=5,085,072 budget=5,892,520，整幀門檻擋下、打包門檻放行。
+    Check("prefetch admission jump case",
+          PrefetchCacheAdmission(5085072, 5892520, 684 * 1216));
+    Check("prefetch admission exact packed boundary",
+          PrefetchCacheAdmission(1000, 1000 + 500, 1000));
+    Check("prefetch admission one byte short",
+          !PrefetchCacheAdmission(1000, 1000 + 499, 1000));
+    Check("prefetch admission over budget",
+          !PrefetchCacheAdmission(2000, 1000, 100));
+    Check("prefetch admission empty cache",
+          PrefetchCacheAdmission(0, 1000000, 632 * 894));
+
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail;
 }

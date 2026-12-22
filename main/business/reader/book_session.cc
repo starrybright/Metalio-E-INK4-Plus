@@ -27,6 +27,7 @@
 #include "boards/common/storage/sd_access.h"
 #include "book_home_snapshot.h"
 #include "book_progress_cache.h"
+#include "page_image_view.h"
 #include "infra/image/image_geometry.h"
 #include "infra/image/image_decode.h"
 #include "infra/image/gray_box.h"
@@ -3641,7 +3642,14 @@ bool BookSession::CanPrefetchPageImage() const {
     const size_t used = PageImageCacheBytesLocked();
     const size_t budget = PageImageCacheBudgetLocked(used);
     const size_t frame = size_t(physical_w_) * physical_h_;
-    return used <= budget && frame <= budget - used;
+    // 條目 L4 打包存放，准入只預留打包尺寸（見 PrefetchCacheAdmission）。
+    const bool admitted = page_image_view::PrefetchCacheAdmission(used, budget, frame);
+    if (!admitted) {
+        ESP_LOGI(TAG, "operation=page_image stage=prefetch_stop reason=budget used=%u budget=%u frame=%u",
+                 static_cast<unsigned>(used), static_cast<unsigned>(budget),
+                 static_cast<unsigned>(frame));
+    }
+    return admitted;
 }
 
 void BookSession::PreparePageImagePrefetch(const std::string& anchor) {
