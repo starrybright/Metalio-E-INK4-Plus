@@ -184,12 +184,23 @@ bool DownloadHttpToFile(const char* url, const char* tmp_path, const char* expec
                 }
                 psa_hash_operation_t hash_op = PSA_HASH_OPERATION_INIT;
                 bool hash_ok = psa_hash_setup(&hash_op, PSA_ALG_SHA_256) == PSA_SUCCESS;
-                uint8_t chunk[4096];
+                // 傳輸任務堆疊僅 8KB：全檔雜湊用小緩衝，避免堆疊溢出。
+                uint8_t chunk[1024];
                 size_t n = 0;
+                bool cancelled = false;
                 while (hash_ok && (n = fread(chunk, 1, sizeof(chunk), in)) > 0) {
                     hash_ok = psa_hash_update(&hash_op, chunk, n) == PSA_SUCCESS;
+                    if (gate != nullptr && gate->IsCancelled()) {
+                        cancelled = true;
+                        break;
+                    }
                 }
                 fclose(in);
+                if (cancelled) {
+                    psa_hash_abort(&hash_op);
+                    err_out = LangString_BOOK_CANCELLED;
+                    return false;  // keep partial for a later resume
+                }
                 unsigned char hash[32];
                 size_t hash_len = 0;
                 char hex[65] = {};
@@ -239,18 +250,9 @@ bool DownloadHttpToFile(const char* url, const char* tmp_path, const char* expec
             return false;  // keep partial for a later resume
         }
 
-        FILE* f = fopen(tmp_path, append ? "ab" : "wb");
-        if (f == nullptr) {
-            CaptureStorageError(storage_error, StorageStage::Open, errno);
-            close_http();
-            err_out = LangString_BOOK_WRITE_FAIL;
-            return false;
-        }
-
         psa_hash_operation_t hash_op = PSA_HASH_OPERATION_INIT;
         if (check_hash && psa_hash_setup(&hash_op, PSA_ALG_SHA_256) != PSA_SUCCESS) {
             close_http();
-            fclose(f);
             if (!resume) unlink(tmp_path);
             err_out = LangString_BOOK_OUT_OF_MEMORY;
             return false;
@@ -266,7 +268,6 @@ bool DownloadHttpToFile(const char* url, const char* tmp_path, const char* expec
         }
         if (heap_buf == nullptr) {
             close_http();
-            fclose(f);
             if (!resume) unlink(tmp_path);
             psa_hash_abort(&hash_op);
             err_out = LangString_BOOK_OUT_OF_MEMORY;
@@ -275,10 +276,12 @@ bool DownloadHttpToFile(const char* url, const char* tmp_path, const char* expec
         uint8_t* buf = heap_buf.get();
 
         // Feed the existing prefix into the hash so the final digest
-        // covers the whole file.
+        // covers the whole file. Read and close it before opening the
+        // append handle: never hold the same tmp file open twice.
         if (append && check_hash && offset > 0) {
             FILE* in = fopen(tmp_path, "rb");
             bool prefix_ok = in != nullptr;
+            bool cancelled = false;
             uint64_t remain = offset;
             while (prefix_ok && remain > 0) {
                 const size_t want = remain < buf_cap ? static_cast<size_t>(remain) : buf_cap;
@@ -288,16 +291,34 @@ bool DownloadHttpToFile(const char* url, const char* tmp_path, const char* expec
                     break;
                 }
                 remain -= got;
+                if (gate != nullptr && gate->IsCancelled()) {
+                    cancelled = true;
+                    break;
+                }
             }
             if (in != nullptr) fclose(in);
+            if (cancelled) {
+                close_http();
+                psa_hash_abort(&hash_op);
+                err_out = LangString_BOOK_CANCELLED;
+                return false;  // keep partial for a later resume
+            }
             if (!prefix_ok) {
                 close_http();
-                fclose(f);
                 psa_hash_abort(&hash_op);
                 unlink(tmp_path);
                 err_out = LangString_BOOK_READ_FAIL;
                 return false;
             }
+        }
+
+        FILE* f = fopen(tmp_path, append ? "ab" : "wb");
+        if (f == nullptr) {
+            CaptureStorageError(storage_error, StorageStage::Open, errno);
+            close_http();
+            psa_hash_abort(&hash_op);
+            err_out = LangString_BOOK_WRITE_FAIL;
+            return false;
         }
 
         uint64_t total = offset;

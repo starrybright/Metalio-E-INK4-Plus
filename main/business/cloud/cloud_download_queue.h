@@ -65,6 +65,9 @@ public:
     /** @brief 获取已落盘任务数，包含待同步项 */
     size_t DownloadedCount() const;
 
+    /** @brief 是否仍有当前项或等待项（背景下載排空判定） */
+    bool HasPendingWork() const;
+
 private:
     std::vector<CloudDownloadEntry> entries_;
     std::vector<size_t> pending_;

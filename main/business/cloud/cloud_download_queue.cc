@@ -109,6 +109,10 @@ size_t CloudDownloadQueue::WaitingCount() const {
     }));
 }
 
+bool CloudDownloadQueue::HasPendingWork() const {
+    return current_ >= 0 || !pending_.empty();
+}
+
 size_t CloudDownloadQueue::DownloadedCount() const {
     return static_cast<size_t>(std::count_if(entries_.begin(), entries_.end(), [](const CloudDownloadEntry& entry) {
         return entry.saved;

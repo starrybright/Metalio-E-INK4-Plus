@@ -236,6 +236,10 @@ static void RefreshConvertRow(int index);
 static void UpdateDownloadButton(lv_obj_t* button, int index);
 static void ApplyConvertPollResult(CloudResourceRequest& result);
 static void MaybeScheduleConvertPoll();
+static bool HasBackgroundDownload();
+static bool PageVisible();
+static void DetachForBackgroundDownload();
+static void StopBackgroundTimer();
 
 static bool ItemMatchesTab(const CloudPushResource& item, int tab) {
     if (tab <= 0) {
@@ -353,6 +357,19 @@ static void RefreshTabUi() {
 static bool ScreenAlive() {
     // 仅认指针：Delete/离页会置空。工作线程禁止 lv_obj_is_valid（无锁会 LoadProhibited）
     return s_cloud.chrome.screen != nullptr;
+}
+
+static bool PageVisible() {
+    return s_cloud.chrome.screen != nullptr && lv_screen_active() == s_cloud.chrome.screen;
+}
+
+// Drive 下載（或落盤後回執）進行中、含完成未套用與衝突等待：
+// 離開傳輸頁時保留 items/佇列/request 背景繼續，再進入重新接上。
+// 清單拉取不算，下載完成且結果已套用後也不算（再進入走一般重新整理）。
+static bool HasBackgroundDownload() {
+    auto& st = s_cloud;
+    return st.data.mode == kCloudModeApp && st.downloads.Current() >= 0 && st.request &&
+           st.request->operation != CloudResourceOperation::Fetch;
 }
 
 static bool OpStillValid(uint32_t op_gen) {
@@ -543,7 +560,7 @@ static void RefreshFooterMode() {
 
 static void RefreshDownloadSummary() {
     auto& st = s_cloud;
-    if (!st.chrome.status_lbl || st.data.multi) {
+    if (!PageVisible() || !st.chrome.status_lbl || st.data.multi) {
         return;
     }
     char text[96] = {};
@@ -588,6 +605,9 @@ static lv_coord_t DownloadButtonWidth() {
 
 static void UpdateDownloadButton(lv_obj_t* button, int index) {
     auto& st = s_cloud;
+    if (button == nullptr || index < 0 || index >= static_cast<int>(st.data.items.size())) {
+        return;
+    }
     if (st.data.multi) {
         lv_obj_t* label = lv_obj_get_child(button, 0);
         const bool on = index >= 0 && index < static_cast<int>(st.data.selected.size()) &&
@@ -673,7 +693,7 @@ static void UpdateDownloadButton(lv_obj_t* button, int index) {
 
 static void RefreshDownloadRows() {
     auto& st = s_cloud;
-    if (st.chrome.list_body && !st.data.refresh_pending && !SyncBusy()) {
+    if (PageVisible() && st.chrome.list_body && !st.data.refresh_pending && !SyncBusy()) {
         const int begin = st.data.page * kCloudPageSize;
         const int end = std::min(begin + kCloudPageSize, static_cast<int>(st.data.filtered.size()));
         for (int i = begin; i < end; ++i) {
@@ -800,7 +820,7 @@ static lv_obj_t* CreateResourceRow(lv_obj_t* parent, const CloudPushResource& it
 
 static void RenderListPage() {
     auto& st = s_cloud;
-    if (st.chrome.list_body == nullptr) {
+    if (!PageVisible() || st.chrome.list_body == nullptr) {
         return;
     }
     RefreshDownloadSummary();
@@ -921,7 +941,7 @@ static void ShowSaveConflictDialog(int cloud_index) {
 
 static void CloseDialog() {
     auto& st = s_cloud;
-    if (st.dialogs.dialog_mask != nullptr && ScreenAlive()) {
+    if (st.dialogs.dialog_mask != nullptr && PageVisible()) {
         lv_obj_delete(st.dialogs.dialog_mask);
     }
     st.dialogs.dialog_mask = nullptr;
@@ -1100,8 +1120,9 @@ static void AbortDownloadJobFromUi() {
 
 static void StartNextCloudDownload() try {
     auto& state = s_cloud;
-    if (!ScreenAlive() || state.data.mode != kCloudModeApp || state.request || state.data.refresh_pending ||
-        SyncBusy() || CloudResourcesBusy()) {
+    // 不要求頁面可見：背景下載完成後由背景輪詢接續佇列下一項。
+    if (state.data.mode != kCloudModeApp || state.request || state.data.refresh_pending || SyncBusy() ||
+        CloudResourcesBusy()) {
         return;
     }
     const int index = state.downloads.StartNext();
@@ -1142,6 +1163,11 @@ static void StartResourceDownload(int index, CloudSaveChoice choice) try {
     }
     if (index < 0 || index >= static_cast<int>(state.data.items.size()) || SyncBusy() || state.data.refresh_pending) {
         return;
+    }
+    const auto entry_state = state.downloads.Entry(static_cast<size_t>(index)).state;
+    if (entry_state == CloudDownloadState::Downloading || entry_state == CloudDownloadState::Waiting ||
+        entry_state == CloudDownloadState::Cancelling) {
+        return;  // 已在佇列中，不重複啟動同一項
     }
     const auto convert_status =
         cloud_convert::ParseStatus(state.data.items[static_cast<size_t>(index)].status);
@@ -1220,6 +1246,12 @@ static void OnMultiDelete(lv_event_t* /*e*/) {
         if (!st.data.selected[i] || !LocalFileExists(st.data.items[i])) {
             continue;
         }
+        const auto entry_state = st.downloads.Entry(i).state;
+        if (entry_state == CloudDownloadState::Downloading || entry_state == CloudDownloadState::Waiting ||
+            entry_state == CloudDownloadState::Cancelling) {
+            failed = true;  // 下載中不刪本機檔，避免與落盤 commit 衝突
+            continue;
+        }
         std::string error;
         if (DeletePushResourceLocal(st.data.items[i], error)) {
             st.downloads.MarkRemoved(i);
@@ -1277,7 +1309,10 @@ static void Cloud_OnDownloadClicked(lv_event_t* e) {
     if (SyncBusy() || state.data.refresh_pending || state.dialogs.dialog_mask) {
         return;
     }
-    const auto status = state.downloads.Entry(index).state;
+    if (index < 0 || index >= static_cast<int>(state.data.items.size())) {
+        return;
+    }
+    const auto status = state.downloads.Entry(static_cast<size_t>(index)).state;
     if (status == CloudDownloadState::Converting) {
         const auto& item = state.data.items[static_cast<size_t>(index)];
         const int percent = cloud_convert::Percent(item.progress_done, item.progress_total);
@@ -1362,6 +1397,9 @@ static bool ShowBindingPanel();
 
 static void ScheduleUserCloudSync() {
     auto& st = s_cloud;
+    if (HasBackgroundDownload()) {
+        return;  // 下載中不重新整理清單，避免取消下載或打亂佇列對齊
+    }
 #if CONFIG_PRODUCT_GLOBAL
     // Drive 傳輸走自架代理，不依賴 CloudZao 綁定；綁定提示閘門不得擋下同步。
     if (ShowBindingPanel()) {
@@ -1497,7 +1535,7 @@ static void PollCloudTransferSession() {
     if (mode != kCloudModeApp) {
         return;
     }
-    if (!local.ok) {
+    if (!local.ok && !HasBackgroundDownload()) {
         ShowAppBody(false);
         const char* fail = local.info.fail != nullptr ? local.info.fail : LangString_CLOUD_NET_NOT_READY;
         SetRadioStatus(fail);
@@ -1508,7 +1546,7 @@ static void PollCloudTransferSession() {
         return;
     }
     ShowAppBody(true);
-    if (!st.data.fetch_done && !st.data.loading && !st.data.waiting_net) {
+    if (!HasBackgroundDownload() && !st.data.fetch_done && !st.data.loading && !st.data.waiting_net) {
         ScheduleUserCloudSync();
     } else {
         RenderListPage();
@@ -1663,6 +1701,10 @@ static void OnSyncClicked(lv_event_t* e) {
     }
     auto& st = s_cloud;
     if (st.data.refresh_pending || SyncBusy()) {
+        return;
+    }
+    if (HasBackgroundDownload()) {
+        ScreenShowToast(LangString_CLOUD_PLEASE_WAIT);
         return;
     }
     const int64_t now = esp_timer_get_time();
@@ -1950,9 +1992,69 @@ static void BuildCloudMainChrome(lv_obj_t* scr, lv_coord_t status_height) {
 }
 
 static UiPageLifecycle s_page;
+static lv_timer_t* s_background_timer = nullptr;
+
+static void StopBackgroundTimer() {
+    if (s_background_timer != nullptr) {
+        lv_timer_delete(s_background_timer);
+        s_background_timer = nullptr;
+    }
+}
+
+// 離開傳輸頁後在 UI 執行緒輪詢背景下載：完成套用結果並接續佇列
+// 下一項，排空後關閉傳輸會話。頁面可見時由 PollCloudPage 負責，
+// 這裡只在佇列排空後收掉計時器，不與頁面輪詢重複套用。
+static void BackgroundDownloadTick(lv_timer_t* /*timer*/) {
+    auto& state = s_cloud;
+    if (PageVisible()) {
+        if (!state.request && !state.downloads.HasPendingWork()) {
+            StopBackgroundTimer();
+        }
+        return;
+    }
+    if (state.request && state.request->completed.load(std::memory_order_acquire) &&
+        state.downloads.Current() >= 0) {
+        const auto request = std::move(state.request);
+        state.request_is_convert_poll = false;
+        ApplyCloudDownloadResult(*request);
+    }
+    if (!state.request) {
+        StartNextCloudDownload();
+    }
+    if (!state.request && !state.downloads.HasPendingWork()) {
+        ESP_LOGI(TAG, "operation=download stage=background result=drained");
+        StopBackgroundTimer();
+        CloudRadioAbandon();
+    }
+}
+
+static void EnsureBackgroundTimer() {
+    if (s_background_timer == nullptr) {
+        s_background_timer = lv_timer_create(BackgroundDownloadTick, 200, nullptr);
+        if (s_background_timer == nullptr) {
+            ESP_LOGW(TAG, "operation=download stage=background result=no_timer");
+        }
+    }
+}
+
+// 離開傳輸頁但下載繼續：保留 items/佇列/request 與 op_generation，
+// 只收掉頁面專屬狀態（多選、對話框、拉取旗標）。
+static void DetachForBackgroundDownload() {
+    auto& st = s_cloud;
+    st.data.multi = false;
+    std::fill(st.data.selected.begin(), st.data.selected.end(), 0);
+    st.data.loading = false;
+    st.data.waiting_net = false;
+    st.data.refresh_pending = false;
+    CloseDialog();
+    EnsureBackgroundTimer();
+    ESP_LOGI(TAG, "operation=download stage=background index=%d percent=%d", st.downloads.Current(),
+             st.request ? st.request->percent.load(std::memory_order_acquire) : -1);
+}
 
 static void CancelCloudRequest() {
     auto& state = s_cloud;
+    StopBackgroundTimer();
     state.downloads.Stop();
     CloudCancelResourceRequest(state.request);
     state.request.reset();
@@ -2009,6 +2111,10 @@ static void PollCloudPage() {
 
 static void InvalidateSession() {
     auto& st = s_cloud;
+    if (HasBackgroundDownload()) {
+        DetachForBackgroundDownload();
+        return;
+    }
     CancelCloudRequest();
     if (st.chrome.list_body) {
         lv_obj_clean(st.chrome.list_body);
@@ -2060,11 +2166,15 @@ static bool Cloud_OnVkKey(const char* key) {
         return true;
     }
     if (home) {
-        RequestStopTransfer();
+        if (HasBackgroundDownload()) {
+            DetachForBackgroundDownload();
+        } else {
+            RequestStopTransfer();
+        }
         ScreenNavigateBack();
         return true;
     }
-    // 等网/拉列表中仍可翻页看已有数据；离页再 StopTransfer
+    // 等网/拉列表中仍可翻页看已有数据；离页再 StopTransfer（下載中改背景繼續）
 
     if (std::strcmp(key, "vk_prev") == 0) {
         if (st.data.page > 0) {
@@ -2072,7 +2182,11 @@ static bool Cloud_OnVkKey(const char* key) {
             RequestCloudRender();
             return true;
         }
-        RequestStopTransfer();
+        if (HasBackgroundDownload()) {
+            DetachForBackgroundDownload();
+        } else {
+            RequestStopTransfer();
+        }
         ScreenLvAsync([](void*) {
             if (!ScreenAlive()) {
                 return;
@@ -2191,14 +2305,27 @@ static void Cloud_RebootAfterStorageError() {
 
 lv_obj_t* CloudScreen::Create() {
     auto& st = s_cloud;
-    InvalidateSession();
-    st.data.items.clear();
-    st.data.filtered.clear();
-
-    st.data.error.clear();
-    st.data.page = 0;
+    const bool resume_download = HasBackgroundDownload();
+    if (resume_download) {
+        // 背景下載進行中再進入：保留清單/佇列/request，停背景輪詢
+        // 改由頁面輪詢接手，進度以 request 當下值顯示。
+        StopBackgroundTimer();
+        st.data.multi = false;
+        std::fill(st.data.selected.begin(), st.data.selected.end(), 0);
+        st.painted_percent = st.request->percent.load(std::memory_order_acquire);
+        st.painted_stage = st.request->stage.load(std::memory_order_acquire);
+        st.download_painted_us = esp_timer_get_time();
+        ESP_LOGI(TAG, "operation=download stage=reattach index=%d percent=%d", st.downloads.Current(),
+                 st.painted_percent);
+    } else {
+        InvalidateSession();
+        st.data.items.clear();
+        st.data.filtered.clear();
+        st.data.error.clear();
+        st.data.page = 0;
+        st.data.fetch_done = false;
+    }
     st.data.mode = kCloudModeApp;
-    st.data.fetch_done = false;
     st.chrome.list_body = nullptr;
     st.chrome.footer = nullptr;
     st.chrome.sync_btn = nullptr;
