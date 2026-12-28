@@ -777,6 +777,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_SCREEN_BLACK_DEPTH_STRONG, "强", "Strong", "強") \
     X(SETTINGS_SCREEN_BLACK_DEPTH_HINT, "提高黑色深度可能影响屏幕寿命，并增加底色变化风险，建议优先使用默认档。", "Increasing black depth may affect display lifespan and cause background discoloration. Default is recommended.", "提高黑色深度可能影響螢幕壽命，並增加底色變化風險，建議優先使用預設等級。") \
     X(SETTINGS_VCOM_UNKNOWN, "未知", "Unknown", "未知") \
+    X(SETTINGS_MANUAL_VCOM_TITLE, "手动 VCOM", "Manual VCOM", "手動 VCOM") \
+    X(SETTINGS_MANUAL_VCOM_UNSET, "未设置", "Not set", "未設定") \
+    X(SETTINGS_MANUAL_VCOM_CLEAR, "清除手动值", "Clear manual value", "清除手動值") \
+    X(SETTINGS_MANUAL_VCOM_HINT, "无蓝牙校准记录时可用：以 50mV 步进调整并即时生效，保存在本机。手动值优先于黑色深度档位；过深可能影响屏幕寿命并使底色发灰。", "For panels without a Bluetooth calibration record: adjust in 50mV steps, applied immediately and stored on this device. Overrides black depth; too deep may affect lifespan and grey the background.", "無藍牙校準紀錄時可用：以 50mV 步進調整並即時生效，儲存在本機。手動值優先於黑色深度檔位；過深可能影響螢幕壽命並使底色發灰。") \
     X(SETTINGS_VCOM_WRITE_OK, "VCOM 写入成功", "VCOM saved", "VCOM 寫入成功") \
     X(SETTINGS_VCOM_READ_OK, "VCOM 读取成功", "VCOM read successfully", "VCOM 讀取成功") \
     X(SETTINGS_VCOM_WRITE_FAILED, "VCOM 写入失败，请检查蓝牙芯片", "VCOM write failed; check the Bluetooth chip", "VCOM 寫入失敗，請檢查藍牙晶片") \

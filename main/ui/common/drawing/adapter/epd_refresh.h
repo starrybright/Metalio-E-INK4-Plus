@@ -52,6 +52,15 @@ bool EpdSetVcomMv(int vcom_mv);
 /** @brief 获取显示线程当前采用的负毫伏值 */
 int EpdGetVcomMv();
 
+/** @brief 获取手動 VCOM 負毫伏值（存 ESP32 NVS），0 表示未設定 */
+int EpdGetManualVcomMv();
+
+/**
+ * @brief 設定手動 VCOM 負毫伏值並存入 NVS，0 表示清除。
+ * 優先序：藍牙晶片校準紀錄 > 手動值 > 黑色深度檔位；有校準紀錄時手動值不生效。
+ */
+bool EpdSetManualVcomMv(int vcom_mv);
+
 enum class EpdEffect : int {
     None,    // 无附加动画
     Page,    // 分步翻页

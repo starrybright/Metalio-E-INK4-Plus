@@ -35,6 +35,9 @@ struct SettingsFrontlightTabSettingsFrontlightUi {
     lv_obj_t* depth_row = nullptr;          // 无有效校准记录时的档位列表
     lv_obj_t* depths[3] = {};               // 黑色深度选项行
     lv_obj_t* depth_hint = nullptr;         // 非默认档位的风险提示
+    lv_obj_t* manual_group = nullptr;       // 手動 VCOM 區（無藍牙校準紀錄時顯示）
+    lv_obj_t* manual_value = nullptr;       // 手動值顯示
+    lv_obj_t* manual_clear = nullptr;       // 清除手動值列
     int depth_selected = -1;                // 已绘制档位，避免轮询时重复设置样式
     lv_timer_t* depth_timer = nullptr;      // 页面存活期间更新校准值
 };
@@ -74,7 +77,25 @@ static void RefreshDepth() {
     if (s_ui.depth_value && std::strcmp(lv_label_get_text(s_ui.depth_value), value) != 0) {
         lv_label_set_text(s_ui.depth_value, value);
     }
-    if (fallback) {
+    const int manual = EpdGetManualVcomMv();
+    if (s_ui.manual_group) {
+        lv_obj_set_flag(s_ui.manual_group, LV_OBJ_FLAG_HIDDEN, !fallback);
+        if (s_ui.manual_value) {
+            char text[48] = {};
+            if (manual) {
+                std::snprintf(text, sizeof(text), "%d mV", manual);
+            } else {
+                std::snprintf(text, sizeof(text), "%s", LangString_SETTINGS_MANUAL_VCOM_UNSET);
+            }
+            if (std::strcmp(lv_label_get_text(s_ui.manual_value), text) != 0) {
+                lv_label_set_text(s_ui.manual_value, text);
+            }
+        }
+        if (s_ui.manual_clear) {
+            lv_obj_set_flag(s_ui.manual_clear, LV_OBJ_FLAG_HIDDEN, manual == 0);
+        }
+    }
+    if (fallback && manual == 0) {
         lv_obj_clear_flag(s_ui.depth_row, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_ui.depth_row, LV_OBJ_FLAG_HIDDEN);
@@ -88,7 +109,7 @@ static void RefreshDepth() {
         }
         s_ui.depth_selected = depth;
     }
-    if (fallback && depth != 0) {
+    if (fallback && manual == 0 && depth != 0) {
         lv_obj_clear_flag(s_ui.depth_hint, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_ui.depth_hint, LV_OBJ_FLAG_HIDDEN);
@@ -101,6 +122,32 @@ static void OnDepthClicked(lv_event_t* event) {
     const auto depth = static_cast<EpdBlackDepth>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
     if (!EpdSetBlackDepth(depth) && !PanelVcomGetState().vcom_mv) {
         ESP_LOGE(TAG, "black depth change rejected level=%d", static_cast<int>(depth));
+    }
+    RefreshDepth();
+}
+static void OnManualVcomStep(lv_event_t* event) {
+    const auto code = lv_event_get_code(event);
+    if (code != LV_EVENT_PRESSED && code != LV_EVENT_LONG_PRESSED_REPEAT) {
+        return;
+    }
+    const int delta = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    int current = EpdGetManualVcomMv();
+    if (current == 0) {
+        current = EpdGetVcomMv();
+    }
+    if (current == 0) {
+        current = -1200;
+    }
+    const int next = std::clamp(current + delta, -2000, -1000);
+    if (!EpdSetManualVcomMv(next)) {
+        ESP_LOGE(TAG, "manual vcom change rejected mv=%d", next);
+    }
+    RefreshDepth();
+}
+
+static void OnManualVcomClear(lv_event_t*) {
+    if (!EpdSetManualVcomMv(0)) {
+        ESP_LOGE(TAG, "manual vcom clear rejected");
     }
     RefreshDepth();
 }
@@ -356,6 +403,59 @@ void SettingsDisplayTab_Build(lv_obj_t* page) {
         s_ui.depths[i] = SettingsCreateListRow(s_ui.depth_row, depth_names[i], "", OnDepthClicked, i, false);
     }
     lv_obj_add_flag(s_ui.depth_row, LV_OBJ_FLAG_HIDDEN);
+    s_ui.manual_group = SettingsCreateListGroup(depth_section);
+    auto* manual_row = SettingsCreateListRow(s_ui.manual_group, LangString_SETTINGS_MANUAL_VCOM_TITLE,
+                                             LangString_SETTINGS_MANUAL_VCOM_UNSET);
+    s_ui.manual_value = lv_obj_get_child(manual_row, 1);
+    auto* stepper = OptionRow(s_ui.manual_group);
+    lv_obj_set_flex_align(stepper, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    for (int delta : {-50, 50}) {
+        auto* step = lv_button_create(stepper);
+        auto* label = lv_label_create(step);
+        SettingsStyleBrightnessButton(step);
+        lv_obj_set_size(step, kSettingsRoundButtonSize, kSettingsRoundButtonSize);
+        lv_obj_set_style_radius(step, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_ext_click_area(step, UiSx(6));
+        lv_obj_clear_flag(step, LV_OBJ_FLAG_SCROLLABLE);
+        HapticAttachClick(step);
+        for (auto code : {LV_EVENT_PRESSED, LV_EVENT_LONG_PRESSED_REPEAT}) {
+            lv_obj_add_event_cb(step, OnManualVcomStep, code,
+                                reinterpret_cast<void*>(static_cast<intptr_t>(delta)));
+        }
+        lv_label_set_text(label, delta < 0 ? LangString_SETTINGS_FRONTLIGHT_BRIGHTNESS_DEC
+                                           : LangString_SETTINGS_FRONTLIGHT_BRIGHTNESS_INC);
+        lv_obj_center(label);
+        if (delta < 0) {
+            auto* strip = OptionRow(stepper);
+            lv_obj_set_width(strip, 0);
+            lv_obj_set_flex_grow(strip, 1);
+            lv_obj_set_height(strip, UiSy(36));
+            lv_obj_set_style_pad_column(strip, 0, 0);
+            for (uint32_t gray : {0xFFFFFFu, 0xAAAAAAu, 0x555555u, 0x000000u}) {
+                auto* block = lv_obj_create(strip);
+                lv_obj_remove_style_all(block);
+                lv_obj_set_height(block, lv_pct(100));
+                lv_obj_set_width(block, 0);
+                lv_obj_set_flex_grow(block, 1);
+                lv_obj_set_style_bg_color(block, lv_color_hex(gray), 0);
+                lv_obj_set_style_bg_opa(block, LV_OPA_COVER, 0);
+                lv_obj_set_style_border_width(block, 1, 0);
+                lv_obj_set_style_border_color(block, UiColorForeground(), 0);
+                lv_obj_clear_flag(block, LV_OBJ_FLAG_SCROLLABLE);
+                lv_obj_clear_flag(block, LV_OBJ_FLAG_CLICKABLE);
+            }
+        }
+    }
+    s_ui.manual_clear = SettingsCreateListRow(s_ui.manual_group, LangString_SETTINGS_MANUAL_VCOM_CLEAR, "",
+                                              OnManualVcomClear, 0, false);
+    auto* manual_hint = lv_label_create(s_ui.manual_group);
+    lv_label_set_text(manual_hint, LangString_SETTINGS_MANUAL_VCOM_HINT);
+    lv_obj_set_width(manual_hint, lv_pct(100));
+    lv_label_set_long_mode(manual_hint, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(manual_hint, UiFont(UiFontRole::Caption), 0);
+    lv_obj_set_style_text_color(manual_hint, UiColorForeground(), 0);
+    lv_obj_clear_flag(manual_hint, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_ui.manual_group, LV_OBJ_FLAG_HIDDEN);
     s_ui.depth_hint = lv_label_create(depth_section);
     lv_label_set_text(s_ui.depth_hint, LangString_SETTINGS_SCREEN_BLACK_DEPTH_HINT);
     lv_obj_set_width(s_ui.depth_hint, lv_pct(100));

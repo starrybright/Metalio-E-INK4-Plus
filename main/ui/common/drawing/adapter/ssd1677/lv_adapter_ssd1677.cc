@@ -3392,3 +3392,11 @@ EpdBlackDepth EpdGetBlackDepth() {
 bool EpdSetBlackDepth(EpdBlackDepth) {
     return false;
 }
+
+int EpdGetManualVcomMv() {
+    return 0;
+}
+
+bool EpdSetManualVcomMv(int) {
+    return false;
+}

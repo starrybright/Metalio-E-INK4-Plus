@@ -67,6 +67,8 @@ static std::atomic<int> black_depth{0};
 static std::atomic<bool> save_black_depth{false};
 static std::atomic<bool> black_depth_fallback{false};  // 开机读取失败后才启用旧档位
 static std::atomic<int> requested_vcom{0};             // 0 表示尚未取得有效校准值
+static std::atomic<int> manual_vcom{0};                // 手動值（NVS），0 表示未設定
+static std::atomic<bool> save_manual_vcom{false};
 static std::atomic<int> applied_vcom{0};
 static bool pending_full, pending_stream, pending_light, pending_reader_aa;
 static bool pending_details; // 由邮箱锁保护，切页提交覆盖旧页的补充内容
@@ -537,6 +539,10 @@ static int SelectedVcomMv() {
     if (calibrated) {
         return calibrated;
     }
+    const int manual = manual_vcom.load();
+    if (manual) {
+        return manual;
+    }
     if (black_depth_fallback.load()) {
         return -kBlackDepthMv[black_depth.load()];
     }
@@ -636,6 +642,12 @@ static void Worker(void*) {
             Settings settings("screen", true);
             if (!settings.SetInt("black_depth", depth) || !settings.Commit()) {
                 ESP_LOGE(TAG, "black depth save failed level=%d", depth);
+            }
+        }
+        if (save_manual_vcom.exchange(false)) {
+            Settings settings("screen", true);
+            if (!settings.SetInt("manual_vcom_mv", manual_vcom.load()) || !settings.Commit()) {
+                ESP_LOGE(TAG, "manual vcom save failed");
             }
         }
         const int selected_vcom = SelectedVcomMv();
@@ -936,6 +948,10 @@ bool EpdRefreshInit() {
                                 ? page_effect : static_cast<int>(EpdEffect::None));
         const int depth = settings.GetInt("black_depth", 0);
         black_depth.store(depth >= 0 && depth <= 2 ? depth : 0);
+        const int manual = settings.GetInt("manual_vcom_mv", 0);
+        manual_vcom.store(manual <= -EPD_VCOM_MIN_MV && manual >= -EPD_VCOM_MAX_MV && manual % 10 == 0
+                              ? manual
+                              : 0);
         ESP_LOGI(TAG, "refresh profile=%d", saved);
     }
     #if defined(CONFIG_IDF_TARGET_ESP32S31)
@@ -1223,6 +1239,22 @@ bool EpdSetVcomMv(int vcom_mv) {
         return false;
     }
     requested_vcom.store(vcom_mv);
+    xTaskNotifyGive(worker);
+    return true;
+}
+
+int EpdGetManualVcomMv() {
+    return manual_vcom.load();
+}
+
+bool EpdSetManualVcomMv(int vcom_mv) {
+    if (!worker || (vcom_mv != 0 &&
+                    (vcom_mv > -EPD_VCOM_MIN_MV || vcom_mv < -EPD_VCOM_MAX_MV || vcom_mv % 10))) {
+        return false;
+    }
+    if (manual_vcom.exchange(vcom_mv) != vcom_mv) {
+        save_manual_vcom.store(true);
+    }
     xTaskNotifyGive(worker);
     return true;
 }

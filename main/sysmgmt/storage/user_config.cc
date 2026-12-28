@@ -188,6 +188,7 @@ static const ConfigField kFields[] = {
     CFG_SCREEN("refresh_profile", BOARD_REFRESH_PROFILE_DEFAULT, 0, 2),
     CFG_SCREEN("page_effect", 0, 0, 3),
     CFG_SCREEN("black_depth", 0, 0, 2),
+    CFG_SCREEN("manual_vcom_mv", 0, -3000, 0),
     {"charger", "current_ma", ConfigKind::Integer, ConfigScope::Board, BOARD_CHARGE_CURRENT_DEFAULT_MA, 0, INT32_MAX},
 #else
     {"charge", "ichg_ma", ConfigKind::Integer, ConfigScope::Board, BOARD_CHARGE_CURRENT_DEFAULT_MA, 0, INT32_MAX},
