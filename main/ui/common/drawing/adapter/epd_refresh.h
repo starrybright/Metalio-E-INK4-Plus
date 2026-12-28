@@ -61,6 +61,21 @@ int EpdGetManualVcomMv();
  */
 bool EpdSetManualVcomMv(int vcom_mv);
 
+/** @brief 硬體 VCOM 量測（實驗）狀態快照，供界面輪詢。 */
+struct EpdVcomMeasureState {
+    int pmic;          // 0 未知、1 TPS65185、2 SY7636A
+    int measured_mv;   // 最近一次量測負毫伏，0 表示尚無結果
+    bool busy;         // 量測進行中
+    bool ok;           // 最近一次量測是否成功
+    uint32_t revision; // 每次量測完成遞增
+};
+
+/** @brief 請求顯示 worker 執行一次唯讀硬體量測（不套用、不存檔），忙碌時回傳 false。 */
+bool EpdRequestVcomMeasure();
+
+/** @brief 取得硬體量測狀態快照。 */
+EpdVcomMeasureState EpdGetVcomMeasureState();
+
 enum class EpdEffect : int {
     None,    // 无附加动画
     Page,    // 分步翻页

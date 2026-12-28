@@ -19,6 +19,19 @@ extern const EpdBoardDefinition epd_board_adapter;
 bool epd_board_adapter_pmic_ok(void);
 
 /**
+ * @brief 面板 PMIC 型號：0 未知、1 TPS65185、2 SY7636A（首次上電偵測後有效）
+ */
+int epd_board_adapter_pmic_type(void);
+
+/**
+ * @brief TPS65185 kickback 硬體量測（實驗，唯讀）：HiZ 後啟動 ACQ 讀回量測值，
+ *        結束還原 VCOM 暫存器，不套用、不存檔。呼叫前面板須已上電，
+ *        且只能在顯示 worker 執行緒呼叫。SY7636A 或量測逾時回傳 false。
+ * @param mv_out 成功時寫入負毫伏量測值
+ */
+bool epd_board_adapter_vcom_measure(int* mv_out);
+
+/**
  * @brief TCA9555 是否已探测并配置成功
  */
 bool epd_board_adapter_ioexp_ok(void);

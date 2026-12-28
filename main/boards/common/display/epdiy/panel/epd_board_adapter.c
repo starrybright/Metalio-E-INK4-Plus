@@ -308,6 +308,60 @@ bool epd_board_adapter_pmic_ok(void) {
     return s_pmic_ok;
 }
 
+int epd_board_adapter_pmic_type(void) {
+    // s_pmic_type 列舉順序即對外編碼：0 未知、1 TPS65185、2 SY7636A。
+    return (int)s_pmic_type;
+}
+
+bool epd_board_adapter_vcom_measure(int* mv_out) {
+    if (mv_out == NULL || s_pmic_type != EPD_PMIC_TPS65185 || !s_pmic_ok) {
+        return false;
+    }
+    // TPS65185 datasheet 8.3.7.1：VCOM2 bit7=HiZ、bit6=ACQ、bit5:4=AVG、bit0=VCOM[8]；
+    // INT1 bit1=ACQC。量測結果寫回 VCOM[8:0]，結束必須還原目前套用值。
+    const unsigned restore = (unsigned)vcom / 10;
+    uint8_t int1 = 0;
+    (void)tps_read_register_ex(s_ioexp_port, TPS_REG_INT1, &int1);  // 清除舊旗標
+    const uint8_t hiz = (uint8_t)(0x80 | 0x30 | (restore & 0x100) >> 8);  // HiZ + 8 次平均
+    bool ok = tps_write_register(s_ioexp_port, TPS_REG_VCOM2, hiz) == ESP_OK;
+    if (ok) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        ok = tps_write_register(s_ioexp_port, TPS_REG_VCOM2, (uint8_t)(hiz | 0x40)) == ESP_OK;
+    }
+    bool done = false;
+    const int64_t deadline = esp_timer_get_time() + 1000 * 1000;
+    while (ok && esp_timer_get_time() < deadline) {
+        if (tps_read_register_ex(s_ioexp_port, TPS_REG_INT1, &int1) == ESP_OK && (int1 & 0x02)) {
+            done = true;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    uint8_t vcom1 = 0, vcom2 = 0;
+    if (done) {
+        ok = tps_read_register_ex(s_ioexp_port, TPS_REG_VCOM1, &vcom1) == ESP_OK &&
+             tps_read_register_ex(s_ioexp_port, TPS_REG_VCOM2, &vcom2) == ESP_OK;
+    }
+    // 無論成功失敗都還原 VCOM 暫存器（先寫 VCOM2 清 HiZ/ACQ，再寫 VCOM1）。
+    esp_err_t err = tps_write_register(s_ioexp_port, TPS_REG_VCOM2, (uint8_t)((restore & 0x100) >> 8));
+    if (err == ESP_OK) {
+        err = tps_write_register(s_ioexp_port, TPS_REG_VCOM1, (uint8_t)(restore & 0xff));
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "vcom measure restore failed: %s", esp_err_to_name(err));
+        s_pmic_ok = false;
+        return false;
+    }
+    if (!done || !ok) {
+        ESP_LOGW(TAG, "vcom measure timeout/fail int1=0x%02X", int1);
+        return false;
+    }
+    const unsigned raw = ((unsigned)(vcom2 & 0x01) << 8) | vcom1;
+    *mv_out = -(int)(raw * 10);
+    ESP_LOGI(TAG, "vcom measure raw=%u mv=%d int1=0x%02X vcom2=0x%02X", raw, *mv_out, int1, vcom2);
+    return true;
+}
+
 bool epd_board_adapter_ioexp_ok(void) {
     return s_ioexp_ok;
 }

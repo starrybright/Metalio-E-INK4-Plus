@@ -38,6 +38,7 @@ struct SettingsFrontlightTabSettingsFrontlightUi {
     lv_obj_t* manual_group = nullptr;       // 手動 VCOM 區（無藍牙校準紀錄時顯示）
     lv_obj_t* manual_value = nullptr;       // 手動值顯示
     lv_obj_t* manual_clear = nullptr;       // 清除手動值列
+    lv_obj_t* measure_value = nullptr;      // 硬體量測結果顯示
     int depth_selected = -1;                // 已绘制档位，避免轮询时重复设置样式
     lv_timer_t* depth_timer = nullptr;      // 页面存活期间更新校准值
 };
@@ -94,6 +95,24 @@ static void RefreshDepth() {
         if (s_ui.manual_clear) {
             lv_obj_set_flag(s_ui.manual_clear, LV_OBJ_FLAG_HIDDEN, manual == 0);
         }
+        if (s_ui.measure_value) {
+            const auto measure = EpdGetVcomMeasureState();
+            char text[64] = {};
+            if (measure.busy) {
+                std::snprintf(text, sizeof(text), "%s", LangString_SETTINGS_VCOM_MEASURE_BUSY);
+            } else if (measure.revision == 0) {
+                std::snprintf(text, sizeof(text), "%s", LangString_SETTINGS_VCOM_MEASURE_TAP);
+            } else if (measure.ok) {
+                std::snprintf(text, sizeof(text), "%d mV", measure.measured_mv);
+            } else if (measure.pmic == 2) {
+                std::snprintf(text, sizeof(text), "%s", LangString_SETTINGS_VCOM_MEASURE_SY);
+            } else {
+                std::snprintf(text, sizeof(text), "%s", LangString_SETTINGS_VCOM_MEASURE_FAIL);
+            }
+            if (std::strcmp(lv_label_get_text(s_ui.measure_value), text) != 0) {
+                lv_label_set_text(s_ui.measure_value, text);
+            }
+        }
     }
     if (fallback && manual == 0) {
         lv_obj_clear_flag(s_ui.depth_row, LV_OBJ_FLAG_HIDDEN);
@@ -148,6 +167,13 @@ static void OnManualVcomStep(lv_event_t* event) {
 static void OnManualVcomClear(lv_event_t*) {
     if (!EpdSetManualVcomMv(0)) {
         ESP_LOGE(TAG, "manual vcom clear rejected");
+    }
+    RefreshDepth();
+}
+
+static void OnVcomMeasure(lv_event_t*) {
+    if (!EpdRequestVcomMeasure()) {
+        ESP_LOGW(TAG, "vcom measure request rejected (busy)");
     }
     RefreshDepth();
 }
@@ -448,6 +474,9 @@ void SettingsDisplayTab_Build(lv_obj_t* page) {
     }
     s_ui.manual_clear = SettingsCreateListRow(s_ui.manual_group, LangString_SETTINGS_MANUAL_VCOM_CLEAR, "",
                                               OnManualVcomClear, 0, false);
+    auto* measure_row = SettingsCreateListRow(s_ui.manual_group, LangString_SETTINGS_VCOM_MEASURE_TITLE,
+                                              LangString_SETTINGS_VCOM_MEASURE_TAP, OnVcomMeasure, 0, false);
+    s_ui.measure_value = lv_obj_get_child(measure_row, 1);
     auto* manual_hint = lv_label_create(s_ui.manual_group);
     lv_label_set_text(manual_hint, LangString_SETTINGS_MANUAL_VCOM_HINT);
     lv_obj_set_width(manual_hint, lv_pct(100));

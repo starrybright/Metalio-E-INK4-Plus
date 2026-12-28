@@ -69,6 +69,11 @@ static std::atomic<bool> black_depth_fallback{false};  // 开机读取失败后�
 static std::atomic<int> requested_vcom{0};             // 0 表示尚未取得有效校准值
 static std::atomic<int> manual_vcom{0};                // 手動值（NVS），0 表示未設定
 static std::atomic<bool> save_manual_vcom{false};
+static std::atomic<bool> measure_pending{false};  // 硬體 VCOM 量測請求（實驗）
+static std::atomic<bool> measure_busy{false};
+static std::atomic<bool> measure_ok{false};
+static std::atomic<int> measure_mv{0};
+static std::atomic<uint32_t> measure_revision{0};
 static std::atomic<int> applied_vcom{0};
 static bool pending_full, pending_stream, pending_light, pending_reader_aa;
 static bool pending_details; // 由邮箱锁保护，切页提交覆盖旧页的补充内容
@@ -664,6 +669,24 @@ static void Worker(void*) {
             profile_full = true;
             ESP_LOGI(TAG, "display vcom=%d mV", current_vcom);
         }
+        if (measure_pending.exchange(false)) {
+            // 硬體量測實驗：唯讀 ACQ，量完斷電由下一幀重新上電還原。
+            FlashCacheGuard panel_guard;
+            if (!panel_powered) {
+                epd_poweron();
+                panel_powered = true;
+            }
+            int measured = 0;
+            const bool ok = epd_board_adapter_vcom_measure(&measured);
+            epd_poweroff();
+            panel_powered = false;
+            measure_mv.store(ok ? measured : 0);
+            measure_ok.store(ok);
+            measure_revision.fetch_add(1);
+            measure_busy.store(false);
+            ESP_LOGI(TAG, "vcom measure ok=%d mv=%d pmic=%d", ok, measured,
+                     epd_board_adapter_pmic_type());
+        }
         // 退出测试时保留物理灰阶状态，由下一次推白或必要清屏更新基线。
         if (!test_active.load()) {
             pattern = -1;
@@ -1241,6 +1264,25 @@ bool EpdSetVcomMv(int vcom_mv) {
     requested_vcom.store(vcom_mv);
     xTaskNotifyGive(worker);
     return true;
+}
+
+bool EpdRequestVcomMeasure() {
+    if (!worker || measure_busy.exchange(true)) {
+        return false;
+    }
+    measure_pending.store(true);
+    xTaskNotifyGive(worker);
+    return true;
+}
+
+EpdVcomMeasureState EpdGetVcomMeasureState() {
+    EpdVcomMeasureState state{};
+    state.pmic = epd_board_adapter_pmic_type();
+    state.measured_mv = measure_mv.load();
+    state.busy = measure_busy.load();
+    state.ok = measure_ok.load();
+    state.revision = measure_revision.load();
+    return state;
 }
 
 int EpdGetManualVcomMv() {

@@ -781,6 +781,11 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_MANUAL_VCOM_UNSET, "未设置", "Not set", "未設定") \
     X(SETTINGS_MANUAL_VCOM_CLEAR, "清除手动值", "Clear manual value", "清除手動值") \
     X(SETTINGS_MANUAL_VCOM_HINT, "无蓝牙校准记录时可用：以 50mV 步进调整并即时生效，保存在本机。手动值优先于黑色深度档位；过深可能影响屏幕寿命并使底色发灰。", "For panels without a Bluetooth calibration record: adjust in 50mV steps, applied immediately and stored on this device. Overrides black depth; too deep may affect lifespan and grey the background.", "無藍牙校準紀錄時可用：以 50mV 步進調整並即時生效，儲存在本機。手動值優先於黑色深度檔位；過深可能影響螢幕壽命並使底色發灰。") \
+    X(SETTINGS_VCOM_MEASURE_TITLE, "硬件测量（实验）", "Hardware measure (experimental)", "硬體量測（實驗）") \
+    X(SETTINGS_VCOM_MEASURE_TAP, "点按测量", "Tap to measure", "點按量測") \
+    X(SETTINGS_VCOM_MEASURE_BUSY, "测量中…", "Measuring…", "量測中…") \
+    X(SETTINGS_VCOM_MEASURE_FAIL, "测量失败", "Measure failed", "量測失敗") \
+    X(SETTINGS_VCOM_MEASURE_SY, "SY7636A 不支持", "SY7636A unsupported", "SY7636A 不支援") \
     X(SETTINGS_VCOM_WRITE_OK, "VCOM 写入成功", "VCOM saved", "VCOM 寫入成功") \
     X(SETTINGS_VCOM_READ_OK, "VCOM 读取成功", "VCOM read successfully", "VCOM 讀取成功") \
     X(SETTINGS_VCOM_WRITE_FAILED, "VCOM 写入失败，请检查蓝牙芯片", "VCOM write failed; check the Bluetooth chip", "VCOM 寫入失敗，請檢查藍牙晶片") \

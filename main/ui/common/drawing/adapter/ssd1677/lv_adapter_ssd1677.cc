@@ -3400,3 +3400,11 @@ int EpdGetManualVcomMv() {
 bool EpdSetManualVcomMv(int) {
     return false;
 }
+
+bool EpdRequestVcomMeasure() {
+    return false;
+}
+
+EpdVcomMeasureState EpdGetVcomMeasureState() {
+    return {};
+}
