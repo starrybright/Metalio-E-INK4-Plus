@@ -290,9 +290,12 @@ bool BatteryGauge::ReadVoltageAndCurrentLocked(uint16_t& mv, int16_t& ma, int32_
 }
 
 void BatteryGauge::PublishLevel(bool charging, bool discharging) {
-    const bool show_charging = charging && displayed_soc_ < 100;
+    PublishLevel(displayed_soc_, charging && displayed_soc_ < 100, discharging);
+}
+
+void BatteryGauge::PublishLevel(int level, bool charging, bool discharging) {
     battery_snapshot_.store(
-        0x100u | static_cast<uint32_t>(displayed_soc_) | (show_charging ? 0x200u : 0) | (discharging ? 0x400u : 0),
+        0x100u | static_cast<uint32_t>(level) | (charging ? 0x200u : 0) | (discharging ? 0x400u : 0),
         std::memory_order_release);
 }
 

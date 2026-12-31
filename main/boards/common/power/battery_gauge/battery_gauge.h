@@ -102,6 +102,8 @@ private:
     #endif
     void ResetDisplay(int64_t sample_us = 0);
     void PublishLevel(bool charging, bool discharging);
+    // 粗估快照：只寫 snapshot、不設 displayed_soc_（配置後由芯片 SOC 直接接管）
+    void PublishLevel(int level, bool charging, bool discharging);
     bool SampleLevel(int32_t initial_mv = 0);
     bool ReadU16(uint8_t reg, uint16_t* out);
     bool InitializeGauge();

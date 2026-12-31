@@ -50,6 +50,12 @@ public:
     bool DecodeItemImageToL8(const char* href, int max_w, int max_h, RasterImage& out,
                              const std::atomic<bool>* abort, ImageDecodeError* error);
 
+    /** @brief 整頁問 AI：讀條目原始 bytes（不解碼）；max_bytes 為讀入上限 */
+    bool LoadItemBytes(const char* href, std::vector<uint8_t>& out, size_t max_bytes);
+
+    /** @brief 讀條目宣告解壓大小（整頁問 AI 讀前擋超大條目） */
+    bool GetItemUncompressedSize(const char* href, size_t* size);
+
 private:
     /** @brief 解压阅读顺序指定的 ZIP 条目并提供章节相对路径 */
     bool ReadChapter(int index, HtmlBlockParser& parser, const std::atomic<bool>* cancelled) override;

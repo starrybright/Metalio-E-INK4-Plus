@@ -599,6 +599,21 @@ bool EpubDocument::DecodeItemImageToL8(const char* href, int max_w, int max_h, R
     return DecodeZipEntryImageToL8(zip_, href, max_w, max_h, out, abort, error);
 }
 
+bool EpubDocument::LoadItemBytes(const char* href, std::vector<uint8_t>& out, size_t max_bytes) {
+    out.clear();
+    if (href == nullptr || href[0] == '\0') {
+        return false;
+    }
+    return zip_.ReadEntry(href, out, max_bytes);
+}
+
+bool EpubDocument::GetItemUncompressedSize(const char* href, size_t* size) {
+    if (href == nullptr || href[0] == '\0' || size == nullptr) {
+        return false;
+    }
+    return zip_.GetUncompressedSize(href, size);
+}
+
 bool EpubDocument::ReadChapter(int index, HtmlBlockParser& parser, const std::atomic<bool>* cancelled) {
     const auto& href = spine_[index];
     if (!zip_.OpenEntryStream(href.c_str())) {

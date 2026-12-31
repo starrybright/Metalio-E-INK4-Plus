@@ -54,7 +54,7 @@ typedef struct a2ui_img_job {
 struct A2uiBitmap {
     lv_image_dsc_t dsc{};
     uint8_t* blob = nullptr;       // A2L8 直接持有原包
-    std::vector<uint8_t> decoded;  // 其他格式接管解码结果
+    RasterImage::PixelBuffer decoded;  // 其他格式接管解码结果
 
     ~A2uiBitmap() {
         if (dsc.data) {

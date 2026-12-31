@@ -375,7 +375,6 @@ void ScreenPinyinInput::Refresh() {
     std::fill(std::begin(visible), std::end(visible), std::string_view{});
     if (!ready || !CompositionPending()) {
         lv_obj_add_flag(candidates, LV_OBJ_FLAG_HIDDEN);
-        Resize(0);
         changed_after_submit = EpdGetStats().submitted;
         return;
     }
