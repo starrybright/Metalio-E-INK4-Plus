@@ -31,7 +31,11 @@ bool AudioCodec::InputData(std::vector<int16_t>& data) {
     return false;
 }
 
-void AudioCodec::Start() {
+bool AudioCodec::Start(uint32_t playback_rate) {
+    if (playback_rate && playback_rate != static_cast<uint32_t>(output_sample_rate_)) {
+        ESP_LOGE(TAG, "unsupported playback rate=%u", unsigned(playback_rate));
+        return false;
+    }
     Settings settings("audio", false);
     int volume = settings.GetInt("output_volume", output_volume_.load());
     if (volume <= 0) {
@@ -51,6 +55,7 @@ void AudioCodec::Start() {
     EnableInput(true);
     EnableOutput(true);
     ESP_LOGI(TAG, "Audio codec started");
+    return true;
 }
 
 void AudioCodec::SetOutputVolume(int volume) {

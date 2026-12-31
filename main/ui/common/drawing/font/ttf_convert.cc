@@ -34,11 +34,13 @@ static constexpr int kStateRunning = 1;
 static constexpr int kStateDone = 2;
 static constexpr int kStateFailed = 3;
 static constexpr uint32_t kMaxCharsetSize = 50000;
+static constexpr size_t kRussianLetterCount = 66;
 static constexpr uint32_t kWorkerStack =
     48 * 1024;  // FreeType 栅格化栈深：LVGL 亦要求 ≥32KB；SPIRAM 任务栈用 48KB 留余量。
 static constexpr UBaseType_t kWorkerPrio = tskIDLE_PRIORITY + 2;
 static constexpr BaseType_t kWorkerCore = 0;
 static constexpr size_t kYieldEvery = 32;  // 每处理这么多码点让出 CPU，避免饿死 LVGL / 喂狗。
+static constexpr size_t kErrorTextBytes = 192; // 容纳三语错误提示的 UTF-8 字节
 static constexpr FT_Int32 kLoadFlags = FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL;
 
 static std::atomic<int> s_state{kStateIdle};
@@ -46,7 +48,7 @@ static std::atomic<bool> s_worker_active{false};
 static std::atomic<bool> s_cancel{false};
 static std::atomic<int> s_percent{0};
 static std::atomic<bool> s_io_failed{false};
-static char s_error[64] = "";
+static char s_error[kErrorTextBytes] = "";
 
 struct TtfConvertGlyphRec {
     uint32_t cp;
@@ -136,7 +138,7 @@ static bool LoadCharset(const char* template_ef_path, std::vector<uint32_t>* cps
         }
         cps->clear();
         try {
-            cps->reserve(count);
+            cps->reserve(count + kRussianLetterCount);
             for (const auto& range : ranges) {
                 for (uint32_t cp = range[0]; cp <= range[1]; ++cp) {
                     cps->push_back(cp);
@@ -179,7 +181,7 @@ static bool LoadCharset(const char* template_ef_path, std::vector<uint32_t>* cps
     // 模板乱序/重叠会产出查不到字的字体：直接判坏，不静默丢字。
     cps->clear();
     try {
-        cps->reserve(std::min<size_t>(h.glyph_count > 0 ? h.glyph_count : 4096, kMaxCharsetSize));
+        cps->reserve(std::min<size_t>(h.glyph_count > 0 ? h.glyph_count : 4096, kMaxCharsetSize) + kRussianLetterCount);
     } catch (...) {
         return false;
     }
@@ -513,6 +515,23 @@ static void RunWorker(TtfConvertJob* job) {
         release();
         return;
     }
+    // 旧阅读字集和 SD 模板可能缺少俄语字母。按区间补齐，保持字形索引有序且不重复。
+    constexpr uint32_t ranges[][2] = {{0x0401, 0x0401}, {0x0410, 0x044F}, {0x0451, 0x0451}};
+    try {
+        for (const auto& range : ranges) {
+            auto first = std::lower_bound(cps.begin(), cps.end(), range[0]);
+            auto last = std::upper_bound(first, cps.end(), range[1]);
+            const size_t count = range[1] - range[0] + 1;
+            first = cps.insert(first, count - (last - first), 0);
+            for (size_t i = 0; i < count; ++i) {
+                first[i] = range[0] + i;
+            }
+        }
+    } catch (...) {
+        Fail(LangString_BOOK_OUT_OF_MEMORY);
+        release();
+        return;
+    }
     ESP_LOGI(TAG, "charset glyphs=%u source=%s", static_cast<unsigned>(cps.size()),
              job->template_path.empty() ? "embedded" : "selected");
 
@@ -535,7 +554,7 @@ static void RunWorker(TtfConvertJob* job) {
 
     const uint32_t total = static_cast<uint32_t>(cps.size()) * static_cast<uint32_t>(job->size_count);
     uint32_t done = 0;
-    char fail_msg[64] = "";
+    char fail_msg[kErrorTextBytes] = "";
     bool failed = false;
 
     for (int si = 0; si < job->size_count; ++si) {

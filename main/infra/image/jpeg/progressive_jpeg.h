@@ -21,6 +21,8 @@ bool DecodeProgressiveJpeg(const uint8_t* data, size_t len, int max_w, int max_h
 
 /**
  * @brief 从借用文件解码渐进式 JPEG，大图使用有界条带及 SD 系数后备文件
+ * @param input_offset 图片在文件中的起始字节偏移，len 为图片数据长度
  */
 bool DecodeProgressiveJpegFile(FILE* input, size_t len, int max_w, int max_h, RasterImage& out,
-                               ImageDecodeCancelled cancelled, void* context, ImageDecodeError* error = nullptr, StorageError* storage_error = nullptr);
+                               ImageDecodeCancelled cancelled, void* context, ImageDecodeError* error = nullptr, StorageError* storage_error = nullptr,
+                               size_t input_offset = 0);

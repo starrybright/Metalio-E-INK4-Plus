@@ -26,9 +26,9 @@
 #include "book_cover_sidecar.h"
 #include "book_library.h"
 #include "ebook_document.h"
-#include "epub_document.h"
 #include "assets/lang_reader.h"
 #include "cbz_document.h"
+#include "html_document.h"
 #include "reader_image_budget.h"
 
 static constexpr const char* TAG = "BookCoverSidecar";
@@ -122,7 +122,7 @@ bool SaveBookCoverSidecar(const char* book_path) {
     }
 
     const BookFormat fmt = DetectFormatByPath(book_path);
-    if (fmt != BookFormat::kEbook && fmt != BookFormat::kEpub && fmt != BookFormat::kCbz) {
+    if (fmt != BookFormat::kEbook && fmt != BookFormat::kCbz && !IsChapterBookFormat(fmt)) {
         return false;
     }
 
@@ -183,18 +183,16 @@ bool SaveBookCoverSidecar(const char* book_path) {
         }
         return SaveBookCoverSidecarFromL8(book_path, l8);
     } else {
-        EpubDocument doc;
-        if (!doc.Open(book_path, false)) {
-            ESP_LOGW(TAG, "sidecar skipped reason=epub_open_failed");
+        auto doc = OpenChapterDocument(fmt, book_path, false);
+        if (!doc) {
+            ESP_LOGW(TAG, "sidecar skipped reason=chapter_open_failed");
             return false;
         }
-        const bool ok = doc.DecodeCoverImageToL8(kCoverSidecarTargetW, kCoverSidecarTargetH, l8);
-        doc.Close();
-        if (!ok || l8.empty()) {
+        if (!doc->DecodeCoverImageToL8(kCoverSidecarTargetW, kCoverSidecarTargetH, l8) || l8.empty()) {
             if constexpr (!kGrayCover) {
                 DeleteBookCoverSidecar(book_path);
             }
-            ESP_LOGW(TAG, "sidecar cover extraction failed format=epub");
+            ESP_LOGW(TAG, "sidecar cover extraction failed");
             return false;
         }
     }
@@ -260,39 +258,10 @@ void DeleteBookCoverSidecar(const char* book_path) {
     BookStandbyCoverInvalidateReady(book_path);
 }
 
-static bool CoverLoadCancelled(void* context) {
-    const auto* abort = static_cast<const std::atomic<bool>*>(context);
-    return abort && abort->load();
-}
-
 static bool LoadCoverFromDocument(BookInfo& info, int max_w, int max_h, RasterImage& auth_out, bool& unavailable,
                                    const std::atomic<bool>* abort) {
     unavailable = info.format == BookFormat::kTxt;
     auth_out.Reset();
-    if (info.format == BookFormat::kEpub) {
-        EpubDocument doc;
-        if (!doc.Open(info.path.c_str(), false) || (abort && abort->load())) {
-            return false;
-        }
-        if (!doc.Title().empty()) {
-            info.title = doc.Title();
-        }
-        if (!doc.Author().empty()) {
-            info.author = doc.Author();
-        }
-        if (doc.CoverHref().empty()) {
-            unavailable = true;
-            doc.Close();
-            return false;
-        }
-        const bool ok = doc.DecodeCoverImageToL8(max_w, max_h, auth_out, abort);
-        if (!ok) {
-            auth_out.Reset();
-        }
-        doc.Close();
-        return ok;
-    }
-
     if (info.format == BookFormat::kCbz) {
         CbzDocument doc;
         if (!doc.Open(info.path.c_str()) || (abort && abort->load())) {
@@ -332,7 +301,7 @@ static bool LoadCoverFromDocument(BookInfo& info, int max_w, int max_h, RasterIm
         const bool ok =
             doc.LoadCoverBytes(bytes) && !bytes.empty() && !(abort && abort->load()) &&
             DecodeImageToL8(bytes.data(), bytes.size(), max_w, max_h, auth_out,
-                            CoverLoadCancelled, const_cast<std::atomic<bool>*>(abort));
+                            ReaderImageCancelled, const_cast<std::atomic<bool>*>(abort));
         if (!ok) {
             auth_out.Reset();
         }
@@ -340,7 +309,28 @@ static bool LoadCoverFromDocument(BookInfo& info, int max_w, int max_h, RasterIm
         return ok;
     }
 
-    return false;
+    if (!IsChapterBookFormat(info.format)) {
+        return false;
+    }
+    auto doc = OpenChapterDocument(info.format, info.path.c_str(), false);
+    if (!doc || (abort && abort->load())) {
+        return false;
+    }
+    if (!doc->Title().empty()) {
+        info.title = doc->Title();
+    }
+    if (!doc->Author().empty()) {
+        info.author = doc->Author();
+    }
+    if (doc->CoverHref().empty()) {
+        unavailable = true;
+        return false;
+    }
+    const bool ok = doc->DecodeCoverImageToL8(max_w, max_h, auth_out, abort);
+    if (!ok) {
+        auth_out.Reset();
+    }
+    return ok;
 }
 
 static bool HasGrayPixels(const RasterImage& image) {
@@ -436,7 +426,7 @@ bool BookCoverLoader_LoadBookDetailCover(BookInfo& info, int max_w, int max_h, R
 
     // 文件解码中途失败时可能已分配部分像素，不能将其作为完整封面回退。
     const auto decode = [abort](const char* path, int width, int height, RasterImage& image) {
-        if (DecodeImageFileToL8(path, width, height, image, CoverLoadCancelled,
+        if (DecodeImageFileToL8(path, width, height, image, ReaderImageCancelled,
                                 const_cast<std::atomic<bool>*>(abort)) && !image.empty()) {
             return true;
         }
@@ -471,7 +461,7 @@ bool BookCoverLoader_LoadBookDetailCover(BookInfo& info, int max_w, int max_h, R
     // 旁路仅保存完整封面。提取失败或原书封面更小时，仍从已有旁路生成目标尺寸。
     RasterImage auth;
     bool unavailable = false;
-    // 我方 LoadCoverFromDocument 保留尺寸參數（待機封面需較大目標框）；
+    // LoadCoverFromDocument 保留尺寸參數（待機封面需較大目標框）；
     // 此處比照上游以旁路目標尺寸提取，且僅在原書封面較大時才取代旁路來源。
     const bool loaded =
         LoadCoverFromDocument(info, kCoverSidecarTargetW, kCoverSidecarTargetH, auth, unavailable, abort);
@@ -668,7 +658,7 @@ void BookStandbyCoverPrepareAsync(const char* book_path, BookFormat format, int 
     if (book_path == nullptr || book_path[0] == '\0' || target_w <= 0 || target_h <= 0) {
         return;
     }
-    if (format != BookFormat::kEpub && format != BookFormat::kEbook && format != BookFormat::kCbz) {
+    if (format != BookFormat::kEbook && format != BookFormat::kCbz && !IsChapterBookFormat(format)) {
         std::lock_guard<std::mutex> lock(s_standby_cover_mutex);
         s_standby_unavailable_path = book_path;
         if (s_standby_ready_path == book_path) {

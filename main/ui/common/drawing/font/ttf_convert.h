@@ -9,6 +9,7 @@
  * @brief 启动转换：按字集渲染 sizes_px 各档 2bpp，
  * 输出 {family}_{px}_2.ef 到 out_dir。family 取 TTF 文件名 stem。
  * template_ef_path 为空指针或空串时使用内置阅读字集，否则读取该 .ef 的字集。
+ * 两种字集均补充俄语字母，跳过源字体不支持的字形。
  * size_count 通常为 1（UI 默认 40px，可选 20–80）；最多 3。
  * 运行中重复调用返回 false。失败原因经 Error() 获取。
  */
@@ -21,7 +22,7 @@ int TtfConvertState();
 /** @brief 查询转换进度，0-100（按已渲染码点/总码点×档数） */
 int TtfConvertPercent();
 
-/** @brief 获取失败时的错误信息（静态缓冲，≤64B） */
+/** @brief 获取失败时的错误信息（静态缓冲） */
 const char* TtfConvertError();
 
 /** @brief 查询后台转换任务是否仍在运行或收尾。 */

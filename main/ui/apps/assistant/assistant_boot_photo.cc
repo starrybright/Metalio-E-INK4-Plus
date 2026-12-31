@@ -1,7 +1,5 @@
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <new>
 #include "business/conversation/conversation_presentation.h"
@@ -17,10 +15,9 @@
 #include "infra/image/image_decode.h"
 #include "ui/common/drawing/a2ui/a2ui_image.h"
 #include "ui/common/drawing/a2ui/a2ui_img_cache.h"
-#include "ui/common/runtime/haptic_feedback.h"
+#include "ui/common/drawing/adapter/lv_adapter_display.h"
 #include "ui/common/drawing/rendering/epd_content_policy.h"
-#include "ui/common/widgets/screen_text.h"
-#include "ui/common/drawing/ui_layout.h"
+#include "ui/common/widgets/screen_options.h"
 #include "assets/lang_config.h"
 #include "business/conversation/chat_cloud.h"
 #include "business/conversation/conversation_photo.h"
@@ -46,6 +43,7 @@ static ConversationPhotoRequest s_photo_request;
 static lv_obj_t* s_screen = nullptr;
 static lv_obj_t* s_tray = nullptr;
 static lv_obj_t* s_preview = nullptr;
+static std::shared_ptr<const lv_image_dsc_t> s_chat_image; // 正文重绘时保持预览中的像素有效
 static lv_obj_t* s_thumbnail = nullptr;
 
 static std::shared_ptr<ConversationPhoto> s_pending;
@@ -211,32 +209,60 @@ static bool PrepareHistoryCache(AssistantBootPhotoUploadJob& job) try {
     return false;
 }
 
-static lv_obj_t* Button(lv_obj_t* parent, const char* text, int width, lv_event_cb_t callback) {
-    auto* button = lv_button_create(parent);
-    lv_obj_remove_style_all(button);
-    lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(button, width, UiSy(52));
-    lv_obj_set_style_bg_color(button, UiColorBackground(), 0);
-    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(button, UiSx(8), 0);
-    lv_obj_set_style_border_color(button, UiColorForeground(), 0);
+static lv_obj_t* CloseIcon(lv_obj_t* parent, int size, lv_event_cb_t callback) {
+    auto* button = ScreenCreateOutlineButton(parent, nullptr, size, size, callback);
     lv_obj_set_style_border_width(button, 1, 0);
-    lv_obj_set_style_shadow_width(button, 0, 0);
-    lv_obj_set_style_pad_all(button, 0, 0);
-    lv_obj_set_style_text_color(button, UiColorForeground(), 0);
-    lv_obj_set_style_text_font(button, Assistant_UiFont(), 0);
-    Assistant_DisableScroll(button);
+    lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
     auto* label = lv_label_create(button);
-    lv_label_set_text(label, text);
-    if (std::strcmp(text, LV_SYMBOL_CLOSE) == 0) {
-        lv_obj_set_style_text_font(label, &font_awesome_30_1, 0);
-    } else {
-        lv_obj_add_event_cb(button, ScreenFitButtonLabelOnSize, LV_EVENT_SIZE_CHANGED, label);
-    }
+    lv_label_set_text(label, LV_SYMBOL_CLOSE);
+    lv_obj_set_style_text_font(label, &font_awesome_30_1, 0);
+    lv_obj_set_style_text_color(label, UiColorForeground(), 0);
     lv_obj_center(label);
-    HapticAttachClick(button);
-    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, nullptr);
     return button;
+}
+
+static void ClosePreview(lv_event_t*) {
+    AssistantPhoto_ClosePreview();
+}
+
+bool AssistantPhoto_OpenImageAt(const lv_point_t& point) try {
+    if (s_preview) {
+        return true;
+    }
+    s_chat_image = a2ui_image_pick(point);
+    if (!s_chat_image) {
+        return false;
+    }
+    s_preview = lv_obj_create(lv_layer_top());
+    s_window_modal.Bind(s_preview, [](void*) { AssistantPhoto_ClosePreview(); }, nullptr, UiModalPolicy::DismissibleOnPage);
+    lv_obj_remove_style_all(s_preview);
+    lv_obj_add_flag(s_preview, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_preview, LV_HOR_RES, LV_VER_RES - ScreenStatusBarHeight());
+    lv_obj_align(s_preview, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_bg_color(s_preview, UiColorBackground(), 0);
+    lv_obj_set_style_bg_opa(s_preview, LV_OPA_COVER, 0);
+    Assistant_DisableScroll(s_preview);
+    lv_obj_clear_flag(s_preview, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(s_preview, ClosePreview, LV_EVENT_CLICKED, nullptr);
+    auto* image = lv_image_create(s_preview);
+    lv_image_set_src(image, s_chat_image.get());
+    lv_obj_set_size(image, LV_HOR_RES, LV_VER_RES - ScreenStatusBarHeight());
+    lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CONTAIN);
+    EpdSetContentRole(image, EpdContentRole::AssistantImage);
+    lv_obj_center(image);
+    auto* close = CloseIcon(s_preview, UiSx(56), ClosePreview);
+    lv_obj_set_ext_click_area(close, UiSx(12));
+    lv_obj_align(close, LV_ALIGN_TOP_RIGHT, -UiSx(12), UiSx(12));
+    if (auto* display = LVAdapterDisplay::Instance()) {
+        display->RequestFullOnNextCommit();
+        lv_obj_invalidate(lv_screen_active());
+    }
+    return true;
+} catch (const std::bad_alloc&) {
+    AssistantPhoto_ClosePreview();
+    ESP_LOGE(TAG, "operation=image_preview stage=allocate");
+    ScreenShowToast(LangString_COMMON_MEMORY_RETRY);
+    return true;
 }
 
 static void OpenPreview(lv_event_t*) {
@@ -247,55 +273,7 @@ static void OpenPreview(lv_event_t*) {
         ScreenShowToast(LangString_ASSISTANT_PHOTO_BUSY);
         return;
     }
-    s_preview = lv_obj_create(lv_layer_top());
-    s_window_modal.Bind(s_preview, [](void*) { AssistantPhoto_ClosePreview(); });
-    lv_obj_remove_style_all(s_preview);
-    lv_obj_add_flag(s_preview, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(s_preview, LV_HOR_RES, LV_VER_RES - ScreenStatusBarHeight());
-    lv_obj_align(s_preview, LV_ALIGN_BOTTOM_MID, 0, 0);
-    lv_obj_set_style_bg_color(s_preview, UiColorBackground(), 0);
-    lv_obj_set_style_bg_opa(s_preview, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_preview, 0, 0);
-    lv_obj_set_style_radius(s_preview, 0, 0);
-    Assistant_DisableScroll(s_preview);
-    lv_obj_clear_flag(s_preview, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(
-        s_preview,
-        [](lv_event_t* event) {
-            if (lv_event_get_target(event) == s_preview) {
-                AssistantPhoto_ClosePreview();
-            }
-        },
-        LV_EVENT_CLICKED, nullptr);
-    const int max_w = std::max<int>(1, LV_HOR_RES - UiSx(64));
-    const int controls_h = std::max<int>(UiSy(88), Assistant_UiFont()->line_height + UiSy(36));
-    const int max_h = std::max<int>(1, (LV_VER_RES - ScreenStatusBarHeight()) * 3 / 4 - controls_h);
-    const auto image_size = UiLayoutFitImage(
-        {max_w, max_h}, {static_cast<int>(s_pending->image.width), static_cast<int>(s_pending->image.height)}, false);
-    const int image_w = image_size.width, image_h = image_size.height;
-    auto* window = lv_obj_create(s_preview);
-    lv_obj_remove_style_all(window);
-    lv_obj_add_flag(window, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(window, image_w + UiSx(24), image_h + controls_h);
-    lv_obj_center(window);
-    lv_obj_set_style_bg_color(window, UiColorBackground(), 0);
-    lv_obj_set_style_bg_opa(window, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(window, 2, 0);
-    lv_obj_set_style_border_color(window, UiColorForeground(), 0);
-    lv_obj_set_style_radius(window, UiSx(12), 0);
-    lv_obj_set_style_pad_all(window, 0, 0);
-    lv_obj_set_style_shadow_width(window, 0, 0);
-    Assistant_DisableScroll(window);
-    auto* image = lv_image_create(window);
-    lv_image_set_src(image, &s_pending->image.dsc);
-    lv_obj_set_size(image, image_w, image_h);
-    lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CONTAIN);
-    EpdSetContentRole(image, EpdContentRole::Photo);
-    lv_obj_align(image, LV_ALIGN_TOP_MID, 0, UiSy(12));
-    auto* close = Button(window, LangString_SETTINGS_TEST_WIFI_CLOSE, UiSx(112),
-                         [](lv_event_t*) { AssistantPhoto_ClosePreview(); });
-    lv_obj_set_style_text_font(close, Assistant_UiFont(), 0);
-    lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -UiSy(10));
+    ScreenShowPhotoPreview(s_preview, s_window_modal, s_pending->image.dsc, EpdContentRole::Photo);
 }
 
 static void ApplyCapture(void* argument) {
@@ -433,7 +411,7 @@ void AssistantPhoto_Create(lv_obj_t* screen) {
     s_thumbnail = lv_image_create(s_tray);
     lv_obj_center(s_thumbnail);
     lv_obj_add_event_cb(s_tray, OpenPreview, LV_EVENT_CLICKED, nullptr);
-    auto* remove = Button(s_tray, LV_SYMBOL_CLOSE, UiSx(40), [](lv_event_t*) {
+    auto* remove = CloseIcon(s_tray, UiSx(40), [](lv_event_t*) {
         if (s_operation.load() != ConversationPhotoOperation::Idle || s_preview || ConversationPresentation::IsPttHeld()) {
             ScreenShowToast(LangString_ASSISTANT_PHOTO_BUSY);
             return;
@@ -443,8 +421,6 @@ void AssistantPhoto_Create(lv_obj_t* screen) {
         lv_obj_add_flag(s_tray, LV_OBJ_FLAG_HIDDEN);
         Assistant_UpdatePhotoAction();
     });
-    lv_obj_set_height(remove, UiSx(40));
-    lv_obj_set_style_radius(remove, LV_RADIUS_CIRCLE, 0);
     lv_obj_align(remove, LV_ALIGN_TOP_RIGHT, -UiSx(4), UiSy(4));
 }
 
@@ -468,12 +444,13 @@ void AssistantPhoto_Suspend() {
     AssistantPhoto_ClosePreview();
 }
 
-bool AssistantPhoto_ClosePreview() {
-    if (!s_preview) {
+bool AssistantPhoto_ClosePreview(bool chat_only) {
+    if (!s_preview || (chat_only && !s_chat_image)) {
         return false;
     }
     lv_obj_delete(s_preview);
     s_preview = nullptr;
+    s_chat_image.reset();
     return true;
 }
 

@@ -8,7 +8,7 @@ struct WeatherUiView {
     bool valid = false; // 天气快照是否有效
     bool has_temp = false; // 是否包含温度
     int temp = 0; // 摄氏温度
-    char text[32] = {}; // 当前语言的天气文案
+    char text[64] = {}; // 当前语言的天气文案，包含 UTF-8 终止符
     char icon_code[8] = {}; // 天气图标编码
     char lunar[24] = {}; // 农历日期
 };

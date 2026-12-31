@@ -5,6 +5,7 @@ void ScreenShowSimToast(const char* format, int slot);
 #include <cstddef>
 #include <functional>
 #include "lvgl.h"
+#include "ui/common/drawing/rendering/epd_content_policy.h"
 #include "ui/common/drawing/ui_theme.h"
 #include "ui/common/runtime/modal.h"
 
@@ -60,6 +61,9 @@ void ScreenApplyDotBackdrop(lv_obj_t* obj);
 
 /** @brief 应用公共弹窗卡片样式并限制可视高度；溢出时纵向滚动，padding 为卡片内边距 */
 void ScreenStyleDialogCard(lv_obj_t* card, lv_coord_t padding);
+
+/** @brief 预览照片或书籍插图，关闭时清空 layer。调用方须保持图源和窗口状态有效。 */
+void ScreenShowPhotoPreview(lv_obj_t*& layer, UiModal& modal, const lv_image_dsc_t& source, EpdContentRole role);
 
 struct ScreenDialogAction {
     const char* text; // 按钮文案

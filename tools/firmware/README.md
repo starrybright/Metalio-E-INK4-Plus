@@ -6,6 +6,16 @@ This directory owns firmware builds, merging, resource conversion and release to
 
 ## Multi-board builds
 
+Run this command to build the domestic and international variants of every registered board in sequence.
+
+```sh
+python tools/firmware/build_board.py
+```
+
+The script reads boards from `main/Kconfig.projbuild` and matches them to board directories. [New boards](../../docs/hardware-adaptation.md#adding-a-board) are included automatically after integration. Each profile reuses its own `build/<profile>/` directory. If a build fails, the script continues with the remaining profiles, lists failures at the end and exits with a nonzero status.
+
+Specify one profile to build or retry it individually.
+
 ```sh
 python tools/firmware/build_board.py 470
 python tools/firmware/build_board.py 397

@@ -8,12 +8,6 @@ void Network_OnSavedSetDefault(lv_event_t* e);
 /** @brief 重建附近 WiFi 列表当前页 */
 void Network_RebuildNearbyPage();
 
-/** @brief 设置状态栏文案（须在 LVGL 任务） */
-void Network_SetStatus(const char* text);
-
-/** @brief 异步设置状态栏文案（lv_async 载荷） */
-void Network_AsyncSetStatus(void* p);
-
 /** @brief 重建已保存列表当前页 */
 void Network_RebuildSavedPage();
 
@@ -47,9 +41,6 @@ void Network_OnSavedTab(lv_event_t* e);
 /** @brief 已保存行删除按钮 */
 void Network_OnSavedBtnDelete(lv_event_t* e);
 
-/** @brief 投递状态文案到 UI 任务 */
-void Network_PostStatus(const char* text);
-
 /** @brief 附近列表项点击（连接或弹密码） */
 void Network_OnNearbyItemClicked(lv_event_t* e);
 
@@ -58,6 +49,3 @@ void Network_OnClearSaved(lv_event_t* e);
 
 /** @brief 投递重建列表到 UI 任务 */
 void Network_PostRebuildList();
-
-/** @brief 点击刷新：发起扫描 */
-void Network_OnScanClicked(lv_event_t* e);

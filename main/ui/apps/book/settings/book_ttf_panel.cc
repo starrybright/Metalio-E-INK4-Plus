@@ -608,9 +608,8 @@ void TtfRebuildContent() {
             break;
         }
         case BookUiState::TtfMode::kResult: {
-            char buf[96];
-            std::snprintf(buf, sizeof(buf), LangString_TTF_FAILED_FMT, TtfConvertError());
-            st.ttf.ttf_msg_lbl = MakeTtfTip(content, buf);
+            st.ttf.ttf_msg_lbl = MakeTtfTip(content, "");
+            lv_label_set_text_fmt(st.ttf.ttf_msg_lbl, LangString_TTF_FAILED_FMT, TtfConvertError());
             lv_obj_t* btns = lv_obj_create(content);
             lv_obj_remove_style_all(btns);
             lv_obj_set_width(btns, lv_pct(100));

@@ -1,27 +1,13 @@
 #include <atomic>
-#include <cctype>
 #include <cstring>
 #include "book_library.h"
 #include "boards/common/storage/sd_access.h"
+#include "epub_document.h"
+#include "fb2_document.h"
 #include "list_thumbnail_cache.h"
+#include "mobi_document.h"
 
 static std::atomic<uint32_t> s_revision{0};
-
-static std::string ToLowerExt(const char* name) {
-    std::string s;
-    if (name == nullptr) {
-        return s;
-    }
-    const char* dot = std::strrchr(name, '.');
-    if (dot == nullptr) {
-        return s;
-    }
-    s = dot;
-    for (char& c : s) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return s;
-}
 
 void InvalidateBookLibraryCache() {
     ++s_revision;
@@ -30,25 +16,6 @@ void InvalidateBookLibraryCache() {
 
 uint32_t BookLibraryRevision() {
     return s_revision.load() + SdAccessMountGeneration();
-}
-
-BookFormat DetectFormatByPath(const char* path) {
-    const std::string ext = ToLowerExt(path);
-    if (ext == ".txt") {
-        return BookFormat::kTxt;
-    }
-    // .epub 正常；无 LFN 时 8.3 会把扩展名截成 .epu，一并认作 EPUB
-    if (ext == ".epub" || ext == ".epu") {
-        return BookFormat::kEpub;
-    }
-    // .ebook；8.3 可能截成 .ebo
-    if (ext == ".ebook" || ext == ".ebo") {
-        return BookFormat::kEbook;
-    }
-    if (ext == ".cbz") {
-        return BookFormat::kCbz;
-    }
-    return BookFormat::kUnknown;
 }
 
 std::string TitleFromPath(const char* path) {
@@ -63,4 +30,36 @@ std::string TitleFromPath(const char* path) {
         title = title.substr(0, dot);
     }
     return title;
+}
+
+std::unique_ptr<ChapterDocument> OpenChapterDocument(BookFormat format, const char* path, bool load_toc,
+                                                     BookReadError* error, const std::function<bool()>& interrupted) {
+    std::unique_ptr<ChapterDocument> doc;
+    bool opened = false;
+    if (format == BookFormat::kFb2) {
+        auto fb2 = std::make_unique<Fb2Document>();
+        opened = fb2->Open(path, load_toc, interrupted);
+        doc = std::move(fb2);
+    } else {
+        std::unique_ptr<HtmlDocument> html;
+        if (format == BookFormat::kMobi) {
+            html = std::make_unique<MobiDocument>();
+        } else if (format == BookFormat::kEpub) {
+            html = std::make_unique<EpubDocument>();
+        } else {
+            if (error) {
+                *error = BookReadError::kUnsupported;
+            }
+            return nullptr;
+        }
+        opened = html->Open(path, load_toc);
+        doc = std::move(html);
+    }
+    if (!opened) {
+        if (error) {
+            *error = doc->Error();
+        }
+        return nullptr;
+    }
+    return doc;
 }

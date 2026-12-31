@@ -13,6 +13,7 @@ constexpr size_t kJpegDecodeBudget = 8 * 1024 * 1024;  // 解码工作区与结�
 struct JpegDecodeContext {
     const uint8_t* data = nullptr;                     // 借用内存输入，与 input 二选一
     FILE* input = nullptr;                             // 借用文件输入，不接管关闭
+    size_t input_offset = 0;                           // JPEG 在容器文件内的起始位置
     size_t input_size = 0;                             // 输入字节数，已检查文件偏移范围
     int max_width = 0;                                 // 输出宽度上限
     int max_height = 0;                                // 输出高度上限
@@ -67,4 +68,5 @@ bool JpegDecodePagedProgressive(JpegDecodeContext& context);
 /** @brief 在现有 L8 容器中生成有界解码结果，失败时释放工作资源 */
 bool JpegDecodeProgressiveFallback(const uint8_t* data, FILE* input, size_t size, int max_w, int max_h,
                                    RasterImage& out, ImageDecodeCancelled cancelled, void* user,
-                                   ImageDecodeError* error, StorageError* storage_error = nullptr);
+                                   ImageDecodeError* error, StorageError* storage_error = nullptr,
+                                   size_t input_offset = 0);

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -28,6 +29,10 @@
 #include "sysmgmt/tasks/task_executor.h"
 
 static constexpr const char* TAG = "BluetoothControl";
+static constexpr int64_t kUpgradeStallUs = 60 * 1000000LL; // 进度长时间不变时解除输入锁定
+static constexpr int64_t kUpgradeDoneUs = 3 * 1000000LL; // 100% 显示时长
+enum class BtActivity { Idle, Command, Standby };
+
 static std::atomic<BtMode> s_mode{BtMode::kMode1};
 // 已下发但尚未收到 SET MODE 确认的模式；离页后迟到确认仍须接收并更新状态，
 // 不能只靠命令结束后的 3 秒接收窗口。确认与请求一致时清除，新命令覆盖旧请求。
@@ -37,7 +42,9 @@ static uint32_t s_connect_generation = 0;   // 连接尝试代次，期限定时
 static int64_t s_late_connect_until_us = 0; // 期限到期后仍接受迟到 CONNECT SUCCESS 的宽限截止
 static esp_timer_handle_t s_connect_timer = nullptr;
 static std::atomic<uint32_t> s_connect_timer_generation{0};
-static std::atomic<bool> s_busy{false};
+// 上游活动状态机取代我方 s_busy：Idle 可下命令、Command 执行中、
+// Standby 待机暂停（命令一律拒收，Resume 後回 Idle 喚回）。
+static std::atomic<BtActivity> s_activity{BtActivity::Idle};
 static std::atomic<bool> s_view_active{false};
 static bool s_sco_up = false;
 static uint32_t s_voice_clients = 0;  // 希望使用耳机麦克风的客户端位掩码（期望状态，非实际 SCO）
@@ -57,6 +64,9 @@ static std::string s_rx_buffer;
 static bool s_rx_overflow_reported = false;
 static BtDevice s_target;
 static bool audio_power_held = false;
+static int64_t s_upgrade_until_us = 0;
+static bool s_upgrade = false; // 模式 3 用于手机升级，沿用该模式的音频电源需求
+static bool s_leave_pending = false; // 命令执行期间离页，由当前任务收尾
 
 static void SetStatusLocked(const char* text) {
     std::snprintf(s_snapshot.status, sizeof(s_snapshot.status), "%s", text ? text : "");
@@ -70,7 +80,7 @@ static void SetStatus(const char* text) {
 }
 
 static void SetAudioPowerLocked(bool enabled) {
-    if (audio_power_held == enabled) {
+    if (audio_power_held == enabled || (enabled && s_activity == BtActivity::Standby)) {
         return;
     }
     if (enabled) {
@@ -79,6 +89,23 @@ static void SetAudioPowerLocked(bool enabled) {
         PowerPolicy::GetInstance().Release(PowerNeed::BtAudio);
     }
     audio_power_held = enabled;
+}
+
+static bool UpgradeInProgressLocked() {
+    return s_upgrade_until_us && s_snapshot.upgrade_percent < 100;
+}
+
+static void ClearUpgradeProgressLocked() {
+    s_upgrade_until_us = 0;
+    s_snapshot.upgrade_percent = -1;
+}
+
+static void SetUpgradeLocked(bool enabled) {
+    if (s_upgrade != enabled) {
+        s_upgrade = enabled;
+        ClearUpgradeProgressLocked();
+        ++s_snapshot.revision;
+    }
 }
 
 static void ResetLinkLocked() {
@@ -118,12 +145,32 @@ static void ScheduleVoiceReconcileLocked() {
     }
 }
 
-void BluetoothLeaveControlPage() {
-    s_view_active.store(false);
-    // 离页时先结清已到期的连接期限，不等下次进页轮询才发现。
+// 上游待機暫停：共享 GPIO 串口時，升級中／語音持有／功放需求（模式 3 除外）
+// 或命令執行中一律拒絕待機；暫停只切活動狀態與功放需求，不動模式與鏈路，
+// Resume 回 Idle 後命令與 SCO 對帳即可喚回。
+bool BluetoothPauseForStandby() {
+    if (!BluetoothAudio_SharesGpioUart()) {
+        return true;
+    }
     std::lock_guard<std::mutex> lock(s_mutex);
-    if (s_snapshot.connection == ConnState::kConnecting && esp_timer_get_time() >= s_connect_deadline_us) {
-        ExpireConnectLocked(esp_timer_get_time());
+    BtActivity idle = BtActivity::Idle;
+    if (s_upgrade || s_voice_clients || (audio_power_held && s_mode != BtMode::kMode3) ||
+        !s_activity.compare_exchange_strong(idle, BtActivity::Standby)) {
+        return false;
+    }
+    SetAudioPowerLocked(false);
+    return true;
+}
+
+void BluetoothResumeAfterStandby() {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    BtActivity paused = BtActivity::Standby;
+    if (s_activity.compare_exchange_strong(paused, BtActivity::Idle)) {
+        SetAudioPowerLocked(s_mode == BtMode::kMode3);
+        // 待機期間擱置的 SCO 期望/實際不一致，喚回後補對帳。
+        if ((s_voice_clients != 0) != s_sco_up) {
+            ScheduleVoiceReconcileLocked();
+        }
     }
 }
 
@@ -209,70 +256,84 @@ static bool Send(const char* command, const char* stage) {
     return false;
 }
 
-static bool ApplyMode(BtMode mode) {
-    auto& uart = SimpleUart::getInstance();
-    std::lock_guard<std::recursive_timed_mutex> transaction(uart.commandMutex());
-    const char* before = nullptr;
-    const char* command = nullptr;
-    const char* status = nullptr;
+static const char* ModeStatus(BtMode mode, bool confirmed) {
     switch (mode) {
-        case BtMode::kMode1:
-            before = "AT+RX=2\r\n";
-            command = "AT+MODE=1\r\n";
-            status = LangString_BT_SWITCH_MODE1;
-            break;
-        case BtMode::kMode2:
-            before = "AT+TX=1\r\n";
-            command = "AT+MODE=2\r\n";
-            status = LangString_BT_SWITCH_MODE2;
-            break;
-        case BtMode::kMode3:
-            before = "AT+RX=1\r\n";
-            command = "AT+MODE=3\r\n";
-            status = LangString_BT_SWITCH_MODE3;
-            break;
-        case BtMode::kMode5:
-            command = "AT+MODE=5\r\n";
-            status = LangString_BT_SWITCH_MODE5;
-            break;
-        default:
-            return false;
+        case BtMode::kMode1: return confirmed ? LangString_BT_MODE1_SET : LangString_BT_SWITCH_MODE1;
+        case BtMode::kMode2: return confirmed ? LangString_BT_MODE2_SET : LangString_BT_SWITCH_MODE2;
+        case BtMode::kMode3: return confirmed ? LangString_BT_MODE3_SET : LangString_BT_SWITCH_MODE3;
+        case BtMode::kMode5: return confirmed ? LangString_BT_MODE5_SET : LangString_BT_SWITCH_MODE5;
+        default: return nullptr;
     }
-    if (mode == BtMode::kMode3) {
+}
+
+static void ApplyMode(BtMode mode, bool leaving = false) {
+    const bool upgrade = mode == BtMode::kUpgrade;
+    const auto target = upgrade ? BtMode::kMode3 : mode;
+    bool wait_ack;
+    {
         std::lock_guard<std::mutex> lock(s_mutex);
-        SetAudioPowerLocked(true);
+        if (!leaving && UpgradeInProgressLocked()) {
+            SetStatusLocked(LangString_BT_BUSY);
+            return;
+        }
+        wait_ack = upgrade || s_upgrade;
+        if (target == BtMode::kMode3) {
+            // 升级和接收共用模式 3，已确认时只切换用途。
+            SetUpgradeLocked(upgrade);
+            if (wait_ack && s_mode == target) {
+                return;
+            }
+            SetAudioPowerLocked(true);
+        }
+        if (!upgrade) {
+            SetStatusLocked(ModeStatus(mode, false));
+        }
     }
-    SetStatus(status);
-    const bool sent = !before || Send(before, "prepare_mode");
-    if (sent && before) {
-        vTaskDelay(pdMS_TO_TICKS(700));
+    // 确认可能在离页且命令接收窗口结束后才到，先保留待确认状态持续接收；
+    // wait_ack 路径确认可能在 SendMode 內即到達，ConfirmModeLocked 會清除。
+    s_pending_mode.store(target);
+    const auto err = BluetoothAudio_SendMode(static_cast<unsigned>(target), wait_ack);
+    if (err == ESP_OK) {
+        return;
     }
-    if (sent && Send(command, "set_mode")) {
-        // 确认可能在离页且命令接收窗口结束后才到，保留待确认状态持续接收。
-        s_pending_mode.store(mode);
-        return true;
+    // 逾時代表命令已下發、確認可能遲到，保留待確認；硬失敗才清除。
+    if (err != ESP_ERR_TIMEOUT && s_pending_mode.load() == target) {
+        s_pending_mode.store(BtMode::kNone);
     }
+    ESP_LOGW(TAG, "operation=set_mode mode=%u code=%d", unsigned(target), int(err));
     std::lock_guard<std::mutex> lock(s_mutex);
+    SetStatusLocked(err == ESP_ERR_INVALID_STATE ? LangString_BT_UART_NOT_INIT : LangString_BT_COMMAND_FAILED);
+    if (upgrade || leaving) {
+        SetUpgradeLocked(false);
+    }
     SetAudioPowerLocked(s_mode == BtMode::kMode3 || s_voice_clients != 0);
-    return false;
 }
 
 template <typename Command>
 static bool SubmitCommand(Command command, TaskDomain domain = TaskDomain::Network) try {
-    if (s_busy.exchange(true, std::memory_order_acq_rel)) {
-        SetStatus(LangString_BT_BUSY);
+    BtActivity idle = BtActivity::Idle;
+    if (!s_activity.compare_exchange_strong(idle, BtActivity::Command)) {
+        if (idle == BtActivity::Command) {
+            SetStatus(LangString_BT_BUSY);
+        }
         return false;
     }
     if (TaskExecutor::Schedule([command = std::move(command)] {
+        PowerNeedHold hold(PowerNeed::StandbyInhibit);
         struct BusyGuard {
             ~BusyGuard() {
+                std::unique_lock<std::mutex> lock(s_mutex);
+                if (s_leave_pending && s_upgrade) {
+                    lock.unlock();
+                    ApplyMode(BtMode::kMode1, true);
+                    lock.lock();
+                }
+                s_leave_pending = false;
                 s_receive_until_us.store(esp_timer_get_time() + 3000000);
-                s_busy.store(false, std::memory_order_release);
-                std::lock_guard<std::mutex> lock(s_mutex);
+                s_activity.store(BtActivity::Idle, std::memory_order_release);
                 ++s_snapshot.revision;
             }
         } guard;
-        PowerNeedHold hold(PowerNeed::StandbyInhibit);
         try {
             command();
         } catch (const std::bad_alloc&) {
@@ -282,15 +343,35 @@ static bool SubmitCommand(Command command, TaskDomain domain = TaskDomain::Netwo
     }, domain)) {
         return true;
     }
-    s_busy.store(false, std::memory_order_release);
+    s_activity.store(BtActivity::Idle, std::memory_order_release);
     SetStatus(LangString_COMMON_MEMORY_RETRY);
     ESP_LOGW(TAG, "operation=command stage=submit result=rejected");
     return false;
 } catch (const std::bad_alloc&) {
-    s_busy.store(false, std::memory_order_release);
+    s_activity.store(BtActivity::Idle, std::memory_order_release);
     SetStatus(LangString_COMMON_MEMORY_RETRY);
     ESP_LOGE(TAG, "operation=command stage=submit result=no_memory");
     return false;
+}
+
+void BluetoothLeaveControlPage() {
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        s_view_active = false;
+        // 离页时先结清已到期的连接期限，不等下次进页轮询才发现。
+        if (s_snapshot.connection == ConnState::kConnecting && esp_timer_get_time() >= s_connect_deadline_us) {
+            ExpireConnectLocked(esp_timer_get_time());
+        }
+        s_leave_pending = s_activity == BtActivity::Command;
+        if (s_leave_pending || !s_upgrade) {
+            return;
+        }
+    }
+    auto restore = [] { ApplyMode(BtMode::kMode1, true); };
+    if (!SubmitCommand(restore) && !SubmitCommand(restore, TaskDomain::NetworkIo)) {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        SetUpgradeLocked(false);
+    }
 }
 
 bool Bluetooth_send_hid_shortcut(const char* shortcut) try {
@@ -300,7 +381,7 @@ bool Bluetooth_send_hid_shortcut(const char* shortcut) try {
     const bool releasing = strcmp(shortcut, "ALT,UP") == 0 || strcmp(shortcut, "RELEASE") == 0;
     // 释放指令不得被模式切换或复位的忙标记拦截。
     if (!releasing) {
-        if (s_busy.load(std::memory_order_acquire)) {
+        if (s_activity != BtActivity::Idle) {
             return false;
         }
         if (s_mode != BtMode::kMode5) {
@@ -338,11 +419,14 @@ static void ConfirmModeLocked(BtMode mode, const char* status) {
     if (s_pending_mode.load() == mode) {
         s_pending_mode.store(BtMode::kNone);
     }
+    if (mode != BtMode::kMode3) {
+        SetUpgradeLocked(false);
+    }
     if (s_mode.exchange(mode) != mode || mode != BtMode::kMode2) {
         s_snapshot.scanning = false;
         ResetLinkLocked();
     }
-    SetStatusLocked(status);
+    SetStatusLocked(s_upgrade ? nullptr : status);
 }
 
 static void HandleLineLocked(const std::string& raw_line) {
@@ -377,6 +461,21 @@ static void HandleLineLocked(const std::string& raw_line) {
         return;
     }
 
+    constexpr char kUpdatePrefix[] = "AT+UPDATE=";
+    constexpr size_t prefix_len = sizeof(kUpdatePrefix) - 1;
+    if (s_upgrade && s_mode == BtMode::kMode3 && line.size() <= prefix_len + 3 &&
+        line.rfind(kUpdatePrefix, 0) == 0) {
+        unsigned percent;
+        const char* end = line.data() + line.size();
+        const auto [next, error] = std::from_chars(line.data() + prefix_len, end, percent);
+        if (error == std::errc{} && next == end && percent <= 100 && s_snapshot.upgrade_percent != int(percent)) {
+            s_snapshot.upgrade_percent = int(percent);
+            s_upgrade_until_us = esp_timer_get_time() + (percent == 100 ? kUpgradeDoneUs : kUpgradeStallUs);
+            ++s_snapshot.revision;
+        }
+        return;
+    }
+
     BtDevice dev{};
     if (s_mode == BtMode::kMode2 && ParseDevice(line, dev)) {
         auto& devices = s_snapshot.devices;
@@ -400,20 +499,21 @@ static void HandleLineLocked(const std::string& raw_line) {
     if (line.rfind("AT+", 0) == 0) {
         return;
     }
-    if (line == "SET MODE 1") {
-        ConfirmModeLocked(BtMode::kMode1, LangString_BT_MODE1_SET);
+    const auto mode = static_cast<BtMode>(BluetoothAudio_ParseMode(line.c_str()));
+    if (const char* status = ModeStatus(mode, true)) {
+        ConfirmModeLocked(mode, status);
         return;
     }
-    if (line == "SET MODE 2") {
-        ConfirmModeLocked(BtMode::kMode2, LangString_BT_MODE2_SET);
-        return;
-    }
-    if (line == "SET MODE 3") {
-        ConfirmModeLocked(BtMode::kMode3, LangString_BT_MODE3_SET);
-        return;
-    }
-    if (line == "SET MODE 5") {
-        ConfirmModeLocked(BtMode::kMode5, LangString_BT_MODE5_SET);
+    const bool disconnected = line == "REMOTE DISCON" || line == "DISCONNECTED" || line == "DISCONNECT";
+    if (s_upgrade && (disconnected || line == "ERROR" || line == "FAIL")) {
+        if (UpgradeInProgressLocked()) {
+            ESP_LOGW(TAG, "operation=phone_upgrade result=interrupted percent=%d", s_snapshot.upgrade_percent);
+            SetStatusLocked(LangString_UPGRADE_FAILED);
+        }
+        // 超时去重只在本次连接内有效，完成后的断开保留 100% 提示。
+        if (s_snapshot.upgrade_percent != 100) {
+            ClearUpgradeProgressLocked();
+        }
         return;
     }
     if (s_mode != BtMode::kMode2) {
@@ -438,7 +538,7 @@ static void HandleLineLocked(const std::string& raw_line) {
         s_target = {};
         ResetLinkLocked();
         SetStatusLocked(LangString_SETTINGS_NOT_CONNECTED);
-    } else if (line == "REMOTE DISCON" || line == "DISCONNECTED" || line == "DISCONNECT") {
+    } else if (disconnected) {
         ResetLinkLocked();
         SetStatusLocked(LangString_SETTINGS_NOT_CONNECTED);
     } else if (line == "CONNECT SUCCESS" &&
@@ -485,9 +585,10 @@ static void HandleLineLocked(const std::string& raw_line) {
 }
 
 static void OnUartData(const std::vector<uint8_t>& data) {
-    if (data.empty() || (!s_view_active && !s_busy && s_mode != BtMode::kMode2 &&
-                         s_pending_mode.load() == BtMode::kNone &&
-                         esp_timer_get_time() >= s_receive_until_us.load())) {
+    if (data.empty() || (!s_view_active && s_activity == BtActivity::Idle && s_mode != BtMode::kMode2 &&
+                         s_mode != BtMode::kMode3 && s_pending_mode.load() == BtMode::kNone &&
+                         esp_timer_get_time() >= s_receive_until_us.load() &&
+                         BluetoothAudio_GetState() != BluetoothAudioState::Initializing)) {
         return;
     }
     {
@@ -522,7 +623,7 @@ void BluetoothStartControl() {
             ExpireConnectLocked(esp_timer_get_time());
         }
         s_rx_overflow_reported = false;
-        if (!active && !s_busy.load() && s_mode != BtMode::kMode2) {
+        if (!active && s_activity == BtActivity::Idle && s_mode != BtMode::kMode2) {
             s_rx_buffer.clear();
         }
     }
@@ -533,6 +634,16 @@ bool BluetoothReadControl(BluetoothControlSnapshot& snapshot) {
     std::lock_guard<std::mutex> lock(s_mutex);
     if (s_snapshot.connection == ConnState::kConnecting && esp_timer_get_time() >= s_connect_deadline_us) {
         ExpireConnectLocked(esp_timer_get_time());
+    }
+    if (s_upgrade_until_us && esp_timer_get_time() >= s_upgrade_until_us) {
+        if (UpgradeInProgressLocked()) {
+            ESP_LOGW(TAG, "operation=phone_upgrade result=stalled percent=%d", s_snapshot.upgrade_percent);
+            SetStatusLocked(LangString_BT_UPGRADE_TIMEOUT);
+        } else {
+            ++s_snapshot.revision;
+        }
+        // 保留最后一次上报，重复帧不能让超时或已完成的弹窗重新锁屏。
+        s_upgrade_until_us = 0;
     }
     if (snapshot.revision == s_snapshot.revision) {
         return false;
@@ -551,15 +662,21 @@ bool BluetoothReadControl(BluetoothControlSnapshot& snapshot) {
     std::memcpy(snapshot.last_address, s_target.address, sizeof(snapshot.last_address));
     snapshot.connection = s_snapshot.connection;
     snapshot.scanning = s_snapshot.scanning;
+    snapshot.upgrade_percent = s_upgrade_until_us ? s_snapshot.upgrade_percent : -1;
     snapshot.revision = s_snapshot.revision;
     return true;
 }
 
-BtMode BluetoothCurrentMode() { return s_mode.load(std::memory_order_acquire); }
-bool BluetoothCommandsBusy() { return s_busy.load(std::memory_order_acquire); }
+BtMode BluetoothCurrentMode() {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    const auto mode = s_mode.load();
+    return mode == BtMode::kMode3 && s_upgrade ? BtMode::kUpgrade : mode;
+}
+
+bool BluetoothCommandsBusy() { return s_activity == BtActivity::Command; }
 
 bool Bluetooth_send_mode_command(BtMode mode) {
-    if (mode != BtMode::kMode1 && mode != BtMode::kMode2 && mode != BtMode::kMode3 && mode != BtMode::kMode5) {
+    if (mode != BtMode::kUpgrade && !ModeStatus(mode, false)) {
         return false;
     }
     return SubmitCommand([mode] { ApplyMode(mode); });
@@ -768,7 +885,8 @@ static void ReconcileVoicePath() {
             state = ReadVoicePathStateLocked();
             // 结束判定与清除 active 在同一临界区完成，避免新请求在
             // 判定后、清除前到达而被合并掉（lost wakeup）。
-            if (!state.ready || state.desired == state.sco_up ||
+            // 待機暫停期間不下發 SCO 命令，Resume 後由補對帳喚回。
+            if (s_activity == BtActivity::Standby || !state.ready || state.desired == state.sco_up ||
                 state.generation == s_voice_failed_generation) {
                 s_voice_worker_active = false;
                 return;
@@ -849,8 +967,10 @@ static void ReconcileVoicePath() {
 void BluetoothRequestVoicePath(AudioClient client, bool need_mic) {
     // 非阻塞：只更新期望状态并投递后台对账，立即返回。
     // 未连接模式二时不记录期望（与原行为一致），连接后由客户端再次请求。
+    // 待機暫停期間同樣不記錄（上游守衛），喚回後由客戶端再次請求。
     std::lock_guard<std::mutex> lock(s_mutex);
-    if (s_mode != BtMode::kMode2 || s_snapshot.connection != ConnState::kConnected) {
+    if (s_activity == BtActivity::Standby || s_mode != BtMode::kMode2 ||
+        s_snapshot.connection != ConnState::kConnected) {
         return;
     }
     const uint32_t bit = static_cast<uint32_t>(client);
@@ -874,13 +994,22 @@ bool BluetoothResetModule(std::function<bool()> ready) try {
             SetStatus(LangString_BT_PWR_RESET_FAILED);
             return;
         }
-        const auto mode = BluetoothCurrentMode() == BtMode::kNone ? BtMode::kMode1 : BluetoothCurrentMode();
+        BtMode mode;
         BtDevice device;
         {
             std::lock_guard<std::mutex> lock(s_mutex);
+            if (UpgradeInProgressLocked()) {
+                SetStatusLocked(LangString_BT_BUSY);
+                return;
+            }
             device = s_target;
-            s_mode = BtMode::kNone;
+            mode = s_mode.exchange(BtMode::kNone);
+            if (mode == BtMode::kNone) {
+                mode = BtMode::kMode1;
+            }
             s_pending_mode.store(BtMode::kNone);
+            s_rx_buffer.clear();
+            SetUpgradeLocked(false);
             s_snapshot.scanning = false;
             ResetLinkLocked();
         }
@@ -891,12 +1020,16 @@ bool BluetoothResetModule(std::function<bool()> ready) try {
             return;
         }
         SetStatus(LangString_BT_PWR_RESET_RECONNECT);
-        vTaskDelay(pdMS_TO_TICKS(500));
-        if (!ApplyMode(mode)) {
-            SetStatus(LangString_BT_PWR_RESET_FAILED);
-            return;
+        const bool mode_ready = BluetoothAudio_WaitModeReady(kBluetoothAudioInitWaitMs);
+        {
+            // 串口先通知音频驱动，再由控制层更新连接状态。
+            std::unique_lock<std::mutex> lock(s_mutex);
+            if (!mode_ready || !s_reply.wait_for(lock, std::chrono::milliseconds(500), [mode] { return s_mode == mode; })) {
+                ESP_LOGE(TAG, "operation=reset stage=mode_restore mode=%u", unsigned(mode));
+                SetStatusLocked(LangString_BT_PWR_RESET_FAILED);
+                return;
+            }
         }
-        s_mode.store(mode);
         if (mode == BtMode::kMode2 && device.address[0]) {
             vTaskDelay(pdMS_TO_TICKS(500));
             Connect(device);

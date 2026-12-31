@@ -105,6 +105,9 @@ bool BuildPageJson(const FlowList& page, ChatString& out_json) try {
                     if (sp.bold) {
                         cJSON_AddBoolToObject(s, "bold", true);
                     }
+                    if (sp.line_end) {
+                        cJSON_AddBoolToObject(s, "lineJustify", sp.justify);
+                    }
                     cJSON_AddItemToArray(spans, s);
                 }
                 break;

@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "lvgl.h"
 #include "assets/lang_app_store.h"
+#include "a2ui.h"
 #include "a2ui_render.h"
 #include "a2ui_image.h"
 #include "a2ui_internal.h"
@@ -81,21 +82,25 @@ static bool parse_bold(const cJSON* comp) {
     return cJSON_IsTrue(bold);
 }
 
+int32_t a2ui_variant_letter_space(const char* variant) {
+    if (variant && strcmp(variant, "title") == 0) {
+        return 2;
+    }
+    if (variant && strcmp(variant, "subtitle") == 0) {
+        return 1;
+    }
+    if (variant && strcmp(variant, "display") == 0) {
+        return 3;
+    }
+    return 0;
+}
+
 static void style_text(lv_obj_t* label, const char* variant, bool bold) {
     const lv_font_t* font = (bold && s_font_bold) ? s_font_bold : s_font_regular;
     lv_obj_set_style_text_font(label, font, 0);
     lv_obj_set_style_text_color(label, UiColorForeground(), 0);
     lv_obj_set_style_text_opa(label, LV_OPA_COVER, 0);
-
-    int32_t letter_space = 0;
-    if (variant && strcmp(variant, "title") == 0) {
-        letter_space = 2;
-    } else if (variant && strcmp(variant, "subtitle") == 0) {
-        letter_space = 1;
-    } else if (variant && strcmp(variant, "display") == 0) {
-        letter_space = 3;
-    }
-    lv_obj_set_style_text_letter_space(label, letter_space, 0);
+    lv_obj_set_style_text_letter_space(label, a2ui_variant_letter_space(variant), 0);
 }
 
 static lv_obj_t* create_text_obj(lv_obj_t* parent, const char* text, const char* variant, bool bold, bool full_width) {
@@ -116,25 +121,37 @@ static lv_obj_t* create_text_obj(lv_obj_t* parent, const char* text, const char*
     return label;
 }
 
-static int32_t variant_letter_space(const char* variant) {
-    if (variant && strcmp(variant, "title") == 0) {
-        return 2;
-    }
-    if (variant && strcmp(variant, "subtitle") == 0) {
-        return 1;
-    }
-    if (variant && strcmp(variant, "display") == 0) {
-        return 3;
-    }
-    return 0;
+static void free_text_lines(lv_event_t* event) {
+    cJSON_Delete(lv_event_get_user_data(event));
 }
 
-/** RichText: inline bold/normal spans that wrap like a paragraph (lv_spangroup). */
-static lv_obj_t* create_rich_text(lv_obj_t* parent, const cJSON* comp) {
+// 保留普通富文本的自动换行，已分页正文直接按行绘制。
+static lv_obj_t* create_rich_text(lv_obj_t* parent, cJSON* comp) {
     const cJSON* variant = cJSON_GetObjectItemCaseSensitive(comp, "variant");
     const char* var = cJSON_IsString(variant) ? variant->valuestring : "body";
-    int32_t letter_space = variant_letter_space(var);
+    const cJSON* arr = cJSON_GetObjectItemCaseSensitive(comp, "spans");
+    // 已分页的正文由行末片段指定对齐方式。组件持有本页片段，删除时释放。
+    int lines = 0;
+    const cJSON* part;
+    cJSON_ArrayForEach(part, arr) {
+        if (cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(part, "lineJustify"))) {
+            ++lines;
+        }
+    }
+    if (lines > 0) {
+        lv_obj_t* obj = lv_obj_create(parent);
+        lv_obj_remove_style_all(obj);
+        lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(obj, lv_pct(100), lines * s_font_regular->line_height);
+        style_text(obj, var, false);
+        lv_obj_set_style_text_font(obj, s_font_bold, LV_PART_CUSTOM_FIRST);
+        cJSON* owned = cJSON_DetachItemFromObjectCaseSensitive(comp, "spans");
+        lv_obj_add_event_cb(obj, free_text_lines, LV_EVENT_DELETE, owned);
+        lv_obj_add_event_cb(obj, a2ui_draw_text_lines, LV_EVENT_DRAW_MAIN, owned);
+        return obj;
+    }
 
+    const int32_t letter_space = a2ui_variant_letter_space(var);
     lv_obj_t* spans = lv_spangroup_create(parent);
     lv_obj_set_width(spans, lv_pct(100));
     lv_obj_set_height(spans, LV_SIZE_CONTENT);
@@ -145,7 +162,6 @@ static lv_obj_t* create_rich_text(lv_obj_t* parent, const cJSON* comp) {
     lv_spangroup_set_overflow(spans, LV_SPAN_OVERFLOW_CLIP);
     lv_spangroup_set_mode(spans, LV_SPAN_MODE_BREAK);
 
-    const cJSON* arr = cJSON_GetObjectItemCaseSensitive(comp, "spans");
     if (cJSON_IsArray(arr)) {
         const cJSON* item;
         cJSON_ArrayForEach(item, arr) {
@@ -183,7 +199,7 @@ static void free_action_name_cb(lv_event_t* e) {
     free(lv_event_get_user_data(e));
 }
 
-static lv_obj_t* create_component(lv_obj_t* parent, const cJSON* comp) {
+static lv_obj_t* create_component(lv_obj_t* parent, cJSON* comp) {
     const cJSON* id_j = cJSON_GetObjectItemCaseSensitive(comp, "id");
     const cJSON* type_j = cJSON_GetObjectItemCaseSensitive(comp, "component");
     if (!cJSON_IsString(id_j) || !cJSON_IsString(type_j)) {
@@ -222,9 +238,9 @@ static lv_obj_t* create_component(lv_obj_t* parent, const cJSON* comp) {
         lv_obj_set_style_bg_color(obj, UiColorBackground(), 0);
         lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
         lv_obj_set_style_border_color(obj, UiColorForeground(), 0);
-        lv_obj_set_style_border_width(obj, 2, 0);
+        lv_obj_set_style_border_width(obj, A2UI_CARD_BORDER, 0);
         lv_obj_set_style_radius(obj, 8, 0);
-        lv_obj_set_style_pad_all(obj, 12, 0);
+        lv_obj_set_style_pad_all(obj, A2UI_CARD_PADDING, 0);
         lv_obj_set_flex_flow(obj, LV_FLEX_FLOW_COLUMN);
         const cJSON* pad = cJSON_GetObjectItemCaseSensitive(comp, "padding");
         if (cJSON_IsNumber(pad)) {
@@ -279,12 +295,11 @@ static lv_obj_t* create_component(lv_obj_t* parent, const cJSON* comp) {
         if (max_h <= 0) {
             max_h = 280;
         }
-        lv_obj_set_size(obj, max_w, max_h);
-
         const cJSON* url = cJSON_GetObjectItemCaseSensitive(comp, "url");
         if (cJSON_IsString(url) && url->valuestring && url->valuestring[0]) {
             a2ui_image_load_async(obj, url->valuestring, max_w, max_h);
         } else {
+            lv_obj_set_size(obj, max_w, max_h);
             ESP_LOGW(TAG, "Image missing url");
         }
     } else if (strcmp(type, "Header") == 0) {
@@ -514,7 +529,7 @@ static esp_err_t handle_update_components(const cJSON* body) {
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
 
     /* First pass: create all nodes under host/screen */
-    const cJSON* comp;
+    cJSON* comp;
     cJSON_ArrayForEach(comp, comps) {
         create_component(parent, comp);
     }

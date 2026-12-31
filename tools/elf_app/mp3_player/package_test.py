@@ -19,9 +19,9 @@ def main():
     manifest = {
         'id': '6e7e08c33bf64e0aa131ff985207d6af', 'appId': 'mp3_player',
         'name': 'MP3 播放器', 'nameEn': 'MP3 Player',
-        'description': 'MP3 播放、三种格式 URL 流式播放与文件管理',
-        'descriptionEn': 'MP3 playback, URL streaming, downloads and file management',
-        'installedName': 'mp3_player', 'version': '0.3.1',
+        'description': '可选输出采样率的 MP3 播放器，支持 URL 流式播放、下载和文件管理',
+        'descriptionEn': 'MP3 playback with selectable output rates, URL streaming, downloads and file management',
+        'installedName': 'mp3_player', 'version': '0.4.0',
         'target': 'esp32s31', 'abiVersion': 1,
         'size': len(content), 'sha256': hashlib.sha256(content).hexdigest(),
     }

@@ -27,7 +27,7 @@ lv_coord_t ReaderFooterHeight() {
 
 static bool SyncReaderSurface() {
     const int width = LV_HOR_RES, height = LV_VER_RES;
-    DisplayUiSetFullScreen(BookReaderPrefsBackground() == 3 && !ReaderPageImagesHint());
+    DisplayUiSetFullScreen(BookReaderPrefsBackground() == 3);
     if (width == LV_HOR_RES && height == LV_VER_RES) {
         return false;
     }
@@ -89,7 +89,7 @@ static lv_coord_t ResizeReaderContainers(bool show_footer) {
     const lv_coord_t footer_h = toc ? ReaderFooterHeight() : (show_footer ? ReaderBottomHeight() : 0);
     const lv_coord_t header_h = !toc && show_footer ? ReaderHeaderHeight() : 0;
     // 全屏背景独立覆盖外圈；正文和底栏保持普通 UI 视口及对应的面板位置。
-    const bool full = BookReaderPrefsBackground() == 3 && !ReaderPageImagesHint();
+    const bool full = BookReaderPrefsBackground() == 3;
     const int left =
         full ? (DisplayUiIsLandscape() ? DISPLAY_CONTENT_TOP_INSET : DISPLAY_CONTENT_LEFT_INSET) + DisplayUiOffsetX()
              : 0;
@@ -218,7 +218,7 @@ lv_area_t ReadContentArea() {
     const bool page_images = ReaderPageImagesHint();
     const bool vertical = !page_images && BookReaderPrefsWritingMode() == kBookReaderWritingVertical;
     const int extra_side = vertical ? kReaderVerticalSideInset : 0;
-    const bool full = BookReaderPrefsBackground() == 3 && !page_images;
+    const bool full = BookReaderPrefsBackground() == 3;
     const int header_h = ReaderHeaderHeight();
     const int footer_h = ReaderBottomHeight();
     const bool split = BookReaderPrefsFooterLayout() != kBookReaderFooterBottom;
@@ -243,7 +243,7 @@ lv_area_t ReadContentArea() {
 }
 
 lv_area_t ReadBackgroundArea() {
-    const bool full = BookReaderPrefsBackground() == 3 && !ReaderPageImagesHint();
+    const bool full = BookReaderPrefsBackground() == 3;
     const int width = full ? DISPLAY_WIDTH : DisplayUiContentW();
     const int height = full ? DISPLAY_HEIGHT : DisplayUiContentH();
     return DisplayUiIsLandscape() ? lv_area_t{0, 0, height - 1, width - 1} : lv_area_t{0, 0, width - 1, height - 1};

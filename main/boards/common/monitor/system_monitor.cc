@@ -6,6 +6,7 @@
 #include "infra/tasks/task_create.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "system_monitor.h"
+#include "boards/common/audio/bluetooth/bluetooth_audio.h"
 #include "boards/common/power/battery_gauge/battery_gauge.h"
 #include "boards/common/bus/flash_access.h"
 
@@ -26,7 +27,13 @@ void SystemMonitor_Start() {
                 int battery_level = 0;
                 bool charging = false, discharging = false;
                 BatteryGauge::Sample sample;
-                const bool battery_valid = gauge.GetBatteryLevel(battery_level, charging, discharging, &sample);
+                bool battery_valid = gauge.GetBatteryLevel(battery_level, charging, discharging, &sample);
+                // 电量计不可用时只补充监控读数，不更新系统电量和保护状态。
+                if (!battery_valid && !BOARD_BATTERY_USE_BT_VOLTAGE &&
+                    BluetoothAudio_PollBattery(sample.percent, sample.mv)) {
+                    battery_level = static_cast<int>(BatteryGauge::VoltageToPercent(sample.mv, false) + 0.5f);
+                    battery_valid = true;
+                }
 
                 const uint64_t now_us = static_cast<uint64_t>(esp_timer_get_time());
                 if (now_us - prev_us < 3000000) {

@@ -17,7 +17,7 @@
 #define NT26_TX_PIN GPIO_NUM_12    // NT26 UART TX
 #define NT26_MRDY_PIN GPIO_NUM_21  // NT26 MRDY
 #define NT26_SRDY_PIN GPIO_NUM_5   // NT26 SRDY
-#define BOARD_HAS_CELLULAR_VOICE 1 // 4G 语音：扩展器 PA_SWITCH 高电平功放切到 4G 通话，低电平为蓝牙芯片；麦克风直连 NT26
+#define BOARD_HAS_CELLULAR_VOICE 0 // 关闭电话和短信，保留 4G 数据联网
 #define BOARD_CELLULAR_HAS_EXTERNAL_SIM 1 // 是否装配外置 SIM 卡座
 #define BOARD_CELLULAR_INTERNAL_SIM_SLOT 1 // 内置 SIM 使用的模组通道
 
@@ -84,7 +84,9 @@
 
 #define IO_EXPANDER_I2C_ADDR 0x20    // 扩展器7位地址
 #define IOX_PIN_SCREEN_SOCKET_PWR 5  // 扩展器SCREEN_SOCKET_PWR连接
-#define IOX_PIN_MAIN_PWR 6           // 扩展器MAIN_PWR连接
+#define IOX_PIN_MAIN_PWR 6           // 扩展器 P0.6，蓝牙+4G 共享电源，高有效；兼作蓝牙复位
+#define BOARD_HAS_BT_POWER_RESET 1   // 支持通过断电复位蓝牙芯片
+#define POWER_BT_RESET_LOW_MS 3000   // 蓝牙手动复位时共享电源的断电时长 ms
 #define IOX_PIN_PA 4                 // 扩展器PA连接
 #define IOX_PIN_PA_SWITCH 1          // 扩展器PA_SWITCH连接
 #define IOX_PIN_VOLUME_DOWN 7        // 扩展器VOLUME_DOWN连接
@@ -102,6 +104,7 @@
 #define BOARD_CPU_SAVING_MHZ {240, 80, 80}        // 省电模式：特定场景、活跃、空闲，MHz
 #define BOARD_CPU_MODE_DEFAULT 1                // 默认正常模式；0性能、1正常、2省电
 #define BOARD_CPU_ACTIVE_HOLD_MS 1500            // 最后一次活动结束后保持活跃的时长，毫秒
+#define BOARD_BATTERY_USE_BT_VOLTAGE 0          // 从蓝牙模块读取电池电压
 #define BOARD_BATTERY_USE_CHIP_SOC 1           // 允许使用芯片 SOC，关闭时使用电压换算
 #define BOARD_BATTERY_DESIGN_CAPACITY_MAH 1000 // 电池标称容量，mAh
 #define BOARD_BATTERY_FULL_MV 4330              // 满电确认电压
@@ -147,6 +150,7 @@
 #define BOARD_READER_TOC_ROWS 9                       // 目录每页目标行数，含存在时的正文入口；空间不足时减少
 #define BOARD_THEME_DARK_DEFAULT 0                    // 默认深色模式开关
 #define BOARD_SUPPORTS_READING_THEME 0                // 是否允许选择和恢复阅读主题
+#define BOARD_SUPPORTS_APP_STORE 0                    // 启用在线商店，关闭时保留应用管理和传输安装
 #define BOARD_HOME_STYLE_DEFAULT 2                    // 默认首页主题编号，见 HomeCardStyle
 #define BOARD_IDLE_TO_STANDBY_SECONDS (5 * 60) // 无操作进入浅睡待机的秒数
 #define BOARD_NET_GRACE_OPTIONS_SECONDS {30, 60, 120, 0} // 空闲保网档位，秒；0表示永不因空闲断网

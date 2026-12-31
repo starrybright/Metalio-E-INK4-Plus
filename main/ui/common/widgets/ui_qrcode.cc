@@ -9,6 +9,7 @@
 static constexpr lv_coord_t kBorder = 2;                           // 二维码外框线宽
 static constexpr lv_coord_t kPadding = kUiQrFrameInset - kBorder;  // 内容与外框的间隙
 static constexpr lv_coord_t kRadius = 16;                          // 外框圆角
+static constexpr lv_coord_t kQrStepGap = UiSy(8);                 // 二维码与说明之间的间距
 
 static lv_obj_t* CreateQrFrame(lv_obj_t* parent, lv_coord_t side) {
     auto* box = lv_obj_create(parent);
@@ -56,7 +57,7 @@ lv_obj_t* UiCreateQrStep(lv_obj_t* parent, bool divider) {
     lv_obj_set_size(step, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(step, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(step, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(step, UiSy(8), 0);
+    lv_obj_set_style_pad_row(step, kQrStepGap, 0);
     lv_obj_set_style_pad_top(step, divider ? UiSx(20) : UiSx(10), 0);
     if (divider) {
         lv_obj_set_style_border_side(step, LV_BORDER_SIDE_TOP, 0);
@@ -67,7 +68,7 @@ lv_obj_t* UiCreateQrStep(lv_obj_t* parent, bool divider) {
     return step;
 }
 
-void UiFitQrSteps(lv_obj_t* viewport, lv_obj_t* first, lv_obj_t* second) {
+void UiFitQrSteps(lv_obj_t* viewport, lv_obj_t* first, lv_obj_t* second, bool reserve_second) {
     lv_obj_update_layout(viewport);
     int available = lv_obj_get_content_height(viewport);
     int visible = 0;
@@ -80,10 +81,10 @@ void UiFitQrSteps(lv_obj_t* viewport, lv_obj_t* first, lv_obj_t* second) {
         ++visible;
     }
     available -= std::max(0, visible - 1) * lv_obj_get_style_pad_row(viewport, LV_PART_MAIN);
-    // 步骤容器按内容自适应。加回当前外框高度后，剩余空间仅供可见二维码使用。
+    // 加回已有的外框高度。第二步只有说明时，布局还没计入码与说明之间的间距。
     available += lv_obj_get_height(lv_obj_get_parent(first));
-    if (second) {
-        available += lv_obj_get_height(lv_obj_get_parent(second));
+    if (second || reserve_second) {
+        available += second ? lv_obj_get_height(lv_obj_get_parent(second)) : -kQrStepGap;
         available /= 2;
     }
     const int width = lv_obj_get_content_width(viewport);

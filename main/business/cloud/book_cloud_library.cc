@@ -22,6 +22,9 @@ std::string CloudBookTask::FileExtension() const {
     if (!strcasecmp(format.c_str(), "EBOOK_V1") || !strcasecmp(format.c_str(), "EBOOK")) {
         return ".ebook";
     }
+    if (!strcasecmp(format.c_str(), "FB2")) {
+        return ".fb2";
+    }
     if (!strcasecmp(format.c_str(), "EPUB")) {
         return ".epub";
     }
@@ -132,7 +135,7 @@ bool DownloadCloudBook(const CloudBookTask& task, std::string& err_out, CloudDow
 
     DeleteBookCoverSidecar(final_path.c_str());
     const BookFormat fmt = DetectFormatByPath(final_path.c_str());
-    if ((fmt == BookFormat::kEbook || fmt == BookFormat::kEpub || fmt == BookFormat::kCbz) &&
+    if ((fmt == BookFormat::kEbook || fmt == BookFormat::kCbz || IsChapterBookFormat(fmt)) &&
         !SaveBookCoverSidecar(final_path.c_str())) {
         ESP_LOGW(TAG, "operation=cover source=book_content result=unavailable");
     }

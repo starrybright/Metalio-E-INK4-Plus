@@ -254,13 +254,17 @@ if ((api->capabilities & required) != required || !api->host_context ||
 
 ### 音频播放：`XZ_APP_CAP_AUDIO`
 
-托管前台播放，与录音互斥。`audio_get_caps` 查询实际支持的格式、来源与输出参数；当前支持 Ogg 封装单声道 Opus（`XZ_APP_AUDIO_OGG_OPUS`）、16kHz 单声道 16 位 PCM WAV（`XZ_APP_AUDIO_WAV_PCM`）及 MP3（`XZ_APP_AUDIO_MP3`），来源为应用资源节（`XZ_APP_AUDIO_ASSET`，用 `offset`/`length` 指定区域）、产品 SD 根目录下的相对路径（`XZ_APP_AUDIO_SD`，路径逐段校验，拒绝 `.`、`..` 与非法文件名）或 HTTP/HTTPS 直链（`XZ_APP_AUDIO_URL`，使用 `path` 传入 URL）。`audio_play` 接纳请求后由宿主后台任务打开文件、解码和输出，返回成功仅表示请求已接纳；新请求替换当前播放。`audio_pause` 暂停或继续，暂停会关闭本地文件并归还音频硬件；`audio_stop` 请求停止，后台自行收尾。`audio_set_volume` 设置系统音量 0—100，与系统音量键共用，立即生效并持久化。`audio_get_status` 查询状态、结果码、进度、循环次数与当前系统音量，按调用方 `struct_size` 复制。
+托管前台播放，与录音互斥。`audio_get_caps` 查询实际支持的格式、来源与输出参数；当前支持 Ogg 封装单声道 Opus（`XZ_APP_AUDIO_OGG_OPUS`）、单声道 16 位 PCM WAV（`XZ_APP_AUDIO_WAV_PCM`）及 MP3（`XZ_APP_AUDIO_MP3`），来源为应用资源节（`XZ_APP_AUDIO_ASSET`，用 `offset`/`length` 指定区域）、产品 SD 根目录下的相对路径（`XZ_APP_AUDIO_SD`，路径逐段校验，拒绝 `.`、`..` 与非法文件名）或 HTTP/HTTPS 直链（`XZ_APP_AUDIO_URL`，使用 `path` 传入 URL）。`audio_play` 接纳请求后由宿主后台任务打开文件、解码和输出，返回成功仅表示请求已接纳；新请求替换当前播放。`audio_pause` 暂停或继续，暂停会关闭本地文件并归还音频硬件；`audio_stop` 请求停止，后台自行收尾。`audio_set_volume` 设置系统音量 0—100，与系统音量键共用，立即生效并持久化。`audio_get_status` 查询状态、结果码、进度、循环次数与当前系统音量，按调用方 `struct_size` 复制。
 
-WAV、MP3 与 Ogg/Opus 共用 DMA 对齐的 PCM 输出链路：读取和解码任务写入有界 PSRAM 队列，MP3 容量为 360ms（11520 字节），WAV 和 Ogg/Opus 为 120ms（3840 字节）；独立输出任务按 60ms 数据块写入音频硬件。开始或恢复播放前填满队列，短音频在解码结束后直接排空；暂停保留队列和未满的数据块。循环边界连续拼接，仅在最终结束时将不足一个 DMA 块的尾部补零，等待尾音播出后报告结束。播放进度按已进入队列的有效样本计算，不包含补零。
+通过 `xz_app_audio_config_t.sample_rate` 指定输出采样率（Hz），例如 `config.sample_rate = 44100;`。零值或旧 ELF 未提供该字段时，使用默认的 16 kHz。调用 `audio_get_caps` 前将结构清零并设置 `struct_size = sizeof(caps)`。返回的 `sample_rate` 为默认值，`sample_rates` 列出宿主支持的非零选项。旧固件忽略新字段，指定采样率前请确认列表包含目标值。
+
+MP3 支持 8000、16000、44100、48000、88200 和 96000 Hz。WAV 支持相同六档，文件采样率须与输出一致。Ogg/Opus 支持 8000、16000 和 48000 Hz。不支持的采样率组合会使 `audio_play` 返回 `XZ_APP_ERR_UNSUPPORTED`。非默认采样率要求蓝牙芯片处于模式 1 并能切换时钟。文件格式或时钟校验失败时，通过 `audio_get_status` 查询异步错误。暂停、结束、停止或被抢占时，宿主在释放 I2S 后尝试恢复 16 kHz。录音仍为 16 kHz。
+
+WAV、MP3 与 Ogg/Opus 共用 DMA 对齐的 PCM 输出链路。读取和解码任务写入有界 PSRAM 队列，MP3 容量为 360 ms，WAV 和 Ogg/Opus 为 120 ms。独立输出任务每次写入 960 个样本。开始或恢复播放前填满队列，短音频在解码结束后直接排空；暂停保留队列和未满的数据块。循环边界连续拼接，仅在最终结束时将不足一个 DMA 块的尾部补零，等待尾音播出后报告结束。播放进度按已进入队列的有效样本计算，不包含补零。
 
 系统对话、录音测试等音频业务优先于应用播放：被抢占时播放失败或中断，`result` 为 `XZ_APP_ERR_BUSY`。本地音频在待机、离页与推白等待期间自动暂停并归还硬件，恢复前台后继续；URL 音频在离开前台时停止并关闭连接，需要重新播放。播放期间宿主保持功放与运行频率并阻止无操作待机；应用仍应在退出回调或离页前停止不需要的播放。
 
-MP3 支持 MPEG-1/2/2.5 Layer III、8—48kHz、单声道或立体声及 CBR/VBR；宿主混合双声道并通过低通重采样输出 16kHz 单声道。支持跳过 ID3 标签，本地来源识别 Xing/Info 时长和编码延迟信息；不扫描全文件建立时长索引，没有可用时长标签时 `duration_ms` 在播放结束前为零。输入中途切换采样率或声道数不受支持。MP3 使用有界 PSRAM 读取缓冲，不整文件缓存；暂停保留解码及滤波状态，循环重新打开音频区域。不提供拖动定位、标签展示或其他 MPEG 音频层。应用须先检查 `audio_get_caps` 返回的 `formats & XZ_APP_AUDIO_MP3`，旧固件不支持该格式。
+MP3 支持 MPEG-1/2/2.5 Layer III、8—48kHz、单声道或立体声及 CBR/VBR；宿主混合双声道并按指定采样率进行低通重采样。支持跳过 ID3 标签，本地来源识别 Xing/Info 时长和编码延迟信息；不扫描全文件建立时长索引，没有可用时长标签时 `duration_ms` 在播放结束前为零。输入中途切换采样率或声道数不受支持。MP3 使用有界 PSRAM 读取缓冲，不整文件缓存；暂停保留解码及滤波状态，循环重新打开音频区域。不提供拖动定位、标签展示或其他 MPEG 音频层。应用须先检查 `audio_get_caps` 返回的 `formats & XZ_APP_AUDIO_MP3`，旧固件不支持该格式。
 
 `xz_app_audio_config_t.flags` 默认置零，保留系统 Idle 检查。应用可显式设置 `XZ_APP_AUDIO_SKIP_IDLE_CHECK`，允许音频模式和硬件正常、无其他音频占用时在系统尚未进入 Idle 的阶段播放；该标志适用于所有播放来源，不跳过初始化、实际资源占用或硬件就绪检查。录音仍沿用默认 Idle 检查。新字段追加在结构末尾，宿主按 `struct_size` 判断是否存在，旧 ELF 的短结构按 `flags = 0` 处理；保持 ABI 版本不变。旧固件不识别此标志，使用时需更新宿主固件。
 
@@ -317,16 +321,26 @@ ICMP 回显受路由、目标主机及防火墙策略影响；无回复不证明
 
 `storage_write` 是每键最多 16KiB 的私有配置存储，不是下载接口。HTTP 已支持分块接收；新文件接口支持大文件分块读写，`download_start` 在宿主网络线程直接落盘，不把整文件放入 RAM，也不要求应用通过定时器搬运网络分块。
 
-默认路径相对 `metalio/e-ink/apps/<installedName>/`，例如 `music/song.mp3`。应用目录和书库均拒绝绝对路径、盘符、反斜杠、`.`、`..`、空路径段及宿主 `.xz-` 临时文件、`.cloud-backup` 备份。应用业务文件必须放在子目录中，安装根目录的 ELF、安装清单及其它根文件不可读取、覆盖、改名或删除。空字符串仅用于查询安装目录的属性或目录内容。应用根目录列表只显示业务目录；卸载不会递归删除手动添加的业务目录。
+默认路径相对 `metalio/e-ink/apps/<installedName>/`，例如 `music/song.mp3`。应用目录和共享目录均拒绝绝对路径、盘符、反斜杠、`.`、`..`、空路径段及宿主 `.xz-` 临时文件、`.cloud-backup` 备份。应用业务文件必须放在子目录中，安装根目录的 ELF、安装清单及其它根文件不可读取、覆盖、改名或删除。空字符串仅用于查询安装目录的属性或目录内容。应用根目录列表只显示业务目录；卸载不会递归删除手动添加的业务目录。
 
-宿主提供 `XZ_APP_CAP_BOOKS` 时，`file_start`、`download_start` 和 `file_get_sd_path` 还接受 `books:/` 前缀，指向共享书库。可直接下载到 `books:/示例.epub`，或先用 MKDIR 创建 `books:/小说`，成功后再下载到 `books:/小说/示例.txt`。不带冒号的 `books/示例.txt` 仍位于应用目录。
+使用 `file_start`、`download_start` 或 `file_get_sd_path` 访问共享目录前，检查对应能力位。不带冒号的路径仍相对应用目录。
 
-书库根目录 `books:/` 仅支持 STAT 和 LIST。应用可以读写、覆盖、移动和删除书库内的文件，包括根层电子书。只安装可信应用。前缀后的路径最多 240 个 UTF-8 字节，目录段和文件名遵循 SD 文件名规则，禁止前导空格及 `.cz-` 传输临时名。书库变更会使书架缓存失效，移动时同步关联阅读数据。
+| 能力位 | 前缀 | 产品根目录下的路径 | 下载示例 |
+| --- | --- | --- | --- |
+| `XZ_APP_CAP_BOOKS` | `books:/` | `books/` | `books:/示例.epub` |
+| `XZ_APP_CAP_FONTS` | `fonts_ttf:/` | `fonts_ttf/` | `fonts_ttf:/示例.ttf`、`fonts_ttf:/示例.otf` |
+| `XZ_APP_CAP_FONTS` | `fonts:/` | `fonts/` | `fonts:/示例.ef`、`fonts:/extended-fonts.fontpack` |
+
+各共享根目录本身仅支持 STAT 和 LIST。应用可以读写、覆盖、移动和删除共享目录内的文件，包括根层文件。只安装可信应用。前缀后的路径最多 240 个 UTF-8 字节，目录段和文件名遵循 SD 文件名规则，禁止前导空格及 `.cz-` 传输临时名。
+
+书库支持子目录。可用 MKDIR 创建 `books:/小说`，成功后再下载到 `books:/小说/示例.txt`。书库变更会使书架缓存失效，移动时同步关联阅读数据。
+
+字体选择和导入列表只扫描对应根目录，请将字体文件直接放在根层。下载不会自动切换当前字体。避免覆盖、移动或删除正在使用的字体。
 
 检查 `download_start` 字段边界、`XZ_APP_CAP_FILES` 及所用函数指针。`file_start(host, config, &id)` 复制路径及写入内容，在后台执行；每应用同时一个文件任务，完成后可提交下一任务，旧结果随新任务替换或 `file_close` 撤销。`file_get_status` 返回 RUNNING、COMPLETE、ERROR 或 CANCELLED，成功接纳不等于操作完成。结果结构按 `struct_size` 容量复制。后台仍在收尾时新任务返回 BUSY；离页、推白、待机或退出会取消文件任务，已接纳的单次提交可能已经完成，不能把取消当成回滚。
 
 - STAT 返回一项属性；LIST 每页至多 16 项，用 `file_get_entry` 按索引复制，`next_cursor` 非零时继续下一页。目录顺序由文件系统决定；目录变化后应从零重新列举，不承诺分页快照稳定。
-- MKDIR 创建单级目录，父目录须存在；已有同名目录视为成功。RENAME 的源和目标须同属应用目录或同属书库，不覆盖目标。REMOVE 只删除文件或空目录，不递归删除。
+- MKDIR 创建单级目录，父目录须存在；已有同名目录视为成功。RENAME 的源和目标须同属应用目录或使用相同的共享前缀，不覆盖目标。REMOVE 只删除文件或空目录，不递归删除。
 - READ/WRITE 的 `length` 每次至多 64KiB，这是分块容量而非文件总量限制。READ 用 `file_get_data` 复制完整本次结果，空缓冲查询大小；不足返回 LIMIT，结果仍保留。到达 EOF 返回零字节。文件总大小受 SD 文件系统及底层偏移类型限制。
 - WRITE 默认在已有文件的 `offset` 位置原位写入；失败或取消可能已写入部分字节。设置 `XZ_APP_FILE_TRUNCATE` 且 `offset=0` 时，先写同目录临时文件、刷盘关闭，再事务替换完整文件，失败保留旧文件。可用此方式创建文件，再按偏移继续分块写入。
 

@@ -6,6 +6,16 @@
 
 ## 多板型构建
 
+运行以下命令，依次构建所有已注册板型的国内版和国际版。
+
+```sh
+python tools/firmware/build_board.py
+```
+
+脚本从 `main/Kconfig.projbuild` 读取板型，按目录名匹配板级配置。完成[新板接入](../../docs/hardware-adaptation_zn.md#新板接入步骤)后，新板自动加入构建。各版本复用独立的 `build/<配置>/` 目录。某个版本失败时继续构建其余版本，最后列出失败项并返回非零退出码。
+
+指定单个配置可单独构建或重试。
+
 ```sh
 python tools/firmware/build_board.py 470
 python tools/firmware/build_board.py 397

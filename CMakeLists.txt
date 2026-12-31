@@ -2,7 +2,7 @@
 # https://docs.espressif.com/projects/esp-idf/en/latest/api-guides/build-system.html
 cmake_minimum_required(VERSION 3.16)
 
-set(PROJECT_VER "2.0.94.6")
+set(PROJECT_VER "2.0.96.1")
 
 add_compile_options(-Wno-missing-field-initializers)
 
@@ -91,9 +91,12 @@ get_target_property(_app_link_options ${_app_elf} LINK_OPTIONS)
 list(REMOVE_ITEM _app_link_options "-fno-lto")
 set_property(TARGET ${_app_elf} PROPERTY LINK_OPTIONS "${_app_link_options}")
 set_property(TARGET ${_app_elf} PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
-if(CMAKE_HOST_WIN32 AND IDF_TARGET STREQUAL "esp32s31" AND CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL "15.2.0")
-    # Windows 版 RISC-V GCC 15.2.0 在默认 LTO 分片下可能于 RTL 输出阶段崩溃。
-    target_link_options(${_app_elf} PRIVATE "--param=lto-partitions=48")
+if(CMAKE_HOST_WIN32 AND CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL "15.2.0")
+    # Windows 版 Xtensa 和 RISC-V GCC 15.2.0 在默认 LTO 分片下可能发生编译器内部错误。
+    target_link_options(${_app_elf} PRIVATE "--param=lto-partitions=64")
+    if(DEFINED ENV{MAKE})
+        target_link_options(${_app_elf} PRIVATE -flto=10)
+    endif()
 endif()
 
 # 随 app 一并烧录 fontpack 到 font_data（替换 epd_font24）

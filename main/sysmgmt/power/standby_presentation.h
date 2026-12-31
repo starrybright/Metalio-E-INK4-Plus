@@ -30,6 +30,9 @@ public:
     /** @brief 硬件及 SD 恢复后，在 LVGL 上下文消费唤醒请求并关闭待机页面。 */
     static void FinishWake();
 
+    /** @brief 面板恢复后提前刷新底层页面，仍由 FinishWake 恢复输入和存储。 */
+    static void QueueWakeFrame();
+
     /** @brief 待机内容是否已就绪（经典页：至少完成一帧 flush；壁纸：解码就绪） */
     static bool IsPaintReady();
 

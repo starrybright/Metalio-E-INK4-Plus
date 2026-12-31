@@ -21,7 +21,6 @@
 #include "infra/tasks/task_create.h"
 #include "sysmgmt/audio/audio_runtime.h"
 #include "sysmgmt/power/policy/power_policy.h"
-#include "sysmgmt/tasks/task_executor.h"
 
 static constexpr const char* TAG = "AudiobookPreview";
 static constexpr int kHttpTimeoutMs = 20000;
@@ -134,28 +133,6 @@ static bool DownloadPreviewMp3(const char* per, int spd, std::string& body, std:
     return true;
 }
 
-// codec->Start() 会读 NVS，必须在内部 RAM 栈（TaskDomain::Audio）执行，不能在 PSRAM 栈直接调用。
-static bool AcquirePreviewPlayback() {
-    std::atomic<int> result{0};
-    if (!TaskExecutor::Schedule(
-            [&result] {
-                try {
-                    result.store(
-                        AudioRuntime::GetInstance().AcquireLocalPlayback(s_playback_owner, true) ? 1 : -1);
-                } catch (...) {
-                    AudioRuntime::GetInstance().ReleaseLocalPlayback(s_playback_owner);
-                    result.store(-1);
-                }
-            },
-            TaskDomain::Audio)) {
-        return false;
-    }
-    while (result.load() == 0) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-    return result.load() == 1;
-}
-
 static bool PlayPreviewMp3(const std::string& body, const std::function<bool()>& still_wanted, std::string& error) {
     PreviewMp3Buffer source{reinterpret_cast<const uint8_t*>(body.data()), body.size()};
     AppAudioMp3Reader reader;
@@ -167,7 +144,7 @@ static bool PlayPreviewMp3(const std::string& body, const std::function<bool()>&
     if (!still_wanted()) {
         return false;
     }
-    if (!AcquirePreviewPlayback()) {
+    if (AudioRuntime::GetInstance().AcquireLocalPlayback(s_playback_owner, true) != LocalPlaybackResult::Ready) {
         error = "audio acquire failed";
         return false;
     }

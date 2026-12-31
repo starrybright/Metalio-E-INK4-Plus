@@ -4,9 +4,36 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include "text_encoding.h"
 
 static inline bool ReaderEnglishLetter(uint32_t cp) {
     return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z');
+}
+
+static inline bool ReaderCyrillicLetter(uint32_t cp) {
+    return (cp >= 0x0410 && cp <= 0x044f) || cp == 0x0401 || cp == 0x0451;
+}
+
+static inline bool ReaderWordLetter(uint32_t cp) {
+    return ReaderEnglishLetter(cp) || ReaderCyrillicLetter(cp);
+}
+
+/** @brief 获取末尾连续单词的起点，跨流片段保留尚未读完的词。 */
+static inline size_t ReaderTrailingWordBegin(std::string_view text) {
+    size_t split = text.size();
+    while (split > 0) {
+        size_t begin = split - 1;
+        while (begin > 0 && (static_cast<unsigned char>(text[begin]) & 0xc0) == 0x80) {
+            --begin;
+        }
+        uint32_t cp = 0;
+        if (Utf8Next(reinterpret_cast<const uint8_t*>(text.data()) + begin, split - begin, &cp) != split - begin ||
+            (!ReaderWordLetter(cp) && cp != '\'')) {
+            break;
+        }
+        split = begin;
+    }
+    return split == 0 ? text.size() : split;
 }
 
 struct ReaderEnglishBreak {
@@ -21,8 +48,9 @@ static constexpr size_t kReaderEnglishSuffixLimit = 2; // 允许连字符拆分�
 template <typename GlyphWidth>
 static ReaderEnglishBreak ReaderPlanEnglishBreak(std::string_view word, int available,
                                                 size_t source_capacity, bool empty_line,
-                                                const GlyphWidth& glyph_width) {
-    const int hyphen_width = glyph_width('-');
+                                                const GlyphWidth& glyph_width,
+                                                bool allow_hyphenation) {
+    const int hyphen_width = allow_hyphenation ? glyph_width('-') : 0;
     size_t prefix = 0, prefix_letters = 0, letters = 0, plain_prefix = 0;
     int width = 0;
     for (size_t i = 0; i < word.size(); ++i) {
@@ -33,7 +61,7 @@ static ReaderEnglishBreak ReaderPlanEnglishBreak(std::string_view word, int avai
         if (width <= available && i + 1 <= source_capacity) {
             plain_prefix = i + 1;
         }
-        if (width + hyphen_width <= available && i + 2 <= source_capacity &&
+        if (allow_hyphenation && width + hyphen_width <= available && i + 2 <= source_capacity &&
             ReaderEnglishLetter(static_cast<unsigned char>(word[i])) && i + 1 < word.size() &&
             ReaderEnglishLetter(static_cast<unsigned char>(word[i + 1]))) {
             prefix = i + 1;
@@ -41,7 +69,7 @@ static ReaderEnglishBreak ReaderPlanEnglishBreak(std::string_view word, int avai
         }
         // 超过行宽后不再测量后缀字形；只需判断剩余字母是否超过整词换行阈值。
         if (width > available || i + 1 > source_capacity) {
-            if (!empty_line) {
+            if (!empty_line && prefix != 0) {
                 for (size_t j = i + 1; j < word.size() && letters - prefix_letters <= kReaderEnglishSuffixLimit; ++j) {
                     if (ReaderEnglishLetter(static_cast<unsigned char>(word[j]))) {
                         ++letters;
@@ -87,6 +115,7 @@ inline bool VerticalOpening(uint32_t cp) {
         case '(':
         case '[':
         case '{':
+        case 0x00AB:
         case 0xFF08:
         case 0xFF3B:
         case 0xFF5B:
@@ -121,6 +150,7 @@ inline bool VerticalClosing(uint32_t cp) {
         case ')':
         case ']':
         case '}':
+        case 0x00BB:
         case 0xFF09:
         case 0xFF3D:
         case 0xFF5D:
@@ -153,6 +183,7 @@ inline bool VerticalClosing(uint32_t cp) {
 /** @brief 按标点首尾禁则判断相邻码点之间是否允许换行或换列 */
 inline bool VerticalCanBreak(uint32_t before, uint32_t after) {
     return !VerticalOpening(before) && !VerticalClosing(after) &&
+           before != 0x00A0 && after != 0x00A0 && before != 0x202F && after != 0x202F &&
            !(before == after && (before == 0x2014 || before == 0x2026));
 }
 
@@ -213,8 +244,8 @@ struct VerticalBreakState {
     /** @brief 消费一个码点，保留最近合法断点的源偏移和输出文本字节数 */
     void Observe(uint32_t cp, uint32_t source_offset, size_t bytes, bool english_words = false) {
         if (previous && VerticalCanBreak(previous, cp) &&
-            !(english_words && ((ReaderEnglishLetter(previous) && (ReaderEnglishLetter(cp) || cp == '\'')) ||
-                (previous == '\'' && ReaderEnglishLetter(cp))))) {
+            !(english_words && ((ReaderWordLetter(previous) && (ReaderWordLetter(cp) || cp == '\'')) ||
+                (previous == '\'' && ReaderWordLetter(cp))))) {
             offset = source_offset;
             text_size = bytes;
             valid = true;

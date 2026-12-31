@@ -9,6 +9,7 @@
 #include <esp_log.h>
 #include <esp_timer.h>
 #include "sysmgmt/tasks/task_executor.h"
+#include "ui/apps/assistant/assistant_boot_photo.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
 #include "ui/apps/assistant/assistant_follow_tail.h"
 #include "ui/apps/assistant/assistant_history_core.h"
@@ -25,6 +26,70 @@
 #include "boards/common/board/board.h"
 #include "ui/common/drawing/display.h"
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
+
+// 云端以“Spacer(height=0) + 文本”表示续接上一段，height>0 才是新段落。
+// 若 items[at] 起为续接内容则并入 out 末项，返回消耗的项数；否则返回 0。
+static size_t TryContinueText(FlowList& out, FlowList& items, size_t at) {
+    auto is_text = [](const FlowItem& item) {
+        return (item.kind == FlowKind::Text || (item.kind == FlowKind::RichText && !item.spans.empty())) && item.wrap;
+    };
+    if (out.empty() || at + 1 >= items.size() || items[at].kind != FlowKind::Spacer || items[at].spacer_h != 0) {
+        return 0;
+    }
+    FlowItem& prev = out.back();
+    FlowItem& next = items[at + 1];
+    if (!is_text(prev) || !is_text(next) || prev.variant != next.variant) {
+        return 0;
+    }
+    // 角色前缀始终另起一段。
+    const SpirString& head = next.kind == FlowKind::RichText ? next.spans.front().text : next.text;
+    for (const char* role : {"用户：", "User:", "AI：", "AI:", "助手："}) {
+        if (head.compare(0, std::strlen(role), role) == 0) {
+            return 0;
+        }
+    }
+    auto to_rich = [](FlowItem& item) {
+        if (item.kind == FlowKind::Text) {
+            SpanRun run;
+            run.text = std::move(item.text);
+            run.bold = item.bold;
+            item.text.clear();
+            item.bold = false;
+            item.spans.push_back(std::move(run));
+            item.kind = FlowKind::RichText;
+        }
+    };
+    to_rich(prev);
+    to_rich(next);
+    for (auto& span : next.spans) {
+        if (prev.spans.back().bold == span.bold) {
+            prev.spans.back().text += span.text;
+        } else {
+            prev.spans.push_back(std::move(span));
+        }
+    }
+    return 2;
+}
+
+// 追加一条消息的内容：续接的文本并入末项，其余以 MsgGap 与前一条消息分隔。
+static size_t AppendMessageItems(FlowList& out, FlowList&& items) {
+    size_t i = TryContinueText(out, items, 0);
+    if (i == 0 && !out.empty()) {
+        FlowItem gap;
+        gap.kind = FlowKind::MsgGap;
+        out.push_back(std::move(gap));
+    }
+    const size_t first = i > 0 ? out.size() - 1 : out.size();
+    while (i < items.size()) {
+        const size_t used = TryContinueText(out, items, i);
+        if (used > 0) {
+            i += used;
+            continue;
+        }
+        out.push_back(std::move(items[i++]));
+    }
+    return first;
+}
 
 void AdjustPinAfterDrop(size_t drop) {
     if (Assistant_State().layout.pin_flow_idx < 0) {
@@ -77,6 +142,7 @@ void Assistant_ClearSession() {
     Assistant_BumpContentEpoch();
     // 內容被明確清除時同步丟棄目前人員快照（保存快照流程內部呼叫時由對方抑制）。
     AssistantPerson_OnSessionCleared();
+    AssistantPhoto_ClosePreview(true);
     Assistant_ResetYunxinPagination();
     if (Assistant_State().stream.coalesce_timer != nullptr) {
         esp_timer_stop(Assistant_State().stream.coalesce_timer);
@@ -256,16 +322,7 @@ void Assistant_AppendFlowAndShow(FlowList&& chunk, bool jump_to_new) {
         const bool following_tail =
             AssistantFollowingTail(Assistant_State().layout.page_index, Assistant_State().layout.pages.size());
         const int page_before = Assistant_State().layout.page_index;
-        size_t chunk_at = Assistant_State().layout.flow.size();
-        if (!Assistant_State().layout.flow.empty()) {
-            FlowItem gap;
-            gap.kind = FlowKind::MsgGap;
-            Assistant_State().layout.flow.push_back(std::move(gap));
-            chunk_at = Assistant_State().layout.flow.size();
-        }
-        for (auto& it : chunk) {
-            Assistant_State().layout.flow.push_back(std::move(it));
-        }
+        const size_t chunk_at = AppendMessageItems(Assistant_State().layout.flow, std::move(chunk));
         if (jump_to_new) {
             if (Assistant_State().layout.replaying_history) {
                 Assistant_State().layout.pin_flow_idx = static_cast<int>(Assistant_State().layout.flow.size()) - 1;
@@ -439,14 +496,7 @@ void Assistant_QueueOrShowChunk(FlowList&& chunk, bool jump_to_new, uint32_t epo
         Assistant_State().stream.coalesce_buf.clear();
         Assistant_State().stream.coalesce_epoch = epoch;
     }
-    if (!Assistant_State().stream.coalesce_buf.empty()) {
-        FlowItem gap;
-        gap.kind = FlowKind::MsgGap;
-        Assistant_State().stream.coalesce_buf.push_back(std::move(gap));
-    }
-    for (auto& it : chunk) {
-        Assistant_State().stream.coalesce_buf.push_back(std::move(it));
-    }
+    AppendMessageItems(Assistant_State().stream.coalesce_buf, std::move(chunk));
     Assistant_State().stream.coalesce_pending = true;
     if (!EnsureCoalesceTimer()) {
         Assistant_AppendFlowAndShow(std::move(Assistant_State().stream.coalesce_buf), false);
@@ -500,14 +550,7 @@ void Assistant_ReplayHistoryFromStore(const std::string& person_id) {
                 a->skip++;
                 return true;
             }
-            if (!a->chunk.empty()) {
-                FlowItem gap;
-                gap.kind = FlowKind::MsgGap;
-                a->chunk.push_back(std::move(gap));
-            }
-            for (auto& it : part) {
-                a->chunk.push_back(std::move(it));
-            }
+            AppendMessageItems(a->chunk, std::move(part));
             a->ok++;
             return true;
         },

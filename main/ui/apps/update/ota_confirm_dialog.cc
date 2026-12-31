@@ -529,3 +529,10 @@ void OtaConfirmDialog::ShowMissingPackageNotice() {
         ESP_LOGW(TAG, "operation=notify result=ui_queue_full");
     }
 }
+
+void OtaConfirmDialog::ShowNotice(const char* text) {
+    if (!ScreenLvAsync([](void* message) { ScreenShowToast(static_cast<const char*>(message)); },
+                       const_cast<char*>(text))) {
+        ESP_LOGW(TAG, "operation=notify result=ui_queue_full");
+    }
+}

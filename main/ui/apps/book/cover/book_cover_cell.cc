@@ -78,7 +78,8 @@ void UpdateReadingCoverProgress(lv_obj_t* caption, int pct_x10) {
     }
 }
 
-lv_obj_t* CreateCoverSlot(lv_obj_t* parent, const BookInfo& info, lv_coord_t w, lv_coord_t h, bool directory) {
+lv_obj_t* CreateCoverSlot(lv_obj_t* parent, const BookInfo& info, lv_coord_t w, lv_coord_t h) {
+    const bool directory = info.directory;
     lv_obj_t* host = lv_obj_create(parent);
     lv_obj_remove_style_all(host);
     lv_obj_set_size(host, w, h);
@@ -108,10 +109,9 @@ lv_obj_t* CreateCoverSlot(lv_obj_t* parent, const BookInfo& info, lv_coord_t w, 
     return host;
 }
 
-// 书架 / 最近阅读：封面 + 可选书名
 lv_obj_t* CreateBookCoverCell(lv_obj_t* parent, const BookInfo& info, int index, lv_coord_t cell_w, lv_coord_t cover_h,
-                              std::vector<std::unique_ptr<RasterImage>>& cover_store, bool long_press_delete,
-                              lv_coord_t title_gap, bool show_title, bool directory) {
+                              std::vector<std::unique_ptr<RasterImage>>& cover_store, bool selectable, lv_coord_t title_gap) {
+    const bool directory = info.directory;
     auto& st = Book_State();
     lv_obj_t* cell = lv_obj_create(parent);
     lv_obj_remove_style_all(cell);
@@ -119,21 +119,21 @@ lv_obj_t* CreateBookCoverCell(lv_obj_t* parent, const BookInfo& info, int index,
     lv_obj_set_height(cell, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(cell, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(cell, show_title ? title_gap : 0, 0);
+    lv_obj_set_style_pad_row(cell, title_gap, 0);
     lv_obj_add_flag(cell, LV_OBJ_FLAG_CLICKABLE);
     Book_DisableScroll(cell);
     lv_obj_set_user_data(cell, reinterpret_cast<void*>(static_cast<intptr_t>(index)));
     HapticAttachClick(cell);
-    lv_obj_add_event_cb(cell, directory ? OnShelfFolderClicked : OnBookRowClicked,
-                        long_press_delete ? LV_EVENT_SHORT_CLICKED : LV_EVENT_CLICKED,
+    lv_obj_add_event_cb(cell, OnBookRowClicked,
+                        selectable ? LV_EVENT_SHORT_CLICKED : LV_EVENT_CLICKED,
                         reinterpret_cast<void*>(static_cast<intptr_t>(index)));
-    if (long_press_delete) {
-        lv_obj_add_event_cb(cell, OnBookRowLongPressed, LV_EVENT_LONG_PRESSED,
+    if (selectable) {
+        lv_obj_add_event_cb(cell, OnBookRowClicked, LV_EVENT_LONG_PRESSED,
                             reinterpret_cast<void*>(static_cast<intptr_t>(index)));
     }
 
     const bool reading = st.shelf.reading_layout;
-    auto* host = CreateCoverSlot(cell, info, cell_w, cover_h, directory);
+    auto* host = CreateCoverSlot(cell, info, cell_w, cover_h);
     if (reading && directory) {
         EnqueueListCoverFill(info, cell_w, cover_h, host, nullptr);
     } else if (!directory) {
@@ -162,7 +162,7 @@ lv_obj_t* CreateBookCoverCell(lv_obj_t* parent, const BookInfo& info, int index,
         lv_obj_set_style_clip_corner(cell, true, 0);
         CreateReadingCoverCaption(cell, info.title, cell_w,
                                   directory ? -1 : Book_CachedProgressX10OrZero(info.path.c_str()), directory);
-    } else if (show_title) {
+    } else {
         const lv_font_t* item_font = Book_ItemFont();
         lv_obj_t* title = lv_label_create(cell);
         lv_obj_set_width(title, cell_w);
@@ -174,18 +174,13 @@ lv_obj_t* CreateBookCoverCell(lv_obj_t* parent, const BookInfo& info, int index,
         lv_label_set_text(title, clipped.c_str());
         lv_obj_clear_flag(title, LV_OBJ_FLAG_CLICKABLE);
     }
-    if (long_press_delete) {
-        const auto size = reading ? kShelfCheckSize : kShelfCoverCheckSize;
-        auto* check = ScreenCreateSelectionCheckbox(cell, size, Book_ItemFont(), false);
+    if (selectable) {
+        auto* check = ScreenCreateSelectionCheckbox(cell, kShelfCheckSize, Book_ItemFont(), false);
         lv_obj_set_style_border_width(check, 2, 0);
         lv_obj_set_style_radius(check, LV_RADIUS_CIRCLE, 0);
         lv_obj_add_flag(check, LV_OBJ_FLAG_FLOATING);
         lv_obj_add_flag(check, LV_OBJ_FLAG_HIDDEN);
-        if (reading) {
-            lv_obj_align(check, LV_ALIGN_TOP_RIGHT, -ReadingX(7), ReadingY(7));
-        } else {
-            lv_obj_set_pos(check, cell_w - kShelfCoverCheckSize / 2, 0);
-        }
+        lv_obj_align(check, LV_ALIGN_TOP_RIGHT, -ReadingX(7), ReadingY(7));
     }
 
     return cell;

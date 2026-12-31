@@ -24,6 +24,7 @@
 #include "ui/apps/settings/settings_screen.h"
 #include "ui/apps/settings/network/network_screen_priv.h"
 #include "sysmgmt/power/policy/power_policy.h"
+#include "ui/common/drawing/font/font_awesome.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/runtime/haptic_feedback.h"
 #include "ui/apps/book/book_text_util.h"
@@ -34,51 +35,7 @@
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
 #include "ui/common/widgets/screen_common.h"
 
-static void ApplyScanResult(void* p) {
-    auto* msg = static_cast<NetworkStatusMessage*>(p);
-    auto& st = Network_State();
-    if (Network_ScreenAlive() && st.transfer_mode && msg->generation == st.generation.load()) {
-        st.transfer_scan_message = msg->text;
-        if (st.transfer_scan_timer) {
-            lv_timer_delete(st.transfer_scan_timer);
-        }
-        st.transfer_scan_timer = lv_timer_create(
-            [](lv_timer_t* timer) {
-                auto& state = Network_State();
-                state.transfer_scan_timer = nullptr;
-                state.transfer_scan_pending = false;
-                state.transfer_scan_message.clear();
-                lv_timer_delete(timer);
-                if (Network_ScreenAlive() && state.transfer_mode) {
-                    Network_RebuildListPage();
-                }
-            },
-            1200, nullptr);
-        if (!st.transfer_scan_timer) {
-            st.transfer_scan_pending = false;
-            st.transfer_scan_message.clear();
-        }
-        Network_RebuildListPage();
-    }
-    delete msg;
-}
-
-void Network_PostScanResult(const char* text) {
-    auto& st = Network_State();
-    if (!st.transfer_mode) {
-        Network_PostStatus(text);
-        return;
-    }
-    if (!st.screen_active) {
-        return;
-    }
-    auto* msg = new NetworkStatusMessage{};
-    msg->generation = st.generation.load();
-    snprintf(msg->text, sizeof(msg->text), "%s", text ? text : "");
-    if (!ScreenLvAsync(ApplyScanResult, msg)) {
-        delete msg;
-    }
-}
+LV_FONT_DECLARE(font_awesome_30_1);
 
 static void OnTransferPasswordClicked(lv_event_t* e) {
     lv_event_stop_bubbling(e);
@@ -91,10 +48,10 @@ static void OnTransferPasswordClicked(lv_event_t* e) {
 
 static void RebuildTransferLists() {
     auto& st = Network_State();
-    if (st.ui.list == nullptr) {
+    if (!st.ui.list || st.transfer_scan_timer) {
         return;
     }
-    const bool busy = st.scan_in_progress || st.transfer_scan_pending;
+    st.ui.status_lbl = nullptr;
     st.ui.scan_btn = nullptr;
     lv_obj_scroll_to_y(st.ui.list, 0, LV_ANIM_OFF);
     lv_obj_clear_flag(st.ui.list, LV_OBJ_FLAG_SCROLLABLE);
@@ -105,15 +62,15 @@ static void RebuildTransferLists() {
     lv_obj_set_scrollbar_mode(st.ui.list, LV_SCROLLBAR_MODE_OFF);
     lv_obj_clean(st.ui.list);
     lv_obj_update_layout(st.ui.screen);
-    if (busy) {
+    if (st.scan_in_progress) {
         auto* message = lv_label_create(st.ui.list);
+        st.ui.status_lbl = message;
         lv_obj_add_flag(message, LV_OBJ_FLAG_FLOATING);
         lv_obj_set_width(message, LV_PCT(100));
         lv_label_set_long_mode(message, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_font(message, Network_UiFont(), 0);
         lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
-        lv_label_set_text(message, st.transfer_scan_message.empty() ? LangString_NETWORK_SCANNING_SHORT
-                                                                    : st.transfer_scan_message.c_str());
+        lv_label_set_text(message, LangString_NETWORK_SCANNING_SHORT);
         lv_obj_center(message);
         return;
     }
@@ -229,7 +186,7 @@ static void RebuildTransferLists() {
     lv_obj_set_style_pad_bottom(footer, footer_pad_bottom, 0);
     lv_obj_set_flex_flow(footer, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(footer, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    st.ui.scan_btn = Network_MakeBtn(footer, LangString_CLOUD_REFRESH, kActionBtnW, kActionBtnH, Network_OnScanClicked);
+    st.ui.scan_btn = Network_MakeBtn(footer, LangString_CLOUD_REFRESH, kActionBtnW, kActionBtnH, Network_ScheduleScan);
 }
 
 void Network_OnSavedSetDefault(lv_event_t* e) {
@@ -323,23 +280,6 @@ void Network_RebuildNearbyPage() {
         lv_obj_set_style_text_font(right, UiFont(), 0);
         lv_obj_clear_flag(right, LV_OBJ_FLAG_CLICKABLE);
     }
-}
-
-void Network_SetStatus(const char* text) {
-    if (Network_State().transfer_mode) {
-        return;
-    }
-    if (Network_State().ui.status_lbl != nullptr) {
-        lv_label_set_text(Network_State().ui.status_lbl, text != nullptr ? text : "");
-    }
-}
-
-void Network_AsyncSetStatus(void* p) {
-    auto* msg = static_cast<NetworkStatusMessage*>(p);
-    if (Network_ScreenAlive() && msg->generation == Network_State().generation.load()) {
-        Network_SetStatus(msg->text);
-    }
-    delete msg;
 }
 
 void Network_RebuildSavedPage() {
@@ -502,6 +442,7 @@ static void ShowSettingsNetwork(std::string ssid, wifi_auth_mode_t authmode) {
     state.settings_detail = true;
     state.pending_ssid = ssid;
     state.pending_authmode = authmode;
+    state.ui.scan_btn = nullptr;
     lv_obj_clean(state.ui.list);
     SettingsScreen::SetWifiDetail(ssid.c_str());
     auto* info = SettingsCreateListGroup(state.ui.list);
@@ -558,13 +499,33 @@ static void AddSettingsNetwork(lv_obj_t* group, const std::string& ssid, wifi_au
     lv_obj_add_event_cb(row, Network_OnNearbyItemDelete, LV_EVENT_DELETE, context);
 }
 
+static void CreateOtherNetworksHeading(lv_obj_t* section) {
+    auto* heading = SettingsCreateSection(section, LangString_SETTINGS_WIFI_OTHER_NETWORKS);
+    lv_obj_set_flex_flow(heading, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(heading, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_flex_grow(lv_obj_get_child(heading, 0), 1);
+
+    const int height = std::max<int>(kActionBtnH, Network_UiLineH() + 2 * kBtnBorderW);
+    auto* button = Network_MakeBtn(heading, LangString_CLOUD_REFRESH, LV_SIZE_CONTENT, height, Network_ScheduleScan);
+    lv_obj_set_style_pad_hor(button, UiSx(10), 0);
+    lv_obj_set_style_pad_column(button, UiSx(6), 0);
+    lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW_REVERSE);
+    lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    auto* icon = lv_label_create(button);
+    lv_label_set_text(icon, FONT_AWESOME_ARROWS_ROTATE);
+    lv_obj_set_style_text_font(icon, &font_awesome_30_1, 0);
+    lv_obj_set_style_text_color(icon, UiColorForeground(), 0);
+    Network_State().ui.scan_btn = button;
+    Network_StyleScanBtn();
+}
+
 static void RebuildSettingsNetworks() {
     auto& state = Network_State();
     if (!state.ui.list || state.settings_detail) {
         return;
     }
-    // 周期扫描时保留上次列表，避免当前阅读位置和按下目标反复变化。
-    if (state.scan_in_progress && lv_obj_get_child_count(state.ui.list) > 0) {
+    // 刷新期间保留上次列表，避免当前阅读位置和按下目标反复变化。
+    if (state.scan_in_progress && state.ui.scan_btn) {
         return;
     }
     if (TouchUiFingerIsDown()) {
@@ -573,6 +534,7 @@ static void RebuildSettingsNetworks() {
     }
     state.settings_list_dirty = false;
     const int offset = lv_obj_get_scroll_y(state.ui.screen);
+    state.ui.scan_btn = nullptr;
     lv_obj_clean(state.ui.list);
     const auto saved = SsidManager::GetInstance().GetSsidList();
     lv_obj_set_style_pad_row(state.ui.list, kSettingsSectionGap, 0);
@@ -595,7 +557,8 @@ static void RebuildSettingsNetworks() {
     if (saved.empty()) {
         SettingsNetworkMessage(saved_group, LangString_NETWORK_SAVED_EMPTY);
     }
-    auto* other_section = SettingsCreateSection(state.ui.list, LangString_SETTINGS_WIFI_OTHER_NETWORKS);
+    auto* other_section = SettingsCreateSection(state.ui.list);
+    CreateOtherNetworksHeading(other_section);
     auto* other_group = SettingsCreateListGroup(other_section);
     for (const auto& ap : state.scan_results) {
         if (std::any_of(saved.begin(), saved.end(), [&](const SsidItem& item) { return item.ssid == ap.ssid; })) {
@@ -648,18 +611,6 @@ void Network_OnSavedBtnDelete(lv_event_t* e) {
     delete static_cast<SavedActionCtx*>(lv_event_get_user_data(e));
 }
 
-void Network_PostStatus(const char* text) {
-    if (!Network_State().screen_active) {
-        return;
-    }
-    auto* msg = new NetworkStatusMessage{};
-    msg->generation = Network_State().generation.load();
-    snprintf(msg->text, sizeof(msg->text), "%s", text != nullptr ? text : "");
-    if (!ScreenLvAsync(Network_AsyncSetStatus, msg)) {
-        delete msg;
-    }
-}
-
 void Network_OnNearbyItemClicked(lv_event_t* e) {
     auto* ctx = static_cast<NearbyClickCtx*>(lv_event_get_user_data(e));
     if (ctx == nullptr) {
@@ -691,12 +642,7 @@ void Network_PostRebuildList() {
     if (!Network_State().screen_active) {
         return;
     }
-    // 列表重建使用普通 UI 队列，与状态更新按入队顺序执行。
     if (!ScreenLvAsync(Network_AsyncRebuildList)) {
         ESP_LOGW(TAG, "Network_PostRebuildList async failed");
     }
-}
-
-void Network_OnScanClicked(lv_event_t* /*e*/) {
-    Network_ScheduleScan();
 }

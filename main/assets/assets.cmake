@@ -1,6 +1,7 @@
 # 应用资源：图标生成、镜像打包及网页嵌入。由main组件注册后加载。
 set(AP_FILEMAN_GZ "${CMAKE_CURRENT_BINARY_DIR}/ap_fileman.html.gz")
 set(AP_FILEMAN_JS_GZ "${CMAKE_CURRENT_BINARY_DIR}/ap_fileman.js.gz")
+set(AP_FILEMAN_RU_GZ "${CMAKE_CURRENT_BINARY_DIR}/ap_fileman_ru.html.gz")
 set(AP_FILEMAN_EN_GZ "${CMAKE_CURRENT_BINARY_DIR}/ap_fileman_en.html.gz")
 set(AP_FILEMAN_TW_GZ "${CMAKE_CURRENT_BINARY_DIR}/ap_fileman_tw.html.gz")
 
@@ -25,14 +26,20 @@ target_sources(${COMPONENT_LIB} PRIVATE "${_home_icon_pixels}" "${CMAKE_CURRENT_
 
 target_add_binary_data(${COMPONENT_LIB} "${PROJECT_DIR}/main/assets/embedded/margin_calibration.png" BINARY)
 
-foreach(_shutdown_lang en zh)
-    set(_shutdown_source "${PROJECT_DIR}/main/assets/embedded/bg_shutdown_${_shutdown_lang}.a2i1")
-    set(_shutdown_packed "${CMAKE_CURRENT_BINARY_DIR}/bg_shutdown_${_shutdown_lang}.a2i1.z")
-    add_custom_command(OUTPUT "${_shutdown_packed}"
-        COMMAND ${PYTHON} "${PROJECT_DIR}/tools/assets/compress_binary.py" "${_shutdown_source}" "${_shutdown_packed}"
-        DEPENDS "${_shutdown_source}" "${PROJECT_DIR}/tools/assets/compress_binary.py"
+set(_packed_sources
+    "${PROJECT_DIR}/main/assets/embedded/bg_shutdown_en.a2i1"
+    "${PROJECT_DIR}/main/assets/embedded/bg_shutdown_zh.a2i1")
+if(_touch_firmware)
+    list(APPEND _packed_sources "${_touch_firmware}")
+endif()
+foreach(_source IN LISTS _packed_sources)
+    get_filename_component(_name "${_source}" NAME)
+    set(_packed "${CMAKE_CURRENT_BINARY_DIR}/${_name}.z")
+    add_custom_command(OUTPUT "${_packed}"
+        COMMAND ${PYTHON} "${PROJECT_DIR}/tools/assets/compress_binary.py" "${_source}" "${_packed}"
+        DEPENDS "${_source}" "${PROJECT_DIR}/tools/assets/compress_binary.py"
         VERBATIM)
-    target_add_binary_data(${COMPONENT_LIB} "${_shutdown_packed}" BINARY)
+    target_add_binary_data(${COMPONENT_LIB} "${_packed}" BINARY)
 endforeach()
 
 set(_quick_icon_dir "${PROJECT_DIR}/main/assets/embedded/quick_controls")
@@ -87,21 +94,37 @@ add_custom_command(OUTPUT "${LANG_LITERALS_HEADER}"
 add_custom_target(language_literals DEPENDS "${LANG_LITERALS_HEADER}")
 add_dependencies(${COMPONENT_LIB} language_literals)
 
-add_custom_command(OUTPUT "${AP_FILEMAN_GZ}" "${AP_FILEMAN_EN_GZ}" "${AP_FILEMAN_TW_GZ}" "${AP_FILEMAN_JS_GZ}"
+add_custom_command(OUTPUT "${AP_FILEMAN_RU_GZ}" "${AP_FILEMAN_GZ}" "${AP_FILEMAN_EN_GZ}" "${AP_FILEMAN_TW_GZ}" "${AP_FILEMAN_JS_GZ}"
     COMMAND "${PYTHON}" "${PROJECT_DIR}/tools/assets/pack_ap_fileman.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/cloud/ap/fileman.html"
         "${CMAKE_CURRENT_BINARY_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/lang_home.cc"
     DEPENDS "${PROJECT_DIR}/tools/assets/pack_ap_fileman.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/cloud/ap/fileman.ru.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/cloud/ap/fileman.html"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/lang_home.cc"
         "${PROJECT_DIR}/tools/assets/gen_lang.py"
     VERBATIM)
 
 target_add_binary_data(${COMPONENT_LIB} "${AP_FILEMAN_GZ}" BINARY)
+target_add_binary_data(${COMPONENT_LIB} "${AP_FILEMAN_RU_GZ}" BINARY)
 target_add_binary_data(${COMPONENT_LIB} "${AP_FILEMAN_EN_GZ}" BINARY)
 target_add_binary_data(${COMPONENT_LIB} "${AP_FILEMAN_TW_GZ}" BINARY)
 target_add_binary_data(${COMPONENT_LIB} "${AP_FILEMAN_JS_GZ}" BINARY)
 
-# 中英文页面共用同一份标识图片。
+# 三种语言页面共用同一份标识图片。
 target_add_binary_data(${COMPONENT_LIB} "${CMAKE_CURRENT_SOURCE_DIR}/ui/apps/cloud/ap/cloudzao-logo.png" BINARY)
+
+# UI 语言打包 zh/en/tw 三语（目录四栏 name/zh/en/tw）；俄文不打包，
+# GLOBAL 不启用 ru 选项。打包顺序 zh=0、en=1、tw=2，须与 lang_home.cc 一致。
+set(UI_LANGUAGE_DATA "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_language_data.h")
+add_custom_command(OUTPUT "${UI_LANGUAGE_DATA}"
+    COMMAND "${PYTHON}" "${PROJECT_DIR}/tools/assets/pack_ui_languages.py"
+        --source "${CMAKE_CURRENT_SOURCE_DIR}/assets/lang_home.cc"
+        --output "${UI_LANGUAGE_DATA}"
+    DEPENDS "${PROJECT_DIR}/tools/assets/pack_ui_languages.py"
+        "${PROJECT_DIR}/tools/assets/gen_lang.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/lang_home.cc"
+    VERBATIM)
+add_custom_target(ui_language_data DEPENDS "${UI_LANGUAGE_DATA}")
+add_dependencies(${COMPONENT_LIB} ui_language_data)

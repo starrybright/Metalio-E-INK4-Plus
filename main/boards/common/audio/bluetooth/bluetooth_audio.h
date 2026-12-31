@@ -5,7 +5,6 @@
 #include <vector>
 #include <driver/uart.h>
 #include <esp_err.h>
-#include "sdkconfig.h"
 
 struct BluetoothAudioConfig {
     uart_port_t uart_port;                                        // 板级 UART 端口
@@ -14,9 +13,20 @@ struct BluetoothAudioConfig {
     void (*on_uart_data)(const std::vector<uint8_t>&) = nullptr;  // 共享串口的附加接收处理
     const char* device_name = nullptr;                            // 新版模块使用的设备名称
     bool shared_gpio_uart = false;                                // 与 GPIO 扩展器共用串口，由板级探测后启动音频
+    bool (*wake_ready)() = nullptr;                               // 共享串口恢复时等待首帧，并确认 GPIO 可用
+    void (*restore_pins)() = nullptr;                             // 模式切换后恢复扩展引脚电平
 };
 
 class AudioCodec;
+
+/** @brief 从模块应答提取模式号，未识别时返回零。 */
+unsigned BluetoothAudio_ParseMode(const char* reply);
+
+/** @brief 查询音频模块与 GPIO 扩展器是否共用串口。 */
+bool BluetoothAudio_SharesGpioUart();
+
+/** @brief 切换工作模式，按需等待应答。模式 4 始终等待休眠应答。 */
+esp_err_t BluetoothAudio_SendMode(unsigned mode, bool wait_ack = false);
 
 /**
  * @brief 返回板级 AudioCodec（转发 Board::GetAudioCodec）
@@ -43,11 +53,12 @@ void BluetoothAudio_OnPowerOff();
 
 /**
  * @brief 记录恢复供电时间，供后台初始化等待电源稳定
+ * @param resume_mode 手动复位或待机唤醒时恢复原工作模式，其他上电路径使用默认模式
  */
-void BluetoothAudio_OnPowerRestored();
+void BluetoothAudio_OnPowerRestored(bool resume_mode = false);
 
 /**
- * @brief 等待 AT 模式1 就绪
+ * @brief 等待目标音频模式就绪
  * @param timeout_ms 最长等待毫秒；等待操作仅供后台任务使用
  * @param still_needed 可选继续等待条件，失效时立即结束等待
  * @return true 已就绪且继续等待条件仍成立
@@ -61,9 +72,12 @@ bool BluetoothAudio_WaitModeReady(int timeout_ms = 2000, std::function<bool()> s
 bool BluetoothAudio_EnsureStarted();
 
 /**
- * @brief 当前电源周期已收到明确的 SET MODE 1 成功应答
+ * @brief 当前电源周期已确认目标音频模式
  */
 bool BluetoothAudio_ModeReady();
+
+/** @brief 在模式 1 下发送采样率命令并等待模块切换，实际时钟由 I2S 启动后校验 */
+bool BluetoothAudio_SetSampleRate(uint32_t rate);
 
 enum class BluetoothAudioState {
     NotReady,      // 未开始初始化或硬件尚未供电
@@ -90,13 +104,14 @@ bool BluetoothAudio_GetVersion(char* version, size_t capacity);
 /** @brief 判断已确认的固件版本是否支持模式二断开与清除配对命令。 */
 bool BluetoothAudio_SupportsLinkCommands();
 
-#if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
+/** @brief 读取最近两秒的电量应答，返回到期时间（微秒），无有效数据时返回零 */
+int64_t BluetoothAudio_GetBattery(uint16_t& percent, uint16_t& voltage_mv);
+
 /**
  * @brief 由电量任务异步查询电量，获取最近两秒内的百分比和毫伏值，无有效应答时电压为零。
  * @return 最近一次有效应答的到期时间，单位为微秒。
  */
 int64_t BluetoothAudio_PollBattery(uint16_t& percent, uint16_t& voltage_mv);
-#endif
 
 /**
  * @brief 设置板级功放使能状态

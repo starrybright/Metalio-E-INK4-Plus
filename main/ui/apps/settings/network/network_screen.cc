@@ -97,20 +97,11 @@ void Network_OpenStatusOverlay(const char* msg) {
 void Network_OnScreenUnload(lv_event_t* /*e*/) {
     ESP_LOGI(TAG, "unload");
     Network_State().screen_active = false;
-    Network_State().generation.fetch_add(1);
-    if (Network_State().transfer_scan_timer) {
-        lv_timer_delete(Network_State().transfer_scan_timer);
-        Network_State().transfer_scan_timer = nullptr;
-    }
-    Network_State().transfer_scan_pending = false;
-    Network_State().transfer_scan_message.clear();
     Network_ClosePasswordPage();
     Network_CloseStatusOverlay();
     Network_StopForScreen();
     Network_State().ui = {};
     Network_State().scan_results.clear();
-    Network_State().scan_in_progress = false;
-    Network_State().connect_in_progress = false;
 }
 
 bool Network_ScreenAlive() {
@@ -235,8 +226,10 @@ lv_obj_t* Network_MakeBtn(lv_obj_t* parent, const char* text, lv_coord_t w, lv_c
     lv_label_set_text(lbl, text);
     lv_obj_set_style_text_font(lbl, UiFont(), 0);
     lv_obj_set_style_text_color(lbl, UiColorForeground(), 0);
-    ScreenFitLabel(lbl, w - 12, h - 8);
-    lv_obj_center(lbl);
+    if (w != LV_SIZE_CONTENT) {
+        ScreenFitLabel(lbl, w - 12, h - 8);
+        lv_obj_center(lbl);
+    }
     lv_obj_clear_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
     return btn;
 }
@@ -261,28 +254,27 @@ void Network_StyleTabBtn(lv_obj_t* btn, bool selected) {
     }
 }
 
-void Network_StyleScanBtn(bool enabled) {
-    if (Network_State().ui.scan_btn == nullptr) {
+void Network_StyleScanBtn() {
+    auto& state = Network_State();
+    auto* button = state.ui.scan_btn;
+    if (!button) {
         return;
     }
-    if (enabled) {
-        lv_obj_add_flag(Network_State().ui.scan_btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_opa(Network_State().ui.scan_btn, LV_OPA_COVER, 0);
-    } else {
-        lv_obj_clear_flag(Network_State().ui.scan_btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_opa(Network_State().ui.scan_btn, LV_OPA_50, 0);
+    const bool enabled = !state.scan_in_progress;
+    lv_obj_set_flag(button, LV_OBJ_FLAG_CLICKABLE, enabled);
+    lv_obj_set_style_bg_opa(button, enabled ? LV_OPA_COVER : LV_OPA_50, 0);
+    if (state.settings_mode) {
+        lv_label_set_text(lv_obj_get_child(button, 0), enabled ? LangString_CLOUD_REFRESH : LangString_CLOUD_REFRESHING);
     }
 }
 
 lv_obj_t* NetworkScreen::Create() {
     CloseTransfer();
-    Network_State().generation.fetch_add(1);
+    Network_State().settings_mode = false;
     Network_State().transfer_mode = false;
     Network_State().retry_ssid.clear();
     Network_State().transfer_info = {};
     Network_State().screen_active = true;
-    Network_State().scan_in_progress = false;
-    Network_State().connect_in_progress = false;
     Network_State().scan_results.clear();
     Network_State().tab = Tab::kNearby;
     Network_State().nearby_page = 0;
@@ -361,7 +353,7 @@ lv_obj_t* NetworkScreen::Create() {
     lv_obj_set_flex_align(action_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     Network_State().ui.scan_btn =
-        Network_MakeBtn(action_row, LangString_NETWORK_SCAN, kActionBtnW, kActionBtnH, Network_OnScanClicked);
+        Network_MakeBtn(action_row, LangString_NETWORK_SCAN, kActionBtnW, kActionBtnH, Network_ScheduleScan);
     Network_State().ui.clear_btn =
         Network_MakeBtn(action_row, LangString_NETWORK_CLEAR_ALL, kActionBtnW, kActionBtnH, Network_OnClearSaved);
     lv_obj_add_flag(Network_State().ui.clear_btn, LV_OBJ_FLAG_HIDDEN);
@@ -377,7 +369,6 @@ lv_obj_t* NetworkScreen::Create() {
     lv_obj_set_size(Network_State().ui.pwd_page, LV_HOR_RES, body_height);
 
     Network_RefreshPageSizes();
-    Network_RebuildListPage();
 
     ScreenSetIsHome(false);
     VkKeyScreenDesc keys{NetworkScreen::Create, NetworkScreen::OnVkKey};
@@ -385,7 +376,6 @@ lv_obj_t* NetworkScreen::Create() {
     VkKey_AttachScreen(scr, kScreenId, keys);
 
     Network_BindWifiSetup(scr);
-    Network_ScheduleScan();
     return scr;
 }
 
@@ -394,19 +384,14 @@ void NetworkScreen::BuildTransfer(lv_obj_t* parent) {
     if (st.screen_active || parent == nullptr) {
         return;
     }
-    st.generation.fetch_add(1);
     st.settings_mode = false;
     st.transfer_mode = true;
     st.transfer_info = {};
-    st.transfer_scan_pending = false;
-    st.transfer_scan_message.clear();
     st.retry_ssid.clear();
     st.scan_results.clear();
     st.nearby_page = 0;
     st.saved_page = 0;
     st.tab = Tab::kNearby;
-    st.scan_in_progress = false;
-    st.connect_in_progress = false;
     st.ui = {};
     st.ui.screen = parent;
     st.screen_active = true;
@@ -419,13 +404,6 @@ void NetworkScreen::BuildTransfer(lv_obj_t* parent) {
     lv_obj_set_style_pad_bottom(body, kBodyPad / 4, 0);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(body, kBodyRowGap, 0);
-    st.ui.status_lbl = lv_label_create(body);
-    lv_obj_set_width(st.ui.status_lbl, LV_PCT(100));
-    lv_label_set_long_mode(st.ui.status_lbl, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_text_font(st.ui.status_lbl, Network_UiFont(), 0);
-    lv_label_set_text(st.ui.status_lbl, "");
-    lv_obj_add_flag(st.ui.status_lbl, LV_OBJ_FLAG_HIDDEN);
-
     st.ui.list = lv_obj_create(body);
     Network_Strip(st.ui.list);
     lv_obj_set_width(st.ui.list, LV_PCT(100));
@@ -436,8 +414,6 @@ void NetworkScreen::BuildTransfer(lv_obj_t* parent) {
     lv_obj_set_size(st.ui.pwd_page, LV_PCT(100), LV_PCT(100));
     lv_obj_add_flag(st.ui.pwd_page, LV_OBJ_FLAG_FLOATING);
     Network_BindWifiSetup(parent);
-    Network_ScheduleScan();
-    Network_RebuildListPage();
 }
 
 bool NetworkScreen::BuildSettings(lv_obj_t* parent) {
@@ -449,10 +425,8 @@ bool NetworkScreen::BuildSettings(lv_obj_t* parent) {
         return state.settings_mode && state.ui.screen == parent;
     }
     lv_obj_update_layout(parent);
-    state.generation.fetch_add(1);
     state.settings_mode = true;
     state.settings_detail = false;
-    state.settings_list_dirty = false;
     state.transfer_mode = false;
     state.scan_results.clear();
     state.ui = {};
@@ -473,8 +447,6 @@ bool NetworkScreen::BuildSettings(lv_obj_t* parent) {
     lv_obj_set_size(state.ui.pwd_page, LV_PCT(100), lv_obj_get_content_height(parent));
     lv_obj_add_flag(state.ui.pwd_page, LV_OBJ_FLAG_FLOATING);
     Network_BindWifiSetup(parent);
-    Network_ScheduleScan();
-    Network_RebuildListPage();
     return true;
 }
 

@@ -65,7 +65,6 @@ struct ListCoverItem {
     int max_h = 0;      // 封面目标最大高度，零表示仅补属性
     size_t target = 0;  // 同一代次中的 UI 目标下标
     ThumbnailFit fit;   // UI 线程确定显示方式，后台只处理像素
-    bool directory = false; // 请求文件夹内的四张缩略图
 };
 
 struct ListCoverFillWork : ScreenUiCompletion {
@@ -286,7 +285,7 @@ static void RunListCoverWork(ListCoverFillWork* work) {
             if (!access || SdAccessIsQuiescing()) {
                 break;
             }
-            if (item.directory) {
+            if (item.info.directory) {
                 result.folder = LoadFolderPreview(item, work->token);
                 if (result.folder) {
                     result.target = item.target;
@@ -415,10 +414,9 @@ void ScheduleListCoverFill() {
                 s_list_targets.push_back({pending.host, pending.slot});
                 lv_obj_add_event_cb(pending.host, ListCoverHostDeleted, LV_EVENT_DELETE, nullptr);
             }
-            const bool directory = pending.max_w > 0 && !pending.slot;
             const bool fill = st.shelf.reading_layout && lv_obj_get_screen(pending.host) == st.shelf.list_scr;
             const auto fit = fill ? ThumbnailFit::Cover : ThumbnailFit::Contain;
-            work->items.push_back({pending.info, pending.max_w, pending.max_h, target, fit, directory});
+            work->items.push_back({pending.info, pending.max_w, pending.max_h, target, fit});
         }
         {
             std::lock_guard<std::mutex> lock(s_list_work_mutex);

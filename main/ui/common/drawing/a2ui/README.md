@@ -27,10 +27,16 @@ a2ui_handle_json(json);  /* under LVGL lock */
 | `Column` / `Row` / `Card` | 布局 |
 | `Text` / `RichText` | 纯文本 / 粗细 span |
 | **`Math` / `Formula`** | **设备端 LaTeX 子集公式排版**（见下节） |
-| `Image` | A2I1 异步图 |
+| `Image` | 异步加载图片或显示本地缩略图 |
 | `Header` / `Badge` / `ListItem` / `Status` / `Progress` / `Button` / `Divider` / `Spacer` | 其它 UI |
 
 ---
+
+## 百问正文排版
+
+百问助手在分页前合并同一段落的续接文本，按常规和粗体字形的实际宽度断行。可折行正文复用阅读器的标点避让、英文断词和字距计算规则。自动折行的行按可用宽度两端对齐，段末和手动换行处保留自然字距。
+
+分页结果由 `a2ui_text.cc` 逐行绘制，避免富文本控件再次换行。普通 `RichText` 仍由 LVGL 自动折行。云信语音保留基于原文偏移的增量分页方式。
 
 ## Math（设备端 LaTeX 公式）
 
@@ -181,11 +187,11 @@ cp -f fonts/MiSans-Mixed/fonts_misans_25_30.fontpack ../../main/assets/fonts/fon
 
 ---
 
-## Image（A2I1）
+## Image
 
-设备只收 **A2I1** 二进制（服务端已二值化）。布局见 `tools/a2i1/README.md`；与本地关机资源 `bg_shutdown.a2i1` 同一格式。
+对话图片按声明尺寸等比缩小到正文或卡片的可用区域，未声明尺寸时使用默认显示框。图片加载后由 LVGL 在框内等比居中显示，正文中的小图不放大。点击图片可查看大图，点击画面、关闭按钮或按返回键、翻页键退出。本地发送记录只保留缩略图，不支持放大。
 
-同一 `updateComponents` 可含多张 Image：每张图独立 surface（像素缓冲），由 **单 worker + FIFO** 依次拉缓存/HTTP 上屏；翻页仍 `abort → 毁控件 → clear`。硬上限见 `A2UI_IMG_MAX_SURFACES`（默认 3，内存保护，不是协议「一图一更新」）。单次下载峰值见 `A2UI_IMG_MAX_DOWNLOAD`（64KB，覆盖全屏 800×480 I1）。
+异步任务按队列顺序加载并校验图片。A2L8 直接使用包内灰度像素，A2I1 解码为 L8。正文与大图共享同一份像素，页面重绘时先取消旧任务、销毁控件，再释放正文引用。最后一个视图关闭后清理图像缓存和像素。正文同时显示的图片数量由 `A2UI_IMG_MAX_SURFACES` 限制。
 
 ## Image 会话缓存（SD）
 

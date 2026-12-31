@@ -121,6 +121,19 @@ public:
     esp_err_t SendAt(const std::string& cmd, std::string& response, uint32_t timeout_ms = 1000,
                      int64_t deadline_us = 0);
 
+    enum class SimSwitchResult {
+        Success, OfflineFailed, SelectFailed, OnlineFailed, Cancelled, QueryFailed, SlotMismatch
+    };
+
+    /**
+     * @brief 查询当前 SIM 通道，失败或取消时返回 -1
+     * @param deadline_us 绝对截止时间，非零时仅尝试一次
+     */
+    int ReadSimSlot(const std::atomic<bool>* cancelled, int64_t deadline_us = 0);
+
+    /** @brief 切换 SIM 通道并回读校验，失败或取消时仍尝试恢复射频 */
+    SimSwitchResult SwitchAndVerifySim(int slot, const std::atomic<bool>* cancelled);
+
     /**
      * @brief 同步发送 AT 命令并收集后续通知，直到出现完成标记
      * @param done_marker 标记操作完成的响应子串
@@ -298,6 +311,7 @@ private:
 
     // Initialization sequence
     esp_err_t RunNormalModeInitSequence();
+    bool SendSimCommand(const char* command, uint32_t timeout_ms, const char* stage, const std::atomic<bool>* cancelled);
     bool CheckSimCard();
     bool WaitForRegistration(uint32_t timeout_ms);
     void QueryModemInfo();

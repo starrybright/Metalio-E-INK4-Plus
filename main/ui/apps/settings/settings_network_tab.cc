@@ -244,6 +244,9 @@ static void BuildSimSection(lv_obj_t* page) {
 #endif
     s_ui.sim_int_btn = SettingsCreateListRow(sim_list, LangString_SETTINGS_NET_SIM_INT, "",
                                               OnSimClicked, kSimSlotInternal, false);
+#if BOARD_CELLULAR_HAS_EXTERNAL_SIM
+    SettingsCreateSectionHint(section, LangString_SETTINGS_NET_SIM_EXT_HINT);
+#endif
 }
 
 void SettingsNetworkTab_BuildWifi(lv_obj_t* page) {

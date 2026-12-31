@@ -1,5 +1,4 @@
 // assistant_fonts.cc — UI fonts / a2ui init
-#include <cstring>
 #include <esp_log.h>
 #include "ui/apps/assistant/assistant_screen_priv.h"
 #include "ui/common/drawing/a2ui/a2ui.h"
@@ -31,22 +30,6 @@ lv_coord_t Assistant_GlyphWidth(const lv_font_t* font, uint32_t cp) {
     }
     const lv_coord_t w = static_cast<lv_coord_t>(lv_font_get_glyph_width(font, cp, 0));
     return w > 0 ? w : 1;
-}
-
-lv_coord_t Assistant_VariantLetterSpace(const char* variant) {
-    if (variant == nullptr) {
-        return 0;
-    }
-    if (std::strcmp(variant, "title") == 0) {
-        return 2;
-    }
-    if (std::strcmp(variant, "subtitle") == 0) {
-        return 1;
-    }
-    if (std::strcmp(variant, "display") == 0) {
-        return 3;
-    }
-    return 0;
 }
 
 const lv_font_t* Assistant_FontFor(bool bold) {

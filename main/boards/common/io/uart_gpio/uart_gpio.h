@@ -5,7 +5,7 @@
 void UartGpioPause();
 
 /** @brief 重新确认协议版本并恢复输入中断和后台采样。 */
-esp_err_t UartGpioResume();
+esp_err_t UartGpioResume(unsigned info_attempts = 10);
 
 /** @brief 同步更新输入快照，供浅睡唤醒后锁存按键。 */
 esp_err_t UartGpioRefreshInputs();

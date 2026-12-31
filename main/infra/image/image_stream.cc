@@ -1018,6 +1018,37 @@ static bool DecodeJpegSource(const ImageDecodeInput& input, FILE* file, int max_
     #endif
 }
 
+bool DecodeBufferedImageToL8(const ImageDecodeInput& input, size_t size, int max_w, int max_h, RasterImage& out,
+                             ImageDecodeCancelled cancelled, void* context) {
+    out.Reset();
+    if (!input.read || !size || (cancelled && cancelled(context))) {
+        return false;
+    }
+    if (!FirmwarePsramCanAllocate(size)) {
+        ESP_LOGW(TAG, "operation=decode_buffered stage=budget bytes=%u", unsigned(size));
+        return false;
+    }
+    std::unique_ptr<uint8_t, decltype(&heap_caps_free)> bytes(
+        static_cast<uint8_t*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)), heap_caps_free);
+    if (!bytes) {
+        ESP_LOGW(TAG, "operation=decode_buffered stage=allocation bytes=%u", unsigned(size));
+        return false;
+    }
+    size_t pos = 0;
+    while (pos < size) {
+        if (cancelled && cancelled(context)) {
+            return false;
+        }
+        const size_t n = input.read(input.context, bytes.get() + pos, std::min(kChunkIo, size - pos));
+        if (!n) {
+            ESP_LOGW(TAG, "operation=decode_buffered stage=read offset=%u", unsigned(pos));
+            return false;
+        }
+        pos += n;
+    }
+    return DecodeImageToL8(bytes.get(), size, max_w, max_h, out, cancelled, context);
+}
+
 bool DecodeJpegStreamToL8(const ImageDecodeInput& input, int max_w, int max_h, RasterImage& out,
                           ImageDecodeCancelled cancelled, void* context, ImageDecodeError* error) {
     return DecodeJpegSource(input, nullptr, max_w, max_h, out, cancelled, context, error);

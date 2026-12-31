@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <string_view>
 #include <esp_check.h>
 #include <esp_log.h>
 #include <esp_ipc.h>
@@ -18,6 +19,7 @@
 #include <lwip/tcpip.h>
 #include "infra/tasks/task_create.h"
 #include "uart_eth_modem.h"
+#include "config.h"
 
 // Static member definitions
 constexpr uint8_t UartEthModem::kHandshakeRequest[];
@@ -391,6 +393,118 @@ esp_err_t UartEthModem::SendAt(const std::string& cmd, std::string& response, ui
 
     // Response contains neither OK nor ERROR (unexpected)
     return ESP_FAIL;
+}
+
+static int ParseSimSlot(const std::string& response) {
+    constexpr std::string_view key = "\"SimSlot\"";
+    size_t pos = response.find(key);
+    if (pos == std::string::npos) {
+        return -1;
+    }
+    pos = response.find_first_not_of(" \t", pos + key.size());
+    if (pos == std::string::npos || response[pos] != ',') {
+        return -1;
+    }
+    pos = response.find_first_not_of(" \t", pos + 1);
+    if (pos == std::string::npos || (response[pos] != '0' && response[pos] != '1')) {
+        return -1;
+    }
+    if (pos + 1 < response.size() && std::string_view(" \t\r\n,").find(response[pos + 1]) == std::string_view::npos) {
+        return -1;
+    }
+    return response[pos] - '0';
+}
+
+int UartEthModem::ReadSimSlot(const std::atomic<bool>* cancelled, int64_t deadline_us) {
+    const int attempts = deadline_us ? 1 : 3;
+    std::string response;
+    esp_err_t error = ESP_ERR_TIMEOUT;
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        if (cancelled && cancelled->load()) {
+            return -1;
+        }
+        error = SendAt("AT+ECSIMCFG?", response, 3000, deadline_us);
+        if (error == ESP_OK) {
+            const int slot = ParseSimSlot(response);
+            if (slot >= 0 && response.find("ERROR") == std::string::npos) {
+                return slot;
+            }
+            error = ESP_ERR_INVALID_RESPONSE;
+        }
+        if (attempt + 1 < attempts) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+        }
+    }
+    ESP_LOGW(kTag, "operation=sim stage=query result=failed code=%d", int(error));
+    return -1;
+}
+
+bool UartEthModem::SendSimCommand(const char* command, uint32_t timeout_ms,
+                                  const char* stage, const std::atomic<bool>* cancelled) {
+    constexpr int kAttempts = 3;
+    std::string response;
+    esp_err_t error = ESP_FAIL;
+    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+        if (cancelled && cancelled->load()) {
+            return false;
+        }
+        response.clear();
+        error = SendAt(command, response, timeout_ms);
+        if (error == ESP_OK && response.find("OK") != std::string::npos && response.find("ERROR") == std::string::npos) {
+            return true;
+        }
+        if (error == ESP_ERR_INVALID_STATE) {
+            break;
+        }
+        if (error == ESP_OK) {
+            error = ESP_ERR_INVALID_RESPONSE;
+        }
+        if (attempt + 1 < kAttempts) {
+            vTaskDelay(pdMS_TO_TICKS(150));
+        }
+    }
+    ESP_LOGW(kTag, "operation=sim stage=%s result=failed code=%d", stage, int(error));
+    return false;
+}
+
+UartEthModem::SimSwitchResult UartEthModem::SwitchAndVerifySim(int slot, const std::atomic<bool>* cancelled) {
+    SimSwitchResult result = SimSwitchResult::Success;
+    if (!SendSimCommand("AT+CFUN=0", 8000, "offline", cancelled)) {
+        result = SimSwitchResult::OfflineFailed;
+    } else {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        char command[32];
+        std::snprintf(command, sizeof(command), "AT+ECSIMCFG=SimSlot,%d", slot);
+        if (!SendSimCommand(command, 3000, "select", cancelled)) {
+            result = SimSwitchResult::SelectFailed;
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(500));
+        }
+    }
+
+    // 关闭射频的应答可能丢失，失败和取消也必须尝试恢复。
+    if (!SendSimCommand("AT+CFUN=1", 12000, "online", nullptr)) {
+        return SimSwitchResult::OnlineFailed;
+    }
+    if (cancelled && cancelled->load()) {
+        return SimSwitchResult::Cancelled;
+    }
+    if (result != SimSwitchResult::Success) {
+        return result;
+    }
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    const int actual = ReadSimSlot(cancelled);
+    if (cancelled && cancelled->load()) {
+        return SimSwitchResult::Cancelled;
+    }
+    if (actual < 0) {
+        return SimSwitchResult::QueryFailed;
+    }
+    if (actual != slot) {
+        ESP_LOGW(kTag, "operation=sim stage=verify target=%d actual=%d", slot, actual);
+        return SimSwitchResult::SlotMismatch;
+    }
+    return SimSwitchResult::Success;
 }
 
 esp_err_t UartEthModem::SendAtCollectUntil(const std::string& cmd, std::string& response, uint32_t timeout_ms,
@@ -1812,6 +1926,24 @@ esp_err_t UartEthModem::RunNormalModeInitSequence() {
         return ret;
     }
 
+    #if !BOARD_CELLULAR_HAS_EXTERNAL_SIM
+    constexpr int target = BOARD_CELLULAR_INTERNAL_SIM_SLOT;
+    const int actual = ReadSimSlot(&stop_flag_, esp_timer_get_time() + 3000000);
+    if (stop_flag_.load()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    // 通道未知时继续检查 CPIN，避免盲目切卡。
+    if (actual >= 0 && actual != target) {
+        ESP_LOGI(kTag, "Switching SIM slot from %d to %d", actual, target);
+        if (SwitchAndVerifySim(target, &stop_flag_) != SimSwitchResult::Success) {
+            if (stop_flag_.load()) {
+                return ESP_ERR_INVALID_STATE;
+            }
+            SetNetworkEvent(UartEthModemEvent::ErrorInitFailed, "SIM slot verification failed");
+            return ESP_FAIL;
+        }
+    }
+    #endif
     ESP_LOGI(kTag, "Checking SIM card...");
     if (!CheckSimCard()) {
         // Local: keep AT channel alive for SIM slot switching (see flight mode).
@@ -1903,20 +2035,27 @@ esp_err_t UartEthModem::RunNormalModeInitSequence() {
 }
 
 bool UartEthModem::CheckSimCard() {
+    constexpr int kAttempts = 10;
     std::string resp;
-    for (int i = 0; i < 10; i++) {
-        // Check stop flag before each iteration
+    for (int attempt = 1; attempt <= kAttempts; ++attempt) {
         if (stop_flag_.load()) {
-            ESP_LOGW(kTag, "CheckSimCard aborted due to stop flag");
             return false;
         }
-        if (SendAt("AT+CPIN?", resp, 1000) == ESP_OK) {
-            if (resp.find("+CPIN: READY") != std::string::npos) {
-                return true;
-            }
+        resp.clear();
+        if (SendAt("AT+CPIN?", resp, 1000) == ESP_OK && resp.find("+CPIN: READY") != std::string::npos) {
+            return true;
         }
-        if (resp.find("+CME ERROR: 10") != std::string::npos) {
-            // SIM not inserted
+        #ifdef BOARD_CELLULAR_NO_SIM_CONFIRM_ATTEMPT
+        const auto pos = resp.find("+CME ERROR:");
+        int cme = -1;
+        const bool no_sim = attempt >= BOARD_CELLULAR_NO_SIM_CONFIRM_ATTEMPT &&
+                            pos != std::string::npos &&
+                            std::sscanf(resp.c_str() + pos, "+CME ERROR: %d", &cme) == 1 && cme == 10;
+        const bool stop_retry = no_sim || stop_flag_.load() || attempt == kAttempts;
+        #else
+        const bool stop_retry = resp.find("+CME ERROR: 10") != std::string::npos;
+        #endif
+        if (stop_retry) {
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(1000));

@@ -462,12 +462,6 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
 }
 
 static EpdDrawError FullRefreshBeforeFrame(EpdiyHighlevelState* hl) {
-    if (!effect_fb) {
-        last_error.store(EPD_DRAW_FAILED_ALLOC);
-        ++errors;
-        ESP_LOGE(TAG, "screen clean failed: missing buffer");
-        return EPD_DRAW_FAILED_ALLOC;
-    }
     uint8_t* target = hl->front_fb;
     memset(effect_fb, 255, fb_bytes);
     hl->front_fb = effect_fb;
@@ -740,15 +734,23 @@ static void Worker(void*) {
                 Pattern(hl->front_fb, pattern, pattern_phase);
             }
             const uint32_t draws_before = updates.load();
+            // 开机和待机恢复首帧先清白，翻页效果只决定目标画面的显示方式。
+            const bool first_frame = startup_frame || light;
+            screen_change |= first_frame;
+            const auto page_effect = static_cast<EpdEffect>(
+                screen_change ? screen_effect.load() : (pattern < 0 ? reader_effect.load() : effect.load()));
+            const bool wipe = (screen_change || turn) && page_effect == EpdEffect::Wipe;
+            // 我方 clean_reveal：full_gc／開機幀且螢幕效果為推白時，先清白
+            // 再以 wipe 顯現（full_gc 未必伴隨切頁/翻頁，故不只看 wipe）。
             const bool clean_reveal = (full_gc || startup_frame) &&
                                       screen_effect.load() == static_cast<int>(EpdEffect::Wipe);
-            const auto preparation = clean_reveal ? FullRefreshBeforeFrame(hl) : EPD_DRAW_SUCCESS;
+            const bool clear_first = first_frame || (full_gc && wipe) || clean_reveal;
+            const auto preparation = clear_first && effect_fb ? FullRefreshBeforeFrame(hl) : EPD_DRAW_SUCCESS;
+            // 我方 EpdAnalyzeChanges 保留包圍盒（狀態列局部更新判定用），簽名為寬高。
             const auto analysis = EpdAnalyzeChanges(hl->back_fb, hl->front_fb, epd_width(), epd_height());
             const int changed = analysis.changed;
             const bool binary_pages = analysis.binary;
             const int partials_before = partials.load();
-            // 推白模式先清理再显现；直接模式将开关机及待机目标一次上屏。
-            // 小范围状态更新同样累计局刷次数，避免长期刷新却无法触发清屏。
             // 升級卡片（確認框／進度頁）顯示期間延後週期清殘影全刷，避免剛好
             // 落在開啟或交接那一幀把部分更新變成整面閃爍；計數保留不歸零，
             // 卡片結束（取消／失敗退回）後下一個有變化的 commit 立即補清。
@@ -758,35 +760,26 @@ static void Worker(void*) {
             // 週期清殘影延到自然邊界：切頁/翻頁才升級 GC16，避免落在按下或
             // 狀態幀把一次點按變成 700ms 卡頓；計數保留，達兩倍間隔仍強制清。
             const bool periodic_due = pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
-                                      partials.load() >= full_refresh_count.load() && !ota_card_active &&
+                                      partials_before >= full_refresh_count.load() && !ota_card_active &&
                                       (screen_change || turn ||
-                                       partials.load() >= full_refresh_count.load() * 2);
-            bool promote = !clean_reveal && (profile_full || full || state_unknown || periodic_due);
-            const auto page_effect = static_cast<EpdEffect>(
-                screen_change ? screen_effect.load() : (pattern < 0 ? reader_effect.load() : effect.load()));
+                                       partials_before >= full_refresh_count.load() * 2);
+            // 已清白者不再 promote（effect_fb 不可用時退回 GC16 全刷）；
+            // clean_reveal 為 clear_first 子集，涵蓋我方原 !clean_reveal 條件。
+            bool promote = clear_first ? !effect_fb
+                                       : (profile_full || full || state_unknown || periodic_due);
             const bool gray_page_turn = turn && page_effect != EpdEffect::None && !binary_pages;
-            const bool wipe_screen = screen_change && page_effect == EpdEffect::Wipe;
-            const bool wipe_turn = turn && page_effect == EpdEffect::Wipe;
-            const int wipe_orient = screen_change || clean_reveal ? orient : EpdWipeOrient(orient, turn);
             bool combined = false;
-            if ((wipe_screen || wipe_turn || clean_reveal) && !promote && preparation == EPD_DRAW_SUCCESS) {
-                if (pattern < 0 && !gray_on_panel && binary_pages && effect_fb) {
-                    combined = Draw(hl, MODE_DU, false, false, false, EpdRefreshPageDraw::Binary, wipe_orient) ==
+            // clean_reveal（full_gc 清白後顯現）即使未伴隨切頁/翻頁也走 wipe 合併路徑。
+            if ((wipe || clean_reveal) && !promote && preparation == EPD_DRAW_SUCCESS) {
+                if (pattern < 0 && !gray_on_panel && effect_fb) {
+                    const auto page = binary_pages ? EpdRefreshPageDraw::Binary : EpdRefreshPageDraw::Gray;
+                    const int wipe_orient = screen_change ? orient : EpdWipeOrient(orient, turn);
+                    combined = Draw(hl, binary_pages ? MODE_DU : MODE_GL16, false, false, false, page, wipe_orient) ==
                                EPD_DRAW_SUCCESS;
-                    if (!combined) {
-                        promote = true;
-                    }
-                } else if (pattern < 0 && !gray_on_panel && effect_fb) {
-                    combined = Draw(hl, MODE_GL16, false, false, false, EpdRefreshPageDraw::Gray, wipe_orient) ==
-                               EPD_DRAW_SUCCESS;
-                    if (!combined) {
-                        promote = true;
-                    }
-                } else {
-                    promote = true;
                 }
+                promote = !combined;
             }
-            if (!promote && !screen_change && !wipe_turn && !clean_reveal) {
+            if (!promote && !screen_change && !wipe && !clean_reveal) {
                 Transition(hl, turn, page_effect, orient, gray_page_turn, reader_aa);
             }
             // A failed intermediate frame invalidates the physical baseline.
@@ -801,7 +794,7 @@ static void Worker(void*) {
             const bool reset_gray =
                 !full_gc && gray_on_panel && (pattern != static_cast<int>(EpdPattern::Gray) || promote || turn);
             bool deferred = false;
-            const bool can_defer = details && !screen_change && !full && !full_gc && !startup_frame && !light &&
+            const bool can_defer = details && !screen_change && !full && !full_gc &&
                                    !turn && !scrolling && !scroll_settle && !equalize_black && !state_unknown &&
                                    !panel_powered && pattern < 0;
             // 頂部狀態列專屬幀（時鐘跳字、Wi-Fi/電量圖示、人員條）省略
@@ -809,7 +802,8 @@ static void Worker(void*) {
             // 範圍外任一像素變化亦然（包圍盒判定）。promote 的 GC16 與
             // 升級卡片延後邏輯不受影響，partials 累計照舊。
             const bool top_strip_only =
-                !promote && !combined && !clean_reveal && !screen_change && !full_gc && !startup_frame && !turn &&
+                !promote && !combined && !clean_reveal && !clear_first && !screen_change && !full_gc &&
+                !startup_frame && !turn &&
                 !stream && !scrolling && !scroll_settle && !equalize_black && pattern < 0 &&
                 EpdChangesWithinTopStrip(analysis, epd_width(), epd_height(), orient,
                                          EpdTopStripPx(DISPLAY_CONTENT_H));
@@ -847,7 +841,7 @@ static void Worker(void*) {
             if (result == EPD_DRAW_SUCCESS) {
                 profile_full = false;
                 gray_on_panel = pattern == static_cast<int>(EpdPattern::Gray);
-                if (actual_mode == MODE_GC16 || clean_reveal) {
+                if (actual_mode == MODE_GC16 || clear_first) {
                     partials.store(0);
                 } else if (equalize_black ||
                            (changed > epd_width() * epd_height() / 100 && !top_strip_only)) {
@@ -989,6 +983,9 @@ bool EpdRefreshInit() {
     render_fb = static_cast<uint8_t*>(heap_caps_aligned_alloc(16, fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     pending_fb = static_cast<uint8_t*>(heap_caps_aligned_alloc(16, fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     effect_fb = static_cast<uint8_t*>(heap_caps_aligned_alloc(16, fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!effect_fb) {
+        ESP_LOGW(TAG, "effect buffer unavailable, using direct full refresh for screen cleanup");
+    }
     // One immutable old page plus a small column table, allocated once.
     const size_t column_bytes = std::max(epd_width(), epd_height()) * sizeof(EpdRippleColumn);
     effect_source_fb = static_cast<uint8_t*>(

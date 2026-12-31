@@ -8,6 +8,7 @@
 #include <lvgl.h>
 #include "infra/storage/storage_error.h"
 #include "infra/storage/sd_paths.h"
+#include "business/reader/book_batch.h"
 #include "business/reader/book_library.h"
 #include "business/reader/book_session.h"
 #include "business/reader/reader_types.h"
@@ -69,8 +70,10 @@ struct BookUiState {
         bool reading_layout = false; // 当前书架使用阅读主题布局
         std::string shelf_query;  // 书架递归搜索的文件名关键词
         std::string shelf_dir;  // 当前浏览目录，搜索期间保留
+        std::string move_dir;  // 选择移动目标时独立浏览目录
+        int page_before_move = 0;
+        unsigned selection_mount = 0;
         int page_before_search = 0;  // 阅读主题关闭搜索时恢复的目录页码
-        std::vector<BookDirEntry> shelf_entries;
         lv_obj_t* shelf_back_btn = nullptr; // 阅读主题书架的上级目录入口
         lv_obj_t* shelf_view_cover_btn = nullptr;
         lv_obj_t* shelf_view_list_btn = nullptr;
@@ -82,10 +85,9 @@ struct BookUiState {
         lv_obj_t* list_scr = nullptr;
         lv_obj_t* list_body = nullptr;
         lv_obj_t* list_footer = nullptr;  // 书架页码
-        lv_obj_t* multi_bar = nullptr;    // 取消 / 全选 / 移除
+        lv_obj_t* multi_bar = nullptr;    // 多选与移动目标操作栏
         bool shelf_multi = false;
-        bool delete_stopping = false;              // UI 已请求停止当前批次
-        std::vector<BookDirEntry> shelf_selected;  // 仅保存已选项，按路径跨页保留
+        std::vector<BookBatchItem> shelf_selected;  // 仅保存已选项，按路径跨页保留
 
         // 首页最近阅读 / 书架网格：旁路封面像素（控件只引用 dsc）
         std::vector<std::unique_ptr<RasterImage>> recent_covers;
@@ -109,6 +111,12 @@ struct BookUiState {
         RasterImage toc_cover;
         lv_obj_t* read_scr = nullptr;
         lv_obj_t* content = nullptr;
+        lv_obj_t* illustration_preview = nullptr;
+        struct IllustrationTap {
+            lv_obj_t* target = nullptr;
+            lv_point_t point{};
+            uint32_t tick = 0;
+        } illustration_tap;
         lv_obj_t* text_raster_image = nullptr;  // Cleared by the image's DELETE event.
         int text_col_x = 0;                     // P2：上次光栅正文列的屏幕 x（命中坐标换算用）
         int text_col_w = 0;                     // P2：上次光栅正文列宽

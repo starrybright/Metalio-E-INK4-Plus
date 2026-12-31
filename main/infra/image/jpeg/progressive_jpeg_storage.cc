@@ -100,7 +100,7 @@ bool JpegDecodeContext::Read(uint32_t offset, void* bytes, size_t size) {
         std::memcpy(bytes, data + offset, size);
         return true;
     }
-    if (!Position(input, offset)) {
+    if (!Position(input, input_offset + offset)) {
         Fail(ImageDecodeError::kFileIo, StorageStage::Seek);
         return false;
     }
@@ -229,12 +229,14 @@ bool JpegDecodeContext::WorkWrite(uint32_t offset, const void* bytes, size_t siz
 
 bool JpegDecodeProgressiveFallback(const uint8_t* data, FILE* input, size_t size, int max_w, int max_h,
                                    RasterImage& out, ImageDecodeCancelled cancelled, void* user,
-                                   ImageDecodeError* error, StorageError* storage_error) {
+                                   ImageDecodeError* error, StorageError* storage_error,
+                                   size_t input_offset) {
     StorageError local_error;
     JpegDecodeContext ctx;
     ctx.storage_error = storage_error ? storage_error : &local_error;
     ctx.data = data;
     ctx.input = input;
+    ctx.input_offset = input_offset;
     ctx.input_size = size;
     ctx.max_width = max_w;
     ctx.max_height = max_h;

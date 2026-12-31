@@ -9,7 +9,6 @@
 #include "sysmgmt/update/update_presentation.h"
 #include "sysmgmt/power/standby_presentation.h"
 #include "ui/common/runtime/input/boot_key_handler.h"
-#include "sysmgmt/power/policy/power_policy.h"
 #include "ui/common/runtime/input/vk_key_handler.h"
 #include "boards/common/storage/usb_virtual_disk.h"
 #include "business/telephony/phone_call.h"
@@ -116,7 +115,6 @@ void PowerKey_OnClick() {
         PhoneCallHangup();
     }
     ESP_LOGI(TAG, "power short -> standby");
-    PowerPolicy::GetInstance().PreparePowerKeyStandby();
     if (!ScreenLvAsyncUrgent(EnterStandbyAsync)) {
         ScreenLvAsync(EnterStandbyAsync);
     }

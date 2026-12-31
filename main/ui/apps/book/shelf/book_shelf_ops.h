@@ -3,18 +3,16 @@
 #include <cstdint>
 #include <string>
 #include <lvgl.h>
+#include "business/reader/book_batch.h"
 #include "business/reader/reader.h"
 
-// 书架列表 / 删除 / 多选（实现分 book_shelf_*.cc）
+// 书架列表 / 批量操作 / 多选（实现分 book_shelf_*.cc）
 
-/** @brief 当前书架目录是否为书库根 */
-bool ShelfDirIsRoot();
+/** @brief 返回当前书架或移动目标目录。 */
+const std::string& ShelfCurrentDir();
 
-/** @brief 取父目录路径 */
-std::string ShelfParentDir(const std::string& dir);
-
-/** @brief 按路径查找书库下标；未找到返回 -1 */
-int FindBookIndexByPath(const std::string& path);
+/** @brief 在普通浏览或选择移动目标时切换书架目录。 */
+void NavigateShelfPath(const std::string& path);
 
 /** @brief 刷新封面/列表视图切换按钮态 */
 void RefreshShelfViewToggleUi();
@@ -40,12 +38,6 @@ void ShelfReloadAndRenderAsync(void* user_data);
 /** @brief 按视图模式应用列表分页大小 */
 void ApplyShelfListPageSize();
 
-/** @brief 文件夹行点击进入子目录 */
-void OnShelfFolderClicked(lv_event_t* e);
-
-/** @brief 点击列表书籍进入阅读 */
-void OnShelfListBookClicked(lv_event_t* e);
-
 /** @brief 切换到封面视图 */
 void OnShelfViewCoverClicked(lv_event_t* e);
 
@@ -55,26 +47,20 @@ void OnShelfViewListClicked(lv_event_t* e);
 /** @brief 渲染书架列表视图当前页 */
 void RenderBookshelfListPage();
 
-/** @brief 后台删除当前已选书籍和文件夹，不阻塞 UI */
-void StartShelfDelete();
+/** @brief 切换目标目录选择状态，退出时恢复书架页码。 */
+void SetShelfMoveMode(bool moving);
 
-/** @brief 请求在当前单书清理完成后停止删除 */
-void CancelShelfDelete();
+/** @brief 后台执行书架文件操作。 */
+void StartShelfBatch(BookBatchOp op);
 
-/** @brief 查询书架删除任务是否尚未完成 */
-bool ShelfDeleteBusy();
+/** @brief 请求在当前文件操作完成后停止批处理。 */
+void CancelShelfBatch();
+
+/** @brief 查询书架批量任务是否尚未完成 */
+bool ShelfBatchBusy();
 
 /** @brief 请求刷书架勾选 */
 void RequestShelfCheckMarksPaint();
-
-/** @brief 书架已选数量 */
-int ShelfSelectedCount();
-
-/** @brief 书架项是否已选 */
-bool ShelfItemSelected(int idx);
-
-/** @brief 切换书架项选中 */
-void ToggleShelfItemSelected(int idx);
 
 /** @brief 同步书架操作栏、标题和当前页的选择标记 */
 void RefreshShelfFooterMode();
@@ -94,10 +80,7 @@ void OnShelfMultiSelectAll(lv_event_t* e);
 /** @brief 书架多选删除 */
 void OnShelfMultiRemove(lv_event_t* e);
 
-/** @brief 书架行长按 */
-void OnBookRowLongPressed(lv_event_t* e);
-
-/** @brief 书架行点击 */
+/** @brief 处理书架列表和封面格的点击与长按。 */
 void OnBookRowClicked(lv_event_t* e);
 
 /** @brief 将当前页后台读取的文件属性和进度更新到对应控件 */

@@ -7,6 +7,7 @@
 // assistant_ptt.cc — split from assistant_screen.cc
 #include <cstring>
 #include <esp_log.h>
+#include "ui/apps/assistant/assistant_boot_photo.h"
 #include "ui/apps/assistant/assistant_ptt.h"
 #include "ui/apps/assistant/assistant_ptt_press_lost.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
@@ -295,10 +296,13 @@ void OnTouchPageClicked(lv_event_t* e) {
     if (!Assistant_State().layout.has_a2ui_content || Assistant_State().layout.pages.empty()) {
         return;
     }
-    // 震动已在按下早震；此处只投递翻页（与阅读：AttachClick 早震 + CLICKED 换页 一致）
-    // 左 1/3 上一页，右 2/3 下一页；首页再点左区停住，不退出
     lv_point_t pt = {};
-    const int dir = (TouchEventPoint(e, &pt) && pt.x < LV_HOR_RES / 3) ? -1 : 1;
+    const bool has_point = TouchEventPoint(e, &pt);
+    // 透明翻页层盖在正文上，图片收不到点击，由此处按坐标优先转交。
+    if (has_point && !Assistant_IsAnyPttHeld() && AssistantPhoto_OpenImageAt(pt)) {
+        return;
+    }
+    const int dir = (has_point && pt.x < LV_HOR_RES / 3) ? -1 : 1;
     Assistant_TurnPage(dir);
 }
 

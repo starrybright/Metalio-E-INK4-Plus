@@ -45,9 +45,10 @@ struct BookHomeSnapshotAggregateStats {
 /**
  * @brief 从 NVS 灌入内存（幂等）。
  * 仅允许在内部 RAM 栈任务调用，禁止 LVGL 调用。
+ * @param reload_recent 重挂载导入配置后重新读取最近阅读，不重复累加统计。
  * @return 已加载返回 true，读取失败返回 false 并保留待保存增量。
  */
-bool BookHomeSnapshotHydrateFromNvs();
+bool BookHomeSnapshotHydrateFromNvs(bool reload_recent = false);
 
 /**
  * @brief 进度快照交付后将该书置为最近阅读首项，更新结果异步保存
@@ -55,8 +56,8 @@ bool BookHomeSnapshotHydrateFromNvs();
  */
 void BookHomeSnapshotNoteOpenedBook(const char* book_abs_path);
 
-/** @brief 删书后调用：从 MRU 去掉该路径。落盘异步。 */
-void BookHomeSnapshotRemoveBook(const char* book_abs_path);
+/** @brief 更新最近阅读中的文件或目录路径，未指定目标时移除对应入口。 */
+void BookHomeSnapshotUpdatePath(const char* from, const char* to = nullptr);
 
 /**
  * @brief 读出最近阅读绝对路径（仅内存；未 Hydrate 则空）。

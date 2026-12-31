@@ -29,8 +29,8 @@ esp_err_t PowerLifecycleBeginBatteryShutdown(bool low_voltage);
 /** @brief 在创建待机覆盖层前暂停校准并准备底图，UI 线程调用 */
 void PowerLifecyclePrepareStandbyOverlay();
 
-/** @brief 待机覆盖层提交后暂停各功能并关闭存储准入，UI 线程调用 */
-void PowerLifecyclePauseStandbyActivities();
+/** @brief 暂停业务并关闭存储准入，待机流程未接管时返回 false */
+bool PowerLifecyclePauseStandbyActivities();
 
 /** @brief 唤醒后先恢复存储准入及日志生产 */
 void PowerLifecycleResumeStandbyStorage();

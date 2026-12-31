@@ -1,8 +1,15 @@
+#include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include "html_document.h"
+#include "text_encoding.h"
 #include "vertical_text.h"
-#include "html_content.h"
 
 static std::string ToLower(std::string s) {
     for (char& c : s) {
@@ -71,6 +78,36 @@ static bool IsBlockEndTag(const std::string& name) {
     return name == "p" || name == "div" || name == "br" || name == "li" || name == "tr" || name == "h1" ||
            name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6" || name == "section" ||
            name == "article" || name == "blockquote";
+}
+
+bool HtmlDocument::ContinueReading(const std::atomic<bool>* cancelled, size_t& bytes, size_t interval) {
+    if (bytes >= interval) {
+        vTaskDelay(1);
+        bytes = 0;
+    }
+    if (cancelled && cancelled->load()) {
+        error_ = BookReadError::kCancelled;
+        return false;
+    }
+    return true;
+}
+
+bool HtmlDocument::StreamChapterBlocks(int index, const ContentBlockSink& sink, const HtmlAnchorSink& anchors,
+                                       const std::atomic<bool>* cancelled) try {
+    error_ = BookReadError::kInvalidData;
+    if (index < 0 || index >= SpineCount()) {
+        return false;
+    }
+    HtmlBlockParser parser(sink, anchors);
+    if (!ReadChapter(index, parser, cancelled) || !parser.Finish()) {
+        return false;
+    }
+    error_ = BookReadError::kNone;
+    return true;
+} catch (const std::bad_alloc&) {
+    error_ = BookReadError::kNoMemory;
+    ESP_LOGE("HtmlDoc", "operation=chapter stage=allocation chapter=%d", index);
+    return false;
 }
 
 bool HtmlBlockParser::Feed(const uint8_t* data, size_t size) {
@@ -161,7 +198,7 @@ bool HtmlBlockParser::Finish() {
     return Emit(false);
 }
 
-bool HtmlBlockParser::Emit(bool more) {
+bool ChapterBlockWriter::Emit(bool more) {
     if (!more) {
         while (!text_.empty() && (text_.back() == ' ' || text_.back() == '\n')) {
             text_.pop_back();
@@ -174,12 +211,7 @@ bool HtmlBlockParser::Emit(bool more) {
     block.chapter_title = in_heading_;
     size_t split = text_.size();
     if (more) {
-        while (split > 0 && (ReaderEnglishLetter(static_cast<unsigned char>(text_[split - 1])) || text_[split - 1] == '\'')) {
-            --split;
-        }
-        if (split == 0) {
-            split = text_.size();
-        }
+        split = ReaderTrailingWordBegin(text_);
     }
     if (split == text_.size()) {
         block.text.swap(text_);
@@ -209,12 +241,12 @@ bool HtmlBlockParser::Emit(bool more) {
     return true;
 }
 
-bool HtmlBlockParser::Append(char c) {
+bool ChapterBlockWriter::Append(char c) {
     // UTF-8 最多跨分片边界补齐三个字节，异常续字节不能无限扩展缓冲。
-    if (text_.size() >= 8195 && (static_cast<uint8_t>(c) & 0xC0) == 0x80) {
+    if (text_.size() >= limit_ + 3 && (static_cast<uint8_t>(c) & 0xC0) == 0x80) {
         return false;
     }
-    if (text_.size() >= 8192 && (static_cast<uint8_t>(c) & 0xC0) != 0x80 && !Emit(true)) {
+    if (text_.size() >= limit_ && (static_cast<uint8_t>(c) & 0xC0) != 0x80 && !Emit(true)) {
         return false;
     }
     text_.push_back(c);
@@ -222,7 +254,7 @@ bool HtmlBlockParser::Append(char c) {
     return true;
 }
 
-bool HtmlBlockParser::Text(char c) {
+bool ChapterBlockWriter::Text(char c) {
     if (c == '\r') {
         return true;
     }
@@ -233,6 +265,41 @@ bool HtmlBlockParser::Text(char c) {
         return true;
     }
     return Append(c);
+}
+
+bool AppendKindleDigit(uint32_t& value, unsigned char c) {
+    c = std::tolower(c);
+    if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'v')) {
+        return false;
+    }
+    const unsigned digit = c <= '9' ? c - '0' : c - 'a' + 10;
+    value = value > UINT32_MAX / 32 ? UINT32_MAX : value * 32 + digit;
+    return true;
+}
+
+static uint32_t ParseKindleBase32(const std::string& text, size_t pos) {
+    uint32_t value = 0;
+    while (pos < text.size() && AppendKindleDigit(value, text[pos])) {
+        ++pos;
+    }
+    return value == UINT32_MAX ? 0 : value;
+}
+
+bool ChapterBlockWriter::EmitImage(std::string href, int width, int height) {
+    if (href.empty()) {
+        return true;
+    }
+    ContentBlock image;
+    image.kind = ContentKind::kImage;
+    image.image_href = std::move(href);
+    image.image_width = width;
+    image.image_height = height;
+    if (!sink_(std::move(image))) {
+        return false;
+    }
+    ++source_block_;
+    source_offset_ = 0;
+    return true;
 }
 
 bool HtmlBlockParser::Tag() {
@@ -279,16 +346,31 @@ bool HtmlBlockParser::Tag() {
             if (src.empty()) {
                 src = ReadAttrValue(begin, end, "href");
             }
-            ContentBlock image;
-            image.kind = ContentKind::kImage;
-            image.image_href = NormalizeZipPath(base_, DecodeHtmlEntities(src));
-            if (!image.image_href.empty()) {
-                if (!sink_(std::move(image))) {
-                    return false;
-                }
-                ++source_block_;
-                source_offset_ = 0;
+            const auto emit_record = [&](uint32_t index) {
+                auto href = MobiImageHref(index);
+                return EmitImage(flow_images ? std::move(href) : NormalizeZipPath(base_dir, href));
+            };
+            if (src.empty()) {
+                const auto index = ReadAttrValue(begin, end, "recindex");
+                return index.empty() || emit_record(std::strtoul(index.c_str(), nullptr, 10));
             }
+            src = DecodeHtmlEntities(src);
+            if (StartsWithIgnoreCase(src.c_str(), "kindle:embed:")) {
+                const auto index = ParseKindleBase32(src, 13);
+                return !index || emit_record(index);
+            }
+            if (flow_images && StartsWithIgnoreCase(src.c_str(), "kindle:flow:")) {
+                const auto flow = ParseKindleBase32(src, 12);
+                auto it = std::lower_bound(flow_images->begin(), flow_images->end(), flow,
+                    [](const auto& entry, uint32_t key) { return entry.flow < key; });
+                for (; it != flow_images->end() && it->flow == flow; ++it) {
+                    if (!emit_record(it->image)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            return EmitImage(NormalizeZipPath(base_dir, src));
         } else if (name == "br") {
             if (!closing) {
                 Anchor(begin, end);
@@ -331,6 +413,12 @@ void HtmlBlockParser::Anchor(const char* begin, const char* end) {
     }
 }
 
+std::string MobiImageHref(uint32_t index) {
+    char href[24];
+    std::snprintf(href, sizeof(href), "mobi/%u", static_cast<unsigned>(index));
+    return href;
+}
+
 std::string DecodeHtmlEntities(const std::string& in) {
     std::string out;
     out.reserve(in.size());
@@ -367,23 +455,7 @@ std::string DecodeHtmlEntities(const std::string& in) {
                 i = semi;
                 continue;
             }
-            if (code > 0 && code < 128) {
-                out.push_back(static_cast<char>(code));
-            } else if (code >= 128 && code <= 0x7FF) {
-                out.push_back(static_cast<char>(0xC0 | (code >> 6)));
-                out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
-            } else if (code > 0x7FF && code <= 0xFFFF) {
-                out.push_back(static_cast<char>(0xE0 | (code >> 12)));
-                out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
-                out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
-            } else if (code > 0xFFFF) {
-                out.push_back(static_cast<char>(0xF0 | (code >> 18)));
-                out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
-                out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
-                out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
-            } else {
-                out.push_back('?');
-            }
+            AppendUtf8(out, code ? code : '?');
         } else {
             out.push_back('&');
             out.append(ent);

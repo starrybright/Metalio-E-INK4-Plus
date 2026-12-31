@@ -117,11 +117,11 @@ int AppAudioMp3Reader::StreamFrame(mp3d_sample_t* frame, mp3dec_frame_info_t& in
 
 void AppAudioMp3Reader::ConfigureFilter() {
     filter_.clear();
-    if (decoder_.info.hz == 16000) return;
+    if (decoder_.info.hz == rate_) return;
     filter_.resize(kPhases * kTaps);
     constexpr float pi = 3.14159265358979323846f;
     // 窗化 sinc 在降采样前抑制混叠，预留有限长度滤波器的过渡带。
-    const float cutoff = 0.9f * std::min(1.0f, 16000.0f / decoder_.info.hz);
+    const float cutoff = 0.9f * std::min(1.0f, float(rate_) / decoder_.info.hz);
     for (int phase = 0; phase < kPhases; ++phase) {
         float sum = 0;
         for (int tap = 0; tap < kTaps; ++tap) {
@@ -140,18 +140,19 @@ void AppAudioMp3Reader::ConfigureFilter() {
 
 void AppAudioMp3Reader::Resample(std::vector<int16_t>& pcm) {
     // 跨帧保留历史与整数相位；仅在文件结束时以零补齐滤波器尾部。
-    uint64_t center = next_sample_ / 16000;
-    uint32_t fraction = next_sample_ % 16000;
-    const uint32_t step = decoder_.info.hz / 16000;
-    const uint32_t remainder = decoder_.info.hz % 16000;
+    const uint32_t rate = rate_;
+    uint64_t center = next_sample_ / rate;
+    uint32_t fraction = next_sample_ % rate;
+    const uint32_t step = decoder_.info.hz / rate;
+    const uint32_t remainder = decoder_.info.hz % rate;
     const uint64_t limit = ended_ ? input_samples_ :
         (input_samples_ > kTaps / 2 ? input_samples_ - kTaps / 2 : 0);
     if (center < limit) {
-        const uint64_t distance = (limit - center) * 16000 - fraction;
+        const uint64_t distance = (limit - center) * rate - fraction;
         pcm.reserve((distance + decoder_.info.hz - 1) / decoder_.info.hz);
     }
     while (center < limit) {
-        const size_t phase = fraction * kPhases / 16000;
+        const size_t phase = fraction * kPhases / rate;
         const float* coefficients = filter_.data() + phase * kTaps;
         const int64_t first = static_cast<int64_t>(center) - (kTaps / 2 - 1);
         // 每个输出采样只裁剪一次有效区间，内层保留原有浮点累加顺序。
@@ -167,12 +168,12 @@ void AppAudioMp3Reader::Resample(std::vector<int16_t>& pcm) {
         pcm.push_back(static_cast<int16_t>(std::clamp(std::lround(value), -32768L, 32767L)));
         center += step;
         fraction += remainder;
-        if (fraction >= 16000) {
-            fraction -= 16000;
+        if (fraction >= rate) {
+            fraction -= rate;
             ++center;
         }
     }
-    next_sample_ = center * 16000 + fraction;
+    next_sample_ = center * rate + fraction;
     const uint64_t discard_until = std::min(input_samples_, center > kTaps / 2 ? center - kTaps / 2 : 0);
     if (discard_until > buffer_base_) {
         mono_.erase(mono_.begin(), mono_.begin() + static_cast<size_t>(discard_until - buffer_base_));
@@ -224,7 +225,7 @@ int AppAudioMp3Reader::Next(std::vector<int16_t>& pcm) {
         }
         input_samples_ += samples / info.channels;
     }
-    if (decoder_.info.hz == 16000) {
+    if (decoder_.info.hz == rate_) {
         pcm.swap(mono_);
         mono_.clear();
     } else {

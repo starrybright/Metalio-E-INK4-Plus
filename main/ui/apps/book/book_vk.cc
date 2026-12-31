@@ -103,8 +103,8 @@ static bool CancelBookBatchForKey(const char* key) {
     }
     const char* screen = VkKey_ActiveScreen();
     const auto& st = Book_State();
-    if (std::strcmp(screen, kScreenBookshelf) == 0 && (st.shelf.shelf_multi || ShelfDeleteBusy())) {
-        // 返回键与「取消」一致：退出多选/中止删除；阅读主题此前把 vk_prev 留给翻页，导致无法退出管理。
+    if (std::strcmp(screen, kScreenBookshelf) == 0 && (st.shelf.shelf_multi || ShelfBatchBusy())) {
+        // 返回键与「取消」一致：退出多选/中止批量操作；阅读主题此前把 vk_prev 留给翻页，导致无法退出管理。
         BookLvAsync([](void*) { OnShelfMultiCancel(nullptr); });
         return true;
     }
@@ -215,7 +215,7 @@ bool BookScreen::OnPageKey(const char* key_name, bool long_press) {
     if (!shelf && !reader) {
         return false;
     }
-    if (BookmarkMessageVisible() || (shelf && st.shelf.shelf_multi && !st.shelf.reading_layout)) {
+    if (BookmarkMessageVisible()) {
         return true;
     }
     // B 語意（89.35）：分頁鍵上一頁在面板開著時也先關面板，不在面板下翻頁。
@@ -360,7 +360,7 @@ bool BookScreen::OnVkKey(const char* key_name) {
 
     if (std::strcmp(screen, kScreenBookshelf) == 0) {
         const bool previous = std::strcmp(key_name, "vk_prev") == 0;
-        if (previous && (st.shelf.list_page > 0 || st.shelf.shelf_multi || ShelfDeleteBusy())) {
+        if (previous && (st.shelf.list_page > 0 || st.shelf.shelf_multi || ShelfBatchBusy())) {
             BookPageRepeatStep(-1);
         } else if (previous || std::strcmp(key_name, "vk_home") == 0) {
             NavigateBackFromShelf();
@@ -498,7 +498,7 @@ bool BookPageRepeatStep(int page_delta) {
     }
 
     if (std::strcmp(screen, kScreenBookshelf) == 0) {
-        if (ShelfDeleteBusy() || st.reader.opening.load()) {
+        if (ShelfBatchBusy() || st.reader.opening.load()) {
             return false;
         }
         // 恢复书架时目录计数可能尚未就绪，已知的当前页仍可逐页向前翻。

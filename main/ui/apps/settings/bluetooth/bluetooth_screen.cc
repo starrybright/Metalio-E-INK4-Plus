@@ -5,17 +5,19 @@
 #include <strings.h>
 #include <vector>
 #include <esp_log.h>
+#include "config.h"
 #include "assets/lang_bluetooth.h"
 #include "assets/lang_config.h"
 #include "assets/lang_screen.h"
-#include "business/bluetooth/bluetooth_control.h"
 #include "boards/common/audio/bluetooth/bluetooth_audio.h"
+#include "business/bluetooth/bluetooth_control.h"
 #include "boards/common/storage/sd_access.h"
 #include "ui/apps/settings/bluetooth/bluetooth_screen.h"
 #include "ui/apps/settings/settings_common.h"
 #include "ui/common/runtime/page_lifecycle.h"
 #include "sysmgmt/power/policy/power_policy.h"
 #include "sysmgmt/update/bt_chip_update.h"
+#include "sysmgmt/update/update_presentation.h"
 #include "ui/common/drawing/adapter/epd_refresh.h"
 #include "ui/common/drawing/adapter/lv_adapter_display.h"
 #include "ui/common/drawing/font/ui_fonts.h"
@@ -31,12 +33,24 @@
 #include "ui/common/runtime/screen_common_nav.h"
 
 static constexpr const char* TAG = "BluetoothScreen";
-static constexpr BtMode kBluetoothModes[] = {BtMode::kMode1, BtMode::kMode2, BtMode::kMode3, BtMode::kMode5};
+static constexpr struct {
+    BtMode mode;
+    const char** title;
+    const char** description;
+    const char** help;
+} kBluetoothModes[] = {
+    {BtMode::kMode1, &LangString_BT_MODE1, &LangString_BT_MODE1_DESC, &LangString_BT_MODE1_HELP},
+    {BtMode::kMode2, &LangString_BT_MODE2, &LangString_BT_MODE2_DESC, &LangString_BT_MODE2_HELP},
+    {BtMode::kMode3, &LangString_BT_MODE3, &LangString_BT_MODE3_DESC, &LangString_BT_MODE3_HELP},
+    {BtMode::kUpgrade, &LangString_BT_UPGRADE, &LangString_BT_UPGRADE_DESC, &LangString_BT_UPGRADE_HELP},
+    {BtMode::kMode5, &LangString_BT_MODE5, &LangString_BT_MODE5_DESC, &LangString_BT_MODE5_HELP},
+};
 static constexpr int kBluetoothModeCount = sizeof(kBluetoothModes) / sizeof(kBluetoothModes[0]);
 
 struct BluetoothUiState {
     lv_obj_t* root = nullptr;                       // 根容器
     lv_obj_t* name_label = nullptr;                 // 经典蓝牙名称
+    char version[48] = {};                         // 版本查询和升级弹窗共用
     lv_obj_t* mode_rows[kBluetoothModeCount] = {};  // 模式选项行
     lv_obj_t* mode_description_label = nullptr;     // 当前选中模式的说明
     lv_obj_t* mode2_entry = nullptr;                // 蓝牙设备管理入口。
@@ -59,9 +73,6 @@ static BtMode s_shown_mode = BtMode::kNone;
 static BluetoothUiState& Bluetooth_State();
 static void Bluetooth_strip_container(lv_obj_t* object);
 static void Bluetooth_show_status(const char* text);
-static void Bluetooth_show_mode2_panel(bool show);
-static void Bluetooth_refresh_mode_buttons();
-static void Bluetooth_restore_mode_ui();
 static void Bluetooth_rebuild_my_devices_ui();
 static void Bluetooth_rebuild_nearby_ui();
 static void Bluetooth_list_message(lv_obj_t* parent, const char* text);
@@ -187,10 +198,21 @@ static void OnHidAltEvent(lv_event_t* e) {
 }
 
 static void OnFirmwareUpgradeClicked(lv_event_t*) {
-    if (!Bluetooth_screen_active || BluetoothCommandsBusy() || BtChipUpdate::IsBusy()) {
+    if (!Bluetooth_screen_active || BluetoothCommandsBusy() || BtChipUpdate::IsBusy() ||
+        BluetoothCurrentMode() == BtMode::kUpgrade) {
         return;
     }
+    // 保留 SD 升級路徑（/BH1098-dongle-ota.bin）：BH1098 晶片 V1.03
+    // 低於聯網升級門檻且聯網端點為空，SD 是唯一升級路，不呼叫
+    // RequestOnline，避免誤連空端點。
     BtChipUpdate::RequestFromSd();
+}
+
+// 快取晶片版本供手機升級進度框顯示；升級列不因版本低而隱藏，
+// V1.03 正是需要 SD 升級的晶片。
+static void RefreshBluetoothVersionCache() {
+    auto& version = Bluetooth_State().version;
+    BluetoothAudio_GetVersion(version, sizeof(version));
 }
 
 static void Bluetooth_strip_container(lv_obj_t* obj) {
@@ -210,61 +232,44 @@ static void Bluetooth_show_status(const char* text) {
     ScreenShowToast(text);
 }
 
-static void Bluetooth_refresh_mode_buttons() {
-    if (auto* label = Bluetooth_State().mode_description_label) {
-        const char* description = LangString_COMMON_UNKNOWN;
-        switch (BluetoothCurrentMode()) {
-            case BtMode::kMode1:
-                description = LangString_BT_MODE1_DESC;
-                break;
-            case BtMode::kMode2:
-                description = LangString_BT_MODE2_DESC;
-                break;
-            case BtMode::kMode3:
-                description = LangString_BT_MODE3_DESC;
-                break;
-            case BtMode::kMode5:
-                description = LangString_BT_MODE5_DESC;
-                break;
-            default:
-                break;
-        }
-        lv_label_set_text(label, description);
-    }
-    if (BluetoothCurrentMode() != BtMode::kMode5) {
-        ReleaseHidAlt();
-    }
-    auto* hid_entry = Bluetooth_State().hid_entry;
-    if (hid_entry != nullptr) {
-        if (BluetoothCurrentMode() == BtMode::kMode5) {
-            lv_obj_clear_flag(hid_entry, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(hid_entry, LV_OBJ_FLAG_HIDDEN);
-        }
-    }
+const char* BluetoothScreen::CurrentModeName() {
     const auto mode = BluetoothCurrentMode();
-    lv_obj_set_flag(Bluetooth_State().mode_features_section, LV_OBJ_FLAG_HIDDEN,
-                    mode != BtMode::kMode2 && mode != BtMode::kMode5);
-    for (int i = 0; i < kBluetoothModeCount; ++i) {
-        if (Bluetooth_State().mode_rows[i] == nullptr) {
-            continue;
+    for (const auto& item : kBluetoothModes) {
+        if (item.mode == mode) {
+            return *item.title;
         }
-        const bool active = (BluetoothCurrentMode() == kBluetoothModes[i]);
-        SettingsSetListRowCurrent(Bluetooth_State().mode_rows[i], active);
     }
+    return LangString_COMMON_UNKNOWN;
 }
 
-static void Bluetooth_show_mode2_panel(bool show) {
-    auto* entry = Bluetooth_State().mode2_entry;
-    if (entry != nullptr) {
-        if (show) {
-            lv_obj_clear_flag(entry, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(entry, LV_OBJ_FLAG_HIDDEN);
+static void RefreshBluetoothMode(BtMode mode) {
+    auto& ui = Bluetooth_State();
+    s_shown_mode = mode;
+    const char* description = LangString_COMMON_UNKNOWN;
+    for (int i = 0; i < kBluetoothModeCount; ++i) {
+        const bool active = mode == kBluetoothModes[i].mode;
+        SettingsSetListRowCurrent(ui.mode_rows[i], active);
+        if (active) {
+            description = *kBluetoothModes[i].description;
         }
     }
-    if (!show) {
+    if (ui.mode_description_label) {
+        lv_label_set_text(ui.mode_description_label, description);
+    }
+    if (mode != BtMode::kMode5) {
+        ReleaseHidAlt();
+    }
+    if (mode != BtMode::kMode2) {
         CloseAudioDevices();
+    }
+    if (ui.hid_entry) {
+        lv_obj_set_flag(ui.hid_entry, LV_OBJ_FLAG_HIDDEN, mode != BtMode::kMode5);
+    }
+    if (ui.mode2_entry) {
+        lv_obj_set_flag(ui.mode2_entry, LV_OBJ_FLAG_HIDDEN, mode != BtMode::kMode2);
+    }
+    if (ui.mode_features_section) {
+        lv_obj_set_flag(ui.mode_features_section, LV_OBJ_FLAG_HIDDEN, mode != BtMode::kMode2 && mode != BtMode::kMode5);
     }
 }
 
@@ -424,10 +429,11 @@ static void Bluetooth_on_mode_btn_clicked(lv_event_t* e) {
     if (idx < 0 || idx >= kBluetoothModeCount) {
         return;
     }
-    if (!ReleaseHidAlt()) {
+    const auto mode = kBluetoothModes[idx].mode;
+    if (!ReleaseHidAlt() || (mode == BtMode::kUpgrade && BtChipUpdate::IsBusy())) {
         return;
     }
-    Bluetooth_send_mode_command(kBluetoothModes[idx]);
+    Bluetooth_send_mode_command(mode);
 }
 
 static void Bluetooth_on_reset_bt_clicked(lv_event_t*) {
@@ -576,14 +582,11 @@ static lv_obj_t* CreateHidTestScreen() {
 }
 
 static void BuildBluetoothHelp(lv_obj_t* content) {
-    const char* titles[] = {LangString_BT_MODE1, LangString_BT_MODE2, LangString_BT_MODE3, LangString_BT_MODE5};
-    const char* descriptions[] = {LangString_BT_MODE1_HELP, LangString_BT_MODE2_HELP,
-                                  LangString_BT_MODE3_HELP, LangString_BT_MODE5_HELP};
-    for (int i = 0; i < kBluetoothModeCount; ++i) {
-        auto* title = SettingsCreateSectionHint(content, titles[i]);
+    for (const auto& item : kBluetoothModes) {
+        auto* title = SettingsCreateSectionHint(content, *item.title);
         lv_obj_set_style_text_font(title, UiFont(UiFontRole::Emphasis), 0);
         lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_LEFT, 0);
-        auto* description = SettingsCreateSectionHint(content, descriptions[i]);
+        auto* description = SettingsCreateSectionHint(content, *item.help);
         lv_obj_set_style_text_align(description, LV_TEXT_ALIGN_LEFT, 0);
         lv_obj_set_style_text_line_space(description, UiSy(4), 0);
     }
@@ -592,7 +595,6 @@ static void BuildBluetoothHelp(lv_obj_t* content) {
 void BluetoothScreen::BuildInto(lv_obj_t* parent) {
     BluetoothReadControl(s_control);
     s_control.revision = 0;
-    s_shown_mode = BtMode::kNone;
     s_page.Bind(parent, {PollBluetoothControl, [](UiPagePowerEvent event) {
         if (event == UiPagePowerEvent::PauseViews) {
             ReleaseHidAlt();
@@ -603,25 +605,22 @@ void BluetoothScreen::BuildInto(lv_obj_t* parent) {
     lv_obj_scroll_to_y(parent, 0, LV_ANIM_OFF);
 
     auto* info = SettingsCreateListGroup(parent);
-    auto info_row = [info](const char* title, const char* value, lv_event_cb_t callback) {
-        auto* row = SettingsCreateListRow(info, title, value, callback);
-        auto* value_label = lv_obj_get_child(row, 1);
-        return value_label;
-    };
-    Bluetooth_State().name_label =
-        info_row(LangString_BT_NAME_TITLE, LangString_COMMON_UNKNOWN, nullptr);
+    auto* name_row = SettingsCreateListRow(info, LangString_BT_NAME_TITLE, LangString_COMMON_UNKNOWN);
+    Bluetooth_State().name_label = lv_obj_get_child(name_row, 1);
     lv_label_set_long_mode(Bluetooth_State().name_label, LV_LABEL_LONG_DOT);
     lv_obj_set_height(Bluetooth_State().name_label, UiFont(UiFontRole::Caption)->line_height);
-    info_row(LangString_BT_OTA_TITLE, LangString_OTA_UPGRADE_NOW, OnFirmwareUpgradeClicked);
-    info_row(LangString_BT_RESET_TITLE, LangString_BT_RESET_ACTION, Bluetooth_on_reset_bt_clicked);
+    SettingsCreateListRow(info, LangString_BT_OTA_TITLE, LangString_OTA_UPGRADE_NOW, OnFirmwareUpgradeClicked);
+    RefreshBluetoothVersionCache();
+    if constexpr (BOARD_HAS_BT_POWER_RESET) {
+        SettingsCreateListRow(info, LangString_BT_RESET_TITLE, LangString_BT_RESET_ACTION, Bluetooth_on_reset_bt_clicked);
+    }
 
     auto* mode_section = SettingsCreateSection(parent, LangString_BT_MODE_TITLE);
 
     auto* mode_group = SettingsCreateListGroup(mode_section);
-    const char* mode_labels[] = {LangString_BT_MODE1, LangString_BT_MODE2, LangString_BT_MODE3, LangString_BT_MODE5};
     for (int i = 0; i < kBluetoothModeCount; ++i) {
         Bluetooth_State().mode_rows[i] =
-            SettingsCreateListRow(mode_group, mode_labels[i], "", Bluetooth_on_mode_btn_clicked, i, false);
+            SettingsCreateListRow(mode_group, *kBluetoothModes[i].title, "", Bluetooth_on_mode_btn_clicked, i, false);
     }
     SettingsCreateSectionHint(mode_section, LangString_COMMON_UNKNOWN);
     Bluetooth_State().mode_description_label = lv_obj_get_child(mode_section, -1);
@@ -674,7 +673,7 @@ void BluetoothScreen::BuildInto(lv_obj_t* parent) {
     lv_obj_set_style_pad_row(detail, kSettingsSectionGap, 0);
     lv_obj_add_flag(detail, LV_OBJ_FLAG_HIDDEN);
 
-    Bluetooth_restore_mode_ui();
+    RefreshBluetoothMode(BluetoothCurrentMode());
 }
 
 void BluetoothScreen::ResetUi() {
@@ -700,6 +699,7 @@ void BluetoothScreen::OnActivated() {
 void BluetoothScreen::OnDeactivated() {
     s_page.Unbind();
     ESP_LOGI(TAG, "deactivate: bluetooth tab");
+    OtaUpgradeScreen::SetPageProgress(-1);
     CloseAudioDevices();
     ReleaseHidAlt();
     // 设置旧页延迟删除时，HID 测试页已接管同一 UART 回调。
@@ -744,14 +744,10 @@ static lv_obj_t* Bluetooth_make_action_button(lv_obj_t* parent, const char* labe
     return btn;
 }
 
-static void Bluetooth_restore_mode_ui() {
-    Bluetooth_refresh_mode_buttons();
-    Bluetooth_show_mode2_panel(BluetoothCurrentMode() == BtMode::kMode2);
-}
-
 static void PollBluetoothControl() {
     // 进页当下串口事务忙或查询逾时时，页面停留期间以节流间隔补查未知版本。
     BluetoothAudio_RefreshVersionIfUnknown();
+    RefreshBluetoothVersionCache();
     if (audio_devices_page && s_mount_generation != SdAccessMountGeneration()) {
         s_mount_generation = SdAccessMountGeneration();
         s_detail = {};
@@ -762,14 +758,19 @@ static void PollBluetoothControl() {
     const auto nearby = s_control.devices_revision;
     const auto status = s_control.status_revision;
     const auto connection = s_control.connection;
+    const int upgrade_percent = s_control.upgrade_percent;
     char previous[kAddrHexLen + 1];
     std::memcpy(previous, s_control.last_address, sizeof(previous));
-    if (!BluetoothReadControl(s_control)) {
+    const bool changed = BluetoothReadControl(s_control);
+    if (s_control.upgrade_percent >= 0 || upgrade_percent >= 0) {
+        OtaUpgradeScreen::SetPageProgress(s_control.upgrade_percent, LangString_BT_UPGRADE, Bluetooth_State().version);
+    }
+    if (!changed) {
         return;
     }
-    if (s_shown_mode != BluetoothCurrentMode()) {
-        s_shown_mode = BluetoothCurrentMode();
-        Bluetooth_restore_mode_ui();
+    const auto mode = BluetoothCurrentMode();
+    if (s_shown_mode != mode) {
+        RefreshBluetoothMode(mode);
     }
     if (s_control.name[0] && Bluetooth_State().name_label &&
         std::strcmp(lv_label_get_text(Bluetooth_State().name_label), s_control.name) != 0) {

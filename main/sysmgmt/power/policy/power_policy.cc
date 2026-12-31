@@ -771,11 +771,7 @@ void PowerPolicy::NotifyUserActivity() {
     xSemaphoreTake(power_policy_mu, portMAX_DELAY);
     const int64_t now = esp_timer_get_time();
 
-    if (power_policy_touch_asleep && power_policy_board != nullptr) {
-        if (power_policy_board->TouchWakeByReset() == ESP_OK) {
-            power_policy_touch_asleep = false;
-        }
-    }
+    PowerPolicyWakeTouchLocked();
 
     if (power_policy_mode == PowerPolicyMode::StandbyUi) {
         // 对齐 397 浅睡语义：退出待机只靠 POWER（EXT1/P17）；触摸深睡未接时勿点屏误 dismiss
@@ -789,6 +785,15 @@ void PowerPolicy::NotifyUserActivity() {
     NotifyCpuActivity();
 }
 
+void PowerPolicy::NotifyTouchRestored() {
+    if (power_policy_mu == nullptr) {
+        return;
+    }
+    xSemaphoreTake(power_policy_mu, portMAX_DELAY);
+    power_policy_touch_asleep = false;
+    xSemaphoreGive(power_policy_mu);
+}
+
 bool PowerPolicy::IsTouchAsleep() const {
     if (power_policy_mu == nullptr) {
         return false;
@@ -799,14 +804,23 @@ bool PowerPolicy::IsTouchAsleep() const {
     return asleep;
 }
 
-void PowerPolicy::RequestReevaluate() {
-    if (power_policy_mu == nullptr) {
-        return;
+bool PowerPolicy::RequestReevaluate() {
+    if (!power_policy_mu) {
+        return false;
     }
     xSemaphoreTake(power_policy_mu, portMAX_DELAY);
     PowerPolicyReevaluateLocked();
+    const bool handled = power_policy_lp_session_active || power_policy_shutdown_requested || power_policy_standby_wake_exit;
+    const bool defer_network = power_policy_lp_session_active &&
+        power_policy_mode == PowerPolicyMode::StandbyUi && StandbyPresentation::IsActive();
     xSemaphoreGive(power_policy_mu);
-    PowerPolicyFlushHardwareOutsideLock();
+    // 待机断网与绘制并行，断电前由待机任务确认硬件已空闲。
+    if (defer_network) {
+        FlushForegroundNetworkAsync();
+    } else {
+        PowerPolicyFlushHardwareOutsideLock();
+    }
+    return handled;
 }
 
 void PowerPolicy::OnStandbyOverlayDismissed() {
@@ -921,11 +935,13 @@ void PowerPolicy::SetStandbyToShutdownSec(int sec) {
     StartPowerSettingsWriter();
 }
 
-void PowerPolicy::PreparePowerKeyStandby() {
-    if (power_policy_mu == nullptr) {
-        return;
+bool PowerPolicy::CanStartStandby() const {
+    if (!power_policy_mu) {
+        return false;
     }
     xSemaphoreTake(power_policy_mu, portMAX_DELAY);
-
+    const bool allowed = power_policy_lp_task && !power_policy_shutdown_requested &&
+                         !power_policy_standby_wake_exit && !AnyFullNeed();
     xSemaphoreGive(power_policy_mu);
+    return allowed;
 }

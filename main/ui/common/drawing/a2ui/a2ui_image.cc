@@ -1,16 +1,20 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <memory>
 #include <mutex>
+#include <new>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <vector>
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include <strings.h>
+#include "src/misc/cache/instance/lv_image_cache.h"
 #include "a2ui_image.h"
 #include "a2ui_img_cache.h"
 #include "infra/tasks/task_create.h"
@@ -47,12 +51,24 @@ typedef struct a2ui_img_job {
     struct a2ui_img_job* next;
 } a2ui_img_job_t;
 
-// 显示位图由对应的 lv_image 持有并随控件释放
-typedef struct {
-    lv_obj_t* img_obj; /* NULL = free slot */
-    uint8_t* buf;
-    lv_image_dsc_t dsc;
-} a2ui_img_surface_t;
+struct A2uiBitmap {
+    lv_image_dsc_t dsc{};
+    uint8_t* blob = nullptr;       // A2L8 直接持有原包
+    std::vector<uint8_t> decoded;  // 其他格式接管解码结果
+
+    ~A2uiBitmap() {
+        if (dsc.data) {
+            lv_image_cache_drop(&dsc);
+        }
+        heap_caps_free(blob);
+    }
+};
+
+struct a2ui_img_surface_t {
+    lv_obj_t* img_obj = nullptr;
+    std::shared_ptr<A2uiBitmap> bitmap;
+    bool local = false; // 本地照片只有缩略图
+};
 
 /*
  * Architecture (multi-surface, single-flight FIFO):
@@ -166,24 +182,6 @@ static a2ui_img_surface_t* surface_get_or_alloc(lv_obj_t* img_obj) {
         }
     }
     return NULL;
-}
-
-static void surface_free_buf(a2ui_img_surface_t* surf) {
-    if (!surf) {
-        return;
-    }
-    if (surf->buf) {
-        heap_caps_free(surf->buf);
-        surf->buf = NULL;
-    }
-    memset(&surf->dsc, 0, sizeof(surf->dsc));
-}
-
-static void surface_release_all(void) {
-    for (int i = 0; i < A2UI_IMG_MAX_SURFACES; i++) {
-        surface_free_buf(&s_surfaces[i]);
-        s_surfaces[i].img_obj = NULL;
-    }
 }
 
 static bool host_is_loopback(const char* host, size_t host_len) {
@@ -422,142 +420,73 @@ static esp_err_t http_download(const char* url, uint8_t** out_buf, int* out_len,
     return ESP_OK;
 }
 
-// 内容图片以 L8 绑定对象；是否使用灰阶由显示内容策略决定。
-// owned_blob 可为 A2L8（直挂）或 A2I1（解码后释放原包）；成败均接管释放。
-static bool apply_image(lv_obj_t* img_obj, uint8_t* owned_blob, int blob_len, uint32_t gen, bool already_locked) {
-    if (!owned_blob || blob_len < 4) {
-        if (owned_blob) {
-            heap_caps_free(owned_blob);
-        }
-        return false;
-    }
-    if (!img_obj || job_cancelled(gen)) {
-        heap_caps_free(owned_blob);
+// 异步任务先解码再加显示锁，仅已绑定的图像需要在锁内清理 LVGL 缓存。
+static bool apply_image(lv_obj_t* img_obj, uint8_t* owned_blob, int blob_len, uint32_t gen, bool already_locked) try {
+    std::unique_ptr<uint8_t, decltype(&heap_caps_free)> data(owned_blob, heap_caps_free);
+    if (!img_obj || !data || blob_len < 4 || job_cancelled(gen)) {
         return false;
     }
 
-    uint8_t* l8 = NULL;
-    uint16_t out_w = 0;
-    uint16_t out_h = 0;
-    size_t l8_bytes = 0;
-    bool l8_is_owned_blob = false; /* A2L8：surf 持有整包，dsc.data 跳过头 */
-
-    const uint32_t magic = static_cast<uint32_t>(owned_blob[0]) | (static_cast<uint32_t>(owned_blob[1]) << 8) |
-                           (static_cast<uint32_t>(owned_blob[2]) << 16) | (static_cast<uint32_t>(owned_blob[3]) << 24);
-
-    if (magic == A2UI_L8_MAGIC) {
-        if (static_cast<size_t>(blob_len) < sizeof(a2ui_l8_hdr_t)) {
-            ESP_LOGW(TAG, "apply: truncated A2L8 len=%d", blob_len);
-            heap_caps_free(owned_blob);
-            return false;
-        }
-        const a2ui_l8_hdr_t* hdr = reinterpret_cast<const a2ui_l8_hdr_t*>(owned_blob);
-        out_w = hdr->width;
-        out_h = hdr->height;
-        l8_bytes = static_cast<size_t>(out_w) * static_cast<size_t>(out_h);
-        if (out_w == 0 || out_h == 0 || static_cast<size_t>(blob_len) < sizeof(a2ui_l8_hdr_t) + l8_bytes) {
-            ESP_LOGW(TAG, "apply: bad A2L8 %ux%u len=%d", (unsigned)out_w, (unsigned)out_h, blob_len);
-            heap_caps_free(owned_blob);
-            return false;
-        }
-        l8 = owned_blob + sizeof(a2ui_l8_hdr_t);
-        l8_is_owned_blob = true;
+    auto bitmap = std::make_shared<A2uiBitmap>();
+    int width = 0, height = 0;
+    const uint8_t* pixels = nullptr;
+    if (ValidateA2l8Bytes(data.get(), blob_len)) {
+        const auto* header = reinterpret_cast<const a2ui_l8_hdr_t*>(data.get());
+        width = header->width;
+        height = header->height;
+        bitmap->blob = data.release();
+        pixels = bitmap->blob + sizeof(a2ui_l8_hdr_t);
     } else {
-        int hdr_w = 0, hdr_h = 0;
-        if (!PeekRasterSize(owned_blob, blob_len, &hdr_w, &hdr_h)) {
-            heap_caps_free(owned_blob);
-            return false;
-        }
         RasterImage raster;
-        if (!DecodeImageToL8(owned_blob, static_cast<size_t>(blob_len), std::min(hdr_w, 640), std::min(hdr_h, 640),
-                             raster) ||
-            raster.empty()) {
-            ESP_LOGW(TAG, "apply: image decode failed %dx%d", hdr_w, hdr_h);
-            heap_caps_free(owned_blob);
+        if (!DecodeImageToL8(data.get(), blob_len, 640, 640, raster) || raster.empty()) {
+            ESP_LOGW(TAG, "operation=apply_image stage=decode bytes=%d", blob_len);
             return false;
         }
-        heap_caps_free(owned_blob);
-        owned_blob = NULL;
-
-        out_w = raster.width;
-        out_h = raster.height;
-        l8_bytes = static_cast<size_t>(out_w) * static_cast<size_t>(out_h);
-        l8 = static_cast<uint8_t*>(FirmwareAllocatePsram(l8_bytes));
-        if (!l8) {
-            ESP_LOGE(TAG, "apply: L8 alloc %u failed", (unsigned)l8_bytes);
-            return false;
-        }
-        memcpy(l8, raster.pixels.data(), l8_bytes);
-        raster.Reset();
+        data.reset();
+        width = raster.width;
+        height = raster.height;
+        bitmap->decoded = std::move(raster.pixels);
+        pixels = bitmap->decoded.data();
     }
 
     auto* adapter = LVAdapterDisplay::Instance();
-    if (!already_locked) {
-        if (adapter == nullptr || !adapter->IsReady() || !adapter->LockUi(-1)) {
-            if (l8_is_owned_blob) {
-                heap_caps_free(owned_blob);
-            } else {
-                heap_caps_free(l8);
-            }
-            return false;
-        }
+    if (!already_locked && (!adapter || !adapter->IsReady() || !adapter->LockUi(-1))) {
+        ESP_LOGW(TAG, "operation=apply_image stage=lock_ui");
+        return false;
     }
-
+    const auto unlock = [](LVAdapterDisplay* display) { display->UnlockUi(); };
+    std::unique_ptr<LVAdapterDisplay, decltype(unlock)> guard(already_locked ? nullptr : adapter, unlock);
     if (job_cancelled(gen) || !lv_obj_is_valid(img_obj)) {
-        if (l8_is_owned_blob) {
-            heap_caps_free(owned_blob);
-        } else {
-            heap_caps_free(l8);
-        }
-        if (!already_locked) {
-            adapter->UnlockUi();
-        }
+        return false;
+    }
+    auto* surface = surface_find(img_obj);
+    if (!surface) {
         return false;
     }
 
-    a2ui_img_surface_t* surf = surface_find(img_obj);
-    if (!surf) {
-        if (l8_is_owned_blob) {
-            heap_caps_free(owned_blob);
-        } else {
-            heap_caps_free(l8);
-        }
-        if (!already_locked) {
-            adapter->UnlockUi();
-        }
-        return false;
-    }
-
-    surface_free_buf(surf);
-    if (l8_is_owned_blob) {
-        surf->buf = owned_blob;
-    } else {
-        surf->buf = l8;
-    }
-
-    memset(&surf->dsc, 0, sizeof(surf->dsc));
-    surf->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    surf->dsc.header.cf = LV_COLOR_FORMAT_L8;
-    surf->dsc.header.flags = 0;
-    surf->dsc.header.w = out_w;
-    surf->dsc.header.h = out_h;
-    surf->dsc.header.stride = out_w;
-    surf->dsc.data_size = static_cast<uint32_t>(l8_bytes);
-    surf->dsc.data = l8;
-
-    lv_image_set_src(img_obj, &surf->dsc);
+    auto& dsc = bitmap->dsc;
+    dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    dsc.header.cf = LV_COLOR_FORMAT_L8;
+    dsc.header.w = width;
+    dsc.header.h = height;
+    dsc.header.stride = width;
+    dsc.data_size = size_t(width) * height;
+    dsc.data = pixels;
+    lv_image_set_src(img_obj, &dsc);
+    surface->bitmap = std::move(bitmap);
+    // 保留分页预留的框，避免异步回填时移动后续正文。
+    const bool fits = width <= lv_obj_get_style_width(img_obj, LV_PART_MAIN) &&
+                      height <= lv_obj_get_style_height(img_obj, LV_PART_MAIN);
+    lv_image_set_inner_align(img_obj, fits ? LV_IMAGE_ALIGN_CENTER : LV_IMAGE_ALIGN_CONTAIN);
     EpdSetContentRole(img_obj, EpdContentRole::AssistantImage);
-    lv_obj_set_size(img_obj, static_cast<lv_coord_t>(out_w), static_cast<lv_coord_t>(out_h));
-    lv_obj_set_style_bg_opa(img_obj, LV_OPA_TRANSP, 0);
     lv_obj_remove_flag(img_obj, LV_OBJ_FLAG_HIDDEN);
     if (!already_locked) {
         UiPageLifecycle::MarkDetails(img_obj);
-        adapter->UnlockUi();
     }
-    (void)s_disp;
-    ESP_LOGD(TAG, "shown L8 %ux%u (%s, sync=%d)", (unsigned)out_w, (unsigned)out_h,
-             l8_is_owned_blob ? "A2L8" : "decoded L8", already_locked ? 1 : 0);
     return true;
+} catch (const std::bad_alloc&) {
+    ESP_LOGE(TAG, "operation=apply_image stage=allocate bytes=%d", blob_len);
+    return false;
 }
 
 // 下载和缓存读取共用同一套格式校验与转换。
@@ -684,10 +613,8 @@ static void image_task(void* arg) {
             if (do_store) {
                 a2ui_img_cache_store(job->url, buf, static_cast<size_t>(len));
             }
-            lv_obj_t* target = job->img_obj;
-            const bool shown = apply_image(target, buf, len, gen, false);
+            apply_image(job->img_obj, buf, len, gen, false);
             buf = NULL;
-            (void)shown;
         }
 
     next_job:
@@ -727,12 +654,12 @@ void a2ui_image_set_http_origin(const char* origin) {
 }
 
 esp_err_t a2ui_image_load_async(lv_obj_t* img_obj, const char* url, int max_w, int max_h) {
-    (void)max_w;
-    (void)max_h;
     ESP_RETURN_ON_FALSE(img_obj && url && url[0], ESP_ERR_INVALID_ARG, TAG, "bad args");
+    lv_obj_set_size(img_obj, max_w, max_h);
 
     /* Reserve surface before HTTP so we never download into a full table. */
-    if (!surface_get_or_alloc(img_obj)) {
+    auto* surface = surface_get_or_alloc(img_obj);
+    if (!surface) {
         ESP_LOGW(TAG, "Image skipped: surface table full (%d)", A2UI_IMG_MAX_SURFACES);
         return ESP_ERR_NO_MEM;
     }
@@ -745,7 +672,8 @@ esp_err_t a2ui_image_load_async(lv_obj_t* img_obj, const char* url, int max_w, i
      * 否则墨水屏会先局刷空占位，异步上图后不一定再刷。
      * A2L8 直挂 L8；A2I1 则解码为 L8。调用方已持 Display/adapter lock。
      */
-    if (strncmp(resolved, "mem://", 6) == 0) {
+    surface->local = strncmp(resolved, "mem://", 6) == 0;
+    if (surface->local) {
         uint8_t* buf = NULL;
         int len = 0;
         size_t len_sz = 0;
@@ -820,6 +748,31 @@ esp_err_t a2ui_image_load_async(lv_obj_t* img_obj, const char* url, int max_w, i
     return ESP_OK;
 }
 
+std::shared_ptr<const lv_image_dsc_t> a2ui_image_pick(const lv_point_t& point) {
+    for (const auto& surface : s_surfaces) {
+        auto* obj = surface.img_obj;
+        if (!surface.bitmap || surface.local || !lv_obj_is_valid(obj)) {
+            continue;
+        }
+        // 只命中实际像素区域，等比显示留下的空白仍用于翻页。
+        const auto& dsc = surface.bitmap->dsc;
+        const int scale = lv_image_get_scale(obj);
+        const int w = int(dsc.header.w) * scale / LV_SCALE_NONE;
+        const int h = int(dsc.header.h) * scale / LV_SCALE_NONE;
+        lv_area_t area;
+        lv_obj_get_coords(obj, &area);
+        area.x1 += (lv_area_get_width(&area) - w) / 2;
+        area.y1 += (lv_area_get_height(&area) - h) / 2;
+        area.x2 = area.x1 + w - 1;
+        area.y2 = area.y1 + h - 1;
+        if (lv_obj_area_is_visible(obj, &area) && point.x >= area.x1 && point.x <= area.x2 &&
+            point.y >= area.y1 && point.y <= area.y2) {
+            return {surface.bitmap, &dsc};
+        }
+    }
+    return {};
+}
+
 esp_err_t a2ui_image_put_local_l8(const char* url, uint16_t w, uint16_t h, const uint8_t* pixels, size_t pixels_len) {
     if (!url || !url[0] || !pixels || w == 0 || h == 0) {
         return ESP_ERR_INVALID_ARG;
@@ -880,7 +833,9 @@ void a2ui_image_abort_loads(void) {
 
 void a2ui_image_clear(void) {
     a2ui_image_abort_loads();
-    surface_release_all();
+    for (auto& surface : s_surfaces) {
+        surface = {};
+    }
 }
 
 void a2ui_image_clear_local(void) {

@@ -18,7 +18,9 @@ Keep a physical key assigned to Exit standby and a key assigned to Power off. Ex
 
 Functions depend on the board. The 3.97-inch board has no frontlight, so frontlight toggle and brightness options are omitted from the menu and help. The 4.7-inch board provides these functions.
 
-Domestic cellular voice devices support the page action Decline incoming call, initially combined with the standby key short press and freely reassignable. Stay awake after rejecting is enabled by default in Incoming call settings; disabling it keeps rejection active but enters standby after cleanup. Outside ringing, the same key uses its original global action. During incoming calls, actions such as Back, Home and standby reject before continuing; volume, frontlight and full refresh retain their normal behavior.
+The default 397 and 470 firmware hides Decline incoming call. When loading existing settings, the device ignores this action and keeps other valid bindings.
+
+Domestic firmware with cellular voice enabled assigns Decline incoming call to a short press of the standby key by default. You can reassign it. Stay awake after rejecting is enabled by default in Incoming call settings. Disabling it puts the device in standby after rejecting the call and finishing cleanup. Outside ringing, the same key uses its original global action. During incoming calls, actions such as Back, Home and standby reject before continuing. Volume, frontlight and full refresh retain their normal behavior.
 
 ## SD configuration
 

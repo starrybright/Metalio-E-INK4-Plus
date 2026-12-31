@@ -2,6 +2,18 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
+
+/** @brief 将已校验的 Unicode 码点按 UTF-8 追加到文本 */
+void AppendUtf8(std::string& text, uint32_t cp);
+
+struct Utf8Probe {
+    /** @brief 增量校验 UTF-8，跨块保留未完成字符的后续字节范围 */
+    bool Feed(const uint8_t* data, size_t len);
+
+    unsigned remaining = 0; // 当前字符还需的续字节数
+    uint8_t low = 0x80, high = 0xBF; // 下一个续字节的有效区间
+};
 
 /** @brief 检查样本是否为合法 UTF-8；允许末尾字符被采样边界截断 */
 bool LooksLikeUtf8(const uint8_t* data, size_t len);

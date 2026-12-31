@@ -1,5 +1,8 @@
 #pragma once
 
+/** @brief 当前书籍是否启用正文朗读，整页漫画不使用已保存的听书开关 */
+bool BookAudiobookEnabled();
+
 /** @brief 按当前偏好启停听书会话；开时从当前屏页全文开始合成 */
 void BookAudiobookApplyEnabled(bool enabled);
 

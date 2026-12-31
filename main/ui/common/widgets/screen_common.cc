@@ -370,19 +370,8 @@ EpdStatusBar ScreenCreateStatusBar(lv_obj_t* scr, bool left_clock) {
     lv_obj_clear_flag(out.overlay, LV_OBJ_FLAG_SCROLLABLE);
 
     out.notification_label = lv_label_create(out.overlay);
-    lv_label_set_long_mode(out.notification_label, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_text_font(out.notification_label, ui_font, 0);
-    lv_obj_set_style_text_color(out.notification_label, UiColorForeground(), 0);
-    lv_label_set_text(out.notification_label, "");
     lv_obj_add_flag(out.notification_label, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(out.notification_label, LV_OBJ_FLAG_CLICKABLE);
-
     out.status_label = lv_label_create(out.overlay);
-    lv_label_set_long_mode(out.status_label, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_text_font(out.status_label, ui_font, 0);
-    lv_obj_set_style_text_color(out.status_label, UiColorForeground(), 0);
-    lv_label_set_text(out.status_label, "");
-    lv_obj_clear_flag(out.status_label, LV_OBJ_FLAG_CLICKABLE);
 
     if (left_clock) {
         lv_obj_set_flex_align(out.bar, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -391,6 +380,12 @@ EpdStatusBar ScreenCreateStatusBar(lv_obj_t* scr, bool left_clock) {
         lv_obj_move_foreground(out.battery_pct_label);
     }
     for (auto* label : {out.notification_label, out.status_label}) {
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(label, ui_font->line_height);
+        lv_obj_set_style_text_font(label, ui_font, 0);
+        lv_obj_set_style_text_color(label, UiColorForeground(), 0);
+        lv_label_set_text(label, "");
+        lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_text_align(label, left_clock ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_align(label, left_clock ? LV_ALIGN_LEFT_MID : LV_ALIGN_CENTER, left_clock ? UiSx(15) : 0, 0);
     }
@@ -531,7 +526,7 @@ void ScreenShowToast(const char* text) {
     ScreenShowActionToast(text, nullptr, nullptr);
 }
 
-static void CloseActionToast(lv_event_t* event) {
+static void DeleteEventObject(lv_event_t* event) {
     lv_obj_delete(static_cast<lv_obj_t*>(lv_event_get_user_data(event)));
 }
 
@@ -547,11 +542,11 @@ void ScreenShowActionToast(const char* text, const char* action, lv_event_cb_t c
     lv_obj_add_event_cb(notice, [](lv_event_t*) { notice = nullptr; }, LV_EVENT_DELETE, nullptr);
     if (action && clicked) {
         auto* screen = lv_screen_active();
-        lv_obj_add_event_cb(screen, CloseActionToast, LV_EVENT_SCREEN_UNLOAD_START, notice);
+        lv_obj_add_event_cb(screen, DeleteEventObject, LV_EVENT_SCREEN_UNLOAD_START, notice);
         lv_obj_add_event_cb(notice, [](lv_event_t* event) {
             auto* screen = static_cast<lv_obj_t*>(lv_event_get_user_data(event));
             if (lv_obj_is_valid(screen)) {
-                lv_obj_remove_event_cb_with_user_data(screen, CloseActionToast, lv_event_get_target(event));
+                lv_obj_remove_event_cb_with_user_data(screen, DeleteEventObject, lv_event_get_target(event));
             }
         }, LV_EVENT_DELETE, screen);
         const int width = ScreenMeasureTextWidth(UiFont(), action) + UiSx(24);
@@ -617,6 +612,58 @@ void ScreenStyleDialogCard(lv_obj_t* card, lv_coord_t padding) {
     lv_obj_add_flag(card, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(card, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(card, LV_SCROLLBAR_MODE_AUTO);
+}
+
+void ScreenShowPhotoPreview(lv_obj_t*& layer, UiModal& modal, const lv_image_dsc_t& source, EpdContentRole role) try {
+    const bool illustration = role == EpdContentRole::Illustration;
+    const int height = LV_VER_RES - (illustration ? 0 : ScreenStatusBarHeight());
+    layer = lv_obj_create(lv_layer_top());
+    lv_obj_null_on_delete(&layer);
+    modal.Bind(layer, nullptr, nullptr, illustration ? UiModalPolicy::DismissibleOnPage : UiModalPolicy::Dismissible);
+    lv_obj_remove_style_all(layer);
+    lv_obj_clear_flag(layer, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE));
+    lv_obj_set_size(layer, LV_HOR_RES, height);
+    lv_obj_align(layer, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_add_event_cb(layer, DeleteEventObject, LV_EVENT_CLICKED, layer);
+
+    UiSize size{int(LV_HOR_RES), height};
+    auto* window = layer;
+    if (illustration) {
+        lv_obj_set_style_bg_color(layer, UiColorBackground(), 0);
+        lv_obj_set_style_bg_opa(layer, LV_OPA_COVER, 0);
+    } else {
+        window = lv_obj_create(layer);
+        const auto* font = UiFont(UiFontRole::Large);
+        const int controls = std::max<int>(UiSy(88), font->line_height + UiSy(36));
+        const UiSize original{int(source.header.w), int(source.header.h)};
+        const UiSize bounds{int(LV_HOR_RES - UiSx(64)), height * 3 / 4 - controls};
+        size = UiLayoutFitImage(bounds, original, false);
+        const int button_width = UiSx(112);
+        lv_obj_remove_style_all(window);
+        ScreenStyleOutlineButton(window);
+        lv_obj_set_style_border_width(window, 2, 0);
+        lv_obj_set_style_radius(window, UiSx(12), 0);
+        lv_obj_clear_flag(window, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(window, std::max<int>(size.width, button_width) + UiSx(24), size.height + controls);
+        lv_obj_center(window);
+        auto* close = ScreenCreateOutlineButton(window, LangString_SETTINGS_TEST_WIFI_CLOSE, button_width, UiSy(52),
+                                                DeleteEventObject, reinterpret_cast<intptr_t>(layer));
+        lv_obj_set_style_border_width(close, 1, 0);
+        lv_obj_set_style_text_font(lv_obj_get_child(close, 0), font, 0);
+        lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -UiSy(10));
+    }
+    auto* image = lv_image_create(window);
+    lv_image_set_src(image, &source);
+    lv_obj_set_size(image, size.width, size.height);
+    lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CONTAIN);
+    lv_obj_align(image, illustration ? LV_ALIGN_CENTER : LV_ALIGN_TOP_MID, 0, illustration ? 0 : UiSy(12));
+    EpdSetContentRole(image, role);
+} catch (const std::bad_alloc&) {
+    if (layer) {
+        lv_obj_delete(layer);
+    }
+    ESP_LOGE("Screen", "operation=image_preview stage=allocate");
+    ScreenShowToast(LangString_COMMON_MEMORY_RETRY);
 }
 
 void ScreenDismissChoiceDialog() {

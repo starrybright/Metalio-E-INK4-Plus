@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <atomic>
+#include <mutex>
 #include <driver/gpio.h>
 #include <driver/uart.h>
 #include <esp_log.h>
@@ -10,9 +11,11 @@
 #include <freertos/task.h>
 #include <iot_button.h>
 #include "boards/common/audio/bluetooth/bluetooth_audio.h"
+#include "boards/common/audio/bluetooth/simple_uart.hpp"
 #include "boards/common/bluetooth/ble_page_turner.h"
 #include "boards/common/io/IOExpander.hpp"
 #include "boards/common/power/cx25601n/cx25601n.h"
+#include "boards/common/haptics/vibration.h"
 #include "boards/common/input/input.h"
 #include "boards/common/power/power_hw.h"
 #include "boards/common/storage/SdCardManager.hpp"
@@ -23,8 +26,8 @@
 
 static const char* TAG = "PowerHw";
 
-static bool s_main_rail_known = false;
-static bool s_main_rail_on = false;
+static std::mutex s_main_rail_mutex;  // 防止复位断电期间被策略或联网任务提前上电
+static std::atomic<int> s_main_rail_state{-1};  // -1 未知，0 需恢复供电，1 已上电
 static std::atomic<uint32_t> s_key_wake_latch{0};
 
 // 浅睡时 SPI 外设掉电，EPD_RST 易漂；钉住高电平，避免误复位导致墨水漂移
@@ -75,64 +78,64 @@ esp_err_t power_hw_pa_set(bool on) {
 }
 
 bool power_hw_main_rail_is_on(void) {
-    return s_main_rail_known && s_main_rail_on;
+    return s_main_rail_state.load() == 1;
 }
 
 bool power_hw_main_rail_is_known(void) {
-    return s_main_rail_known;
+    return s_main_rail_state.load() >= 0;
 }
 
-static esp_err_t MainRailSetImpl(bool on, bool reinit_peripherals_on_rise) {
-    if (s_main_rail_known && s_main_rail_on == on) {
-        return ESP_OK;
-    }
+enum class MainRailAction { Enable, Reset, ShutdownHold };
 
+static esp_err_t EnableMainRail(MainRailAction action) {
+    const bool reset = action == MainRailAction::Reset;
     auto& io = IOExpander::getInstance();
     if (!io.isInitialized()) {
-        ESP_LOGW(TAG, "MAIN_PWR %s skipped (IO not ready)", on ? "on" : "off");
         return ESP_ERR_INVALID_STATE;
     }
-
-    // 仅「已知曾掉电后再上电」才重初始化外设；开机首次对齐 known 不重复发 AT
-    const bool rising = on && s_main_rail_known && !s_main_rail_on;
-    const bool falling = !on && (!s_main_rail_known || s_main_rail_on);
-
-    // 掉电前先停 4G（供电仍在），再拉低 MAIN_PWR；WiFi 模式 no-op
-    if (falling) {
-        BluetoothAudio_OnPowerOff();
+    if (reset) {
+        // 停止蜂窝时不能持有电源锁，避免与联网任务互等。
         power_hw_network_prepare_off();
     }
-
-    esp_err_t err = io.setLevel(IOExpander::Pin::MAIN_PWR, on);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "MAIN_PWR %s failed: %s", on ? "on" : "off", esp_err_to_name(err));
-        // 已 TearDown 但 GPIO 掉电失败：轨仍上电、软件无 modem → 必须重建，否则永久失联
-        if (falling) {
-            BluetoothAudio_OnPowerRestored();
-            BluetoothAudio_RequestModeInit();
-            ESP_LOGW(TAG, "MAIN_PWR off failed after cellular teardown; re-init");
-            power_hw_network_restored(true);
+    esp_err_t low = ESP_OK;
+    {
+        std::lock_guard<std::mutex> lock(s_main_rail_mutex);
+        if (reset) {
+            Vibration_Set(false);
+            const esp_err_t pa = power_hw_pa_set(false);
+            if (pa != ESP_OK) {
+                ESP_LOGW(TAG, "operation=bt_reset stage=pa_off code=%d", int(pa));
+            }
+            BluetoothAudio_OnPowerOff();
+            s_main_rail_state.store(0);
+            low = io.setLevel(IOExpander::Pin::MAIN_PWR, false);
+            if (low == ESP_OK) {
+                ESP_LOGI(TAG, "BT reset: MAIN_PWR low %d ms", POWER_BT_RESET_LOW_MS);
+                vTaskDelay(pdMS_TO_TICKS(POWER_BT_RESET_LOW_MS));
+            }
+        } else if (power_hw_main_rail_is_on()) {
+            return ESP_OK;
         }
-        return err;
-    }
-
-    s_main_rail_known = true;
-    s_main_rail_on = on;
-    ESP_LOGD(TAG, "MAIN_PWR %s", on ? "on" : "off");
-
-    // 掉电后模组状态丢失；上升沿异步恢复 BT 模式1 + 4G Start（不阻塞 Flush/定时器）
-    // reinit_peripherals_on_rise=false：关机 hold 上电，勿重拉模组
-    if (rising && reinit_peripherals_on_rise) {
-        BluetoothAudio_OnPowerRestored();
+        // 拉低失败时电平未知，仍须恢复供电。拉高失败则保留待恢复状态。
+        const esp_err_t high = io.setLevel(IOExpander::Pin::MAIN_PWR, true);
+        if (high != ESP_OK) {
+            ESP_LOGE(TAG, "operation=main_rail_on code=%d", int(high));
+            return high;
+        }
+        // 开机首次上电由板级初始化接管，关机保电无需重启外设。
+        if (s_main_rail_state.exchange(1) != 0 || action == MainRailAction::ShutdownHold) {
+            return ESP_OK;
+        }
+        BluetoothAudio_OnPowerRestored(true);
         BluetoothAudio_RequestModeInit();
-        power_hw_network_restored(true);
     }
-    return ESP_OK;
+    power_hw_network_restored(true);
+    return low;
 }
 
 esp_err_t power_hw_main_rail_set(bool on) {
-    // 对齐 470 的共享供电策略：空闲和待机请求不切断蓝牙与蜂窝的公共电源。
-    return on ? MainRailSetImpl(true, true) : ESP_OK;
+    // 空闲和待机时保持蓝牙与蜂窝共享供电。
+    return on ? EnableMainRail(MainRailAction::Enable) : ESP_OK;
 }
 
 esp_err_t power_hw_prepare_power_off() {
@@ -142,8 +145,8 @@ esp_err_t power_hw_prepare_power_off() {
     }
     power_hw_pa_set(false);
     ResetAudioRouteToBluetooth();
-    // 关机刷图前须保证外设轨在位；同步 known 态，但不重发 BT（即将断电）
-    esp_err_t err_main = MainRailSetImpl(true, false);
+    // 关机刷图前保持外设供电，无需重新初始化。
+    const esp_err_t err_main = EnableMainRail(MainRailAction::ShutdownHold);
     esp_err_t err_sock = io.setLevel(IOExpander::Pin::SCREEN_SOCKET_PWR, true);
     if (err_sock != ESP_OK || err_main != ESP_OK) {
         ESP_LOGW(TAG, "power-off prep rails: sock=%s main=%s", esp_err_to_name(err_sock), esp_err_to_name(err_main));
@@ -336,9 +339,8 @@ void power_hw_boot_prepare(void) {
 }
 
 esp_err_t power_hw_bt_power_reset(void) {
-    // 397没有独立蓝牙复位脚，共享电源轨不可用于单独复位。
-    ESP_LOGW(TAG, "BT hardware reset unsupported on this board");
-    return ESP_ERR_NOT_SUPPORTED;
+    std::lock_guard<std::recursive_timed_mutex> transaction(SimpleUart::getInstance().commandMutex());
+    return EnableMainRail(MainRailAction::Reset);
 }
 
 uint32_t power_hw_take_key_wake_latch(void) {

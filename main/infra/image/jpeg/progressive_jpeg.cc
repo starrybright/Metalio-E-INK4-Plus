@@ -59,7 +59,8 @@ struct JpegProgressiveInfo {
 };
 
 static bool ReadInfo(const uint8_t* data, FILE* input, size_t len, JpegProgressiveInfo& info,
-                     ImageDecodeCancelled cancelled = nullptr, void* user = nullptr, StorageError* storage_error = nullptr) {
+                     ImageDecodeCancelled cancelled = nullptr, void* user = nullptr, StorageError* storage_error = nullptr,
+                     size_t input_offset = 0) {
     const auto read = [&](size_t offset, uint8_t* bytes, size_t count) {
         if (cancelled && cancelled(user)) {
             return false;
@@ -74,7 +75,7 @@ static bool ReadInfo(const uint8_t* data, FILE* input, size_t len, JpegProgressi
         if (!input || offset > LONG_MAX) {
             return false;
         }
-        if (std::fseek(input, offset, SEEK_SET) != 0) {
+        if (std::fseek(input, input_offset + offset, SEEK_SET) != 0) {
             CaptureStorageError(storage_error, StorageStage::Seek, errno);
             return false;
         }
@@ -418,7 +419,8 @@ bool DecodeProgressiveJpeg(const uint8_t* data, size_t len, int max_w, int max_h
 }
 
 bool DecodeProgressiveJpegFile(FILE* input, size_t len, int max_w, int max_h, RasterImage& out,
-                               ImageDecodeCancelled cancelled, void* context, ImageDecodeError* error, StorageError* storage_error) {
+                               ImageDecodeCancelled cancelled, void* context, ImageDecodeError* error, StorageError* storage_error,
+                               size_t input_offset) {
     if (storage_error) {
         *storage_error = {};
     }
@@ -426,7 +428,8 @@ bool DecodeProgressiveJpegFile(FILE* input, size_t len, int max_w, int max_h, Ra
     if (error) {
         *error = ImageDecodeError::kInvalidArgument;
     }
-    if (!input || !len || len > LONG_MAX || !((max_w == 0 && max_h == 0) || (max_w > 0 && max_h > 0))) {
+    if (!input || !len || input_offset > LONG_MAX || len > LONG_MAX - input_offset ||
+        !((max_w == 0 && max_h == 0) || (max_w > 0 && max_h > 0))) {
         return false;
     }
     if (cancelled && cancelled(context)) {
@@ -436,7 +439,7 @@ bool DecodeProgressiveJpegFile(FILE* input, size_t len, int max_w, int max_h, Ra
         return false;
     }
     JpegProgressiveInfo info;
-    if (!ReadInfo(nullptr, input, len, info, cancelled, context, storage_error)) {
+    if (!ReadInfo(nullptr, input, len, info, cancelled, context, storage_error, input_offset)) {
         if (error) {
             *error = cancelled && cancelled(context) ? ImageDecodeError::kCancelled
                      : std::ferror(input)            ? ImageDecodeError::kFileIo
@@ -454,7 +457,7 @@ bool DecodeProgressiveJpegFile(FILE* input, size_t len, int max_w, int max_h, Ra
         std::unique_ptr<uint8_t, decltype(&heap_caps_free)> bytes(
             static_cast<uint8_t*>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)), heap_caps_free);
         if (bytes) {
-            if (std::fseek(input, 0, SEEK_SET) != 0) {
+            if (std::fseek(input, input_offset, SEEK_SET) != 0) {
                 CaptureStorageError(storage_error, StorageStage::Seek, errno);
                 if (error) {
                     *error = ImageDecodeError::kFileIo;
@@ -497,5 +500,6 @@ bool DecodeProgressiveJpegFile(FILE* input, size_t len, int max_w, int max_h, Ra
         }
         return false;
     }
-    return JpegDecodeProgressiveFallback(nullptr, input, len, max_w, max_h, out, cancelled, context, error, storage_error);
+    return JpegDecodeProgressiveFallback(nullptr, input, len, max_w, max_h, out, cancelled, context, error,
+                                         storage_error, input_offset);
 }

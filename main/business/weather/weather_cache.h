@@ -5,6 +5,7 @@ struct WeatherPhenom {
     const char* code;      // 现象码
     const char* zh;        // 中文描述
     const char* en_day;    // 英文日间描述
+    const char* ru;        // 俄文描述
     const char* en_night;  // 英文夜间描述
     const char* tw;        // 繁體中文描述
 };
@@ -33,7 +34,7 @@ bool WeatherCodeKnown(const char* code);
 /** @brief 将天气文本匹配到现象码，无匹配返回空 */
 const char* WeatherMapTextToCode(const char* text);
 
-/** @brief 查找现象码的中英文显示信息 */
+/** @brief 查找现象码的中英俄显示信息 */
 const WeatherPhenom* WeatherFindPhenom(const char* code);
 
 /** @brief 将数值现象码格式化为约定文本 */

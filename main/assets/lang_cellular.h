@@ -18,6 +18,7 @@ extern const char* LangString_REGISTERING_NETWORK;
 extern const char* LangString_SETTINGS_NET_NOT_4G;
 extern const char* LangString_SETTINGS_NET_NO_4G;
 extern const char* LangString_SETTINGS_NET_SIM_EXT;
+extern const char* LangString_SETTINGS_NET_SIM_EXT_HINT;
 extern const char* LangString_SETTINGS_NET_SIM_INT;
 extern const char* LangString_SETTINGS_NET_SIM_TASK_FAIL;
 extern const char* LangString_SETTINGS_NET_SIM_TITLE;

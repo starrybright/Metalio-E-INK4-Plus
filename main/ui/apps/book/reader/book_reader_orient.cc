@@ -70,8 +70,9 @@ static int ShakeThresholdMg(int level) {
 }
 
 static bool ReaderMotionBusy(const BookUiState& st) {
-    return TouchUiFingerIsDown() || TouchUiHasPendingEdges() || EpdGetStats().busy || st.reader.layout_busy.load() ||
-           st.reader.layout_again || st.reader.layout_debounce_timer || ReaderPageWorkPending() ||
+    return st.reader.illustration_preview || TouchUiFingerIsDown() || TouchUiHasPendingEdges() ||
+           EpdGetStats().busy || st.reader.layout_busy.load() || st.reader.layout_again ||
+           st.reader.layout_debounce_timer || ReaderPageWorkPending() ||
            s_reader_paint.seq.load() != s_reader_paint.done.load();
 }
 

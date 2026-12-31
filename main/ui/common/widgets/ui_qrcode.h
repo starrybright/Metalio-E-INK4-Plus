@@ -12,8 +12,8 @@ void UiResizeQrCode(lv_obj_t* qr, lv_coord_t side);
 /** @brief 创建纵向排列的二维码步骤，后续步骤在上方显示分隔线。 */
 lv_obj_t* UiCreateQrStep(lv_obj_t* parent, bool divider);
 
-/** @brief 根据可见内容的实测高度为一个或两个二维码分配等高空间，调整后需重新编码。 */
-void UiFitQrSteps(lv_obj_t* viewport, lv_obj_t* first, lv_obj_t* second = nullptr);
+/** @brief 根据实测高度等分二维码空间。第二步只有说明时可预留码位，调整后需重新编码。 */
+void UiFitQrSteps(lv_obj_t* viewport, lv_obj_t* first, lv_obj_t* second = nullptr, bool reserve_second = false);
 
 /** @brief 更新二维码，编码失败时记录日志并返回 false。 */
 bool UiPaintQrCode(lv_obj_t* qr, const char* text);

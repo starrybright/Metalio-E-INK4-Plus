@@ -60,6 +60,7 @@
 #include "infra/image/image_geometry.h"
 #include "ui/common/drawing/rendering/rounded_rect_shape.h"
 #include "infra/image/image_decode.h"
+#include "infra/image/image_tone.h"
 #include "business/wallpaper/wallpaper_active.h"
 #include "ui/common/runtime/input/pager_key_handler.h"
 #include "ui/common/runtime/input/vk_key_handler.h"
@@ -576,7 +577,7 @@ static bool BlitL8ToEpdFullScreen(const RasterImage& img, ReadingStandbyRect rec
             if (py < 0 || py >= fb_h) {
                 continue;
             }
-            FbPutNative(fb, px, py, row[lx * img.width / draw_w], fb_w);
+            FbPutNative(fb, px, py, DarkenImagePixel(row[lx * img.width / draw_w]), fb_w);
         }
         if ((ly & 63) == 0) {
             taskYIELD();

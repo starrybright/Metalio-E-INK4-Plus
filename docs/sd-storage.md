@@ -55,7 +55,7 @@ Use `SdDataBookPath()` for book data, `SdDataBookWorkPath()` for pagination file
 | `settings/books/<filename>/<hash>/` | `reading.pos` stores progress and time, `bookmarks.bmk` stores bookmarks and `metadata.json` stores the book UUID, relative path and content fingerprint. | The folder name includes the book extension. Records survive book deletion and factory reset. |
 | `settings/books/<filename>/<hash>-<bookKey>/` | If the content fingerprint changes at the same path, the reader archives the old records here. `<bookKey>` is the previous book UUID. | Keeps the old progress and bookmarks separate from the new book. |
 | `settings/apps/<installedName>--<appId>/` | Private state `<key>.bin` and the host recording `recording.wav`. | Updates and factory reset preserve these files. Uninstall clears private files, backups and pending writes. |
-| `settings/system/device/<MAC>/` | Owner avatar and nickname on domestic firmware, separate for each device. | Sync runs only on entry to User information. Factory reset clears the local profile on the mounted card and invalidates older copies on other cards. |
+| `settings/system/device/<MAC>/` | Owner avatar and nickname on domestic firmware, separate for each device. | Settings reuses the in-memory profile until the SD card is remounted. Sync runs only on entry to User information and clears the previous owner's profile if the device is unlinked or linked to another account. Factory reset clears the cache and the profile on the mounted card and invalidates older copies on other cards. |
 | `settings/system/telephony/` | Contacts `contacts.json` and call history `call_log.json`. | Factory reset clears both files and their staging and backup copies. |
 | `settings/system/telephony/RingtoneMusic/` | User-supplied `.mp3` ringtones. | Factory reset clears the selection and retains the audio files. |
 | `settings/system/sms/<number>/messages.json` | SMS conversations grouped by peer number. Directory names encode `*` as `%2A`. | Deleting a thread removes its files. Factory reset clears the SMS directory contents. |
@@ -88,7 +88,9 @@ The writer owns these files. Similar names can represent different stages of a c
 
 ### Update packages at the card root
 
-Local system updates read `Metalio-E-Ink4-Plus.bin`. Bluetooth chip updates read `BH1098-dongle-ota.bin`. Place both at the card root alongside `metalio/`. Verify compatibility with the board and chip before use. Each updater attempts to remove its package on success. Cancelling a system update leaves the package in place.
+For a local system update, verify that the firmware matches the board and chip, then place `Metalio-E-Ink4-Plus.bin` at the card root alongside `metalio/`. Cancelling the update leaves the file in place. After a successful update, the device attempts to remove it.
+
+The 397, 397 Lite and 470 share the same Bluetooth chip firmware. Insert an SD card and start the online update from Bluetooth settings. The update option is hidden when the detected Bluetooth firmware version is below 1.12. The device downloads the package to the card root and attempts to remove it if verification fails or after flashing. No manual copy is needed.
 
 ## Mounting and cleanup
 
@@ -98,7 +100,11 @@ Local system updates read `Metalio-E-Ink4-Plus.bin`. Bluetooth chip updates read
 
 **Deletion and moves.** The bookshelf, on-device Files and web file manager share deletion traversal in `business/transfer/sd_files`. Bookshelf requests retain their books-root boundary, recursion depth limit and cancellation rules. Deleting a book removes its content, covers, indexes, and recent-reading entry. Its progress, reading time, bookmarks, and contribution to the device lifetime total are kept. Books that are opening or being read cannot be deleted. Queued progress is still saved. Legacy covers shared by a different format of the same title are kept while that book exists. Deleting an individual book cleans known paths. Legacy pagination work files with unknown session IDs are cleaned when their containing directory is removed. Recursive deletion processes books before sidecars.
 
-Moving a book through the web file manager without changing its name moves its reading records and preserves its UUID. Choose a different destination if reading records already exist there. A move to a new path through USB or a filename change is treated as a new book. Deleting a wallpaper also removes its name metadata, save backup, and associated selections.
+Moving or renaming books or folders within the library through the device or web file manager updates recent reading paths without changing their order. Progress, bookmarks and UUIDs follow books whose format and content fingerprint still match. Choose another location or name if the destination already has reading records.
+
+The device removes missing entries from recent reading at startup and when it syncs reading settings after the SD card remounts. If you move or rename a book directly on a computer, the device keeps progress and bookmarks under the old path and treats the new path as a new book.
+
+Deleting a wallpaper also removes its name metadata, save backup, and associated selections.
 
 **USB access.** Stop device file operations before exporting the card over USB. Safely eject the drive after writing from a computer. Deleting files on a computer bypasses the device’s cleanup of related data.
 

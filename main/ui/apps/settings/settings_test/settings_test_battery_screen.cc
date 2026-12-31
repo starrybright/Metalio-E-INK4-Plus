@@ -4,9 +4,9 @@
 #include "ui/common/runtime/page_lifecycle.h"
 #include "ui/apps/settings/settings_test/settings_test_battery_screen.h"
 #include "assets/lang_config.h"
+#include "boards/common/audio/bluetooth/bluetooth_audio.h"
 #include "boards/common/power/battery_gauge/battery_gauge.h"
 #include "boards/common/power/cx25601n/cx25601n.h"
-#include "sdkconfig.h"
 #include "ui/common/drawing/font/ui_fonts.h"
 #include "ui/common/widgets/screen_common.h"
 #include "ui/apps/settings/settings_common.h"
@@ -23,32 +23,30 @@ static constexpr uint32_t kPollPeriodMs = 1000;
 static constexpr lv_coord_t kRowH = UiSy(48);
 static constexpr lv_coord_t kTitleW = UiSx(168);
 
-struct SettingsTestBatRow {
-    lv_obj_t* value = nullptr;
+struct BatteryTestLabels {
+    lv_obj_t* gauge;
+    lv_obj_t* soc;
+    lv_obj_t* mode;
+    lv_obj_t* design;
+    lv_obj_t* fcc;
+    lv_obj_t* rm;
+    lv_obj_t* soc_raw;
+    lv_obj_t* volt;
+    lv_obj_t* volt_range;
+    lv_obj_t* curr;
+    lv_obj_t* gauge_chg;
+    lv_obj_t* vbus;
+    lv_obj_t* chrg;
+    lv_obj_t* chg_en;
+    lv_obj_t* ichg;
+    lv_obj_t* vreg;
+    lv_obj_t* mismatch;
 };
 
+static BatteryTestLabels s_labels{};
 static lv_obj_t* s_scr = nullptr;
 static lv_obj_t* s_body = nullptr;
 static bool s_alive = false;
-
-static SettingsTestBatRow s_gauge;
-static SettingsTestBatRow s_soc;
-static SettingsTestBatRow s_mode;
-static SettingsTestBatRow s_chip;
-static SettingsTestBatRow s_design;
-static SettingsTestBatRow s_fcc;
-static SettingsTestBatRow s_rm;
-static SettingsTestBatRow s_soc_raw;
-static SettingsTestBatRow s_volt;
-static SettingsTestBatRow s_volt_range;
-static SettingsTestBatRow s_curr;
-static SettingsTestBatRow s_gauge_chg;
-static SettingsTestBatRow s_vbus;
-static SettingsTestBatRow s_chrg;
-static SettingsTestBatRow s_chg_en;
-static SettingsTestBatRow s_ichg;
-static SettingsTestBatRow s_vreg;
-static SettingsTestBatRow s_mismatch;
 
 static bool s_have_volt = false;
 static uint16_t s_volt_min = 0;
@@ -90,19 +88,17 @@ static const char* VbusStatUi(uint8_t stat) {
     }
 }
 
-static void SetValue(SettingsTestBatRow& row, const char* text) {
-    if (!s_alive || row.value == nullptr || !lv_obj_is_valid(row.value)) {
+static void SetValue(lv_obj_t* label, const char* text) {
+    if (!s_alive || label == nullptr || !lv_obj_is_valid(label)) {
         return;
     }
     const char* value = text != nullptr ? text : "--";
-    if (std::strcmp(lv_label_get_text(row.value), value) != 0) {
-        lv_label_set_text(row.value, value);
+    if (std::strcmp(lv_label_get_text(label), value) != 0) {
+        lv_label_set_text(label, value);
     }
 }
 
-static SettingsTestBatRow CreateRow(lv_obj_t* parent, const char* title) {
-    SettingsTestBatRow out;
-
+static lv_obj_t* CreateRow(lv_obj_t* parent, const char* title) {
     lv_obj_t* row = lv_obj_create(parent);
     lv_obj_remove_style_all(row);
     lv_obj_set_width(row, lv_pct(100));
@@ -127,17 +123,17 @@ static SettingsTestBatRow CreateRow(lv_obj_t* parent, const char* title) {
     lv_obj_set_style_text_color(title_lbl, UiColorForeground(), 0);
     lv_obj_clear_flag(title_lbl, LV_OBJ_FLAG_CLICKABLE);
 
-    out.value = lv_label_create(row);
-    lv_label_set_text(out.value, "…");
-    lv_obj_set_flex_grow(out.value, 1);
-    lv_obj_set_height(out.value, lv_font_get_line_height(UiFont()));
-    lv_label_set_long_mode(out.value, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_font(out.value, UiFont(), 0);
-    lv_obj_set_style_text_color(out.value, UiColorForeground(), 0);
-    lv_obj_set_style_text_align(out.value, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_clear_flag(out.value, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t* value = lv_label_create(row);
+    lv_label_set_text(value, "…");
+    lv_obj_set_flex_grow(value, 1);
+    lv_obj_set_height(value, lv_font_get_line_height(UiFont()));
+    lv_label_set_long_mode(value, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(value, UiFont(), 0);
+    lv_obj_set_style_text_color(value, UiColorForeground(), 0);
+    lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_clear_flag(value, LV_OBJ_FLAG_CLICKABLE);
 
-    return out;
+    return value;
 }
 
 static void TrackVoltage(uint16_t mv) {
@@ -167,63 +163,61 @@ static void Poll() {
     bool charging = false;
     bool discharging = false;
     const bool ready = gauge.IsReady();
-    #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
-    const auto sample = gauge.GetCachedSample();
-    const bool gauge_ok = sample.mv != 0;
-    level = sample.percent;
-    #else
     BatteryGauge::Sample sample;
-    const bool gauge_ok = ready && gauge.GetBatteryLevel(level, charging, discharging, &sample);
-    #endif
+    const bool gauge_ok = gauge.GetDiagnosticLevel(level, charging, discharging, &sample);
     const bool chip = sample.chip_soc;
     const uint16_t mv = sample.mv;
     const int16_t ma = sample.ma;
     const char* unavailable = ready ? LangString_SETTINGS_TEST_READ_FAIL : "--";
-    SetValue(s_gauge, ready ? gauge.GetModelName() : LangString_SETTINGS_TEST_NOT_DETECTED);
+    uint16_t bt_percent = 0, bt_mv = 0;
+    const bool fallback = !gauge_ok && BluetoothAudio_GetBattery(bt_percent, bt_mv);
+    SetValue(s_labels.gauge, ready ? gauge.GetModelName() : LangString_SETTINGS_TEST_NOT_DETECTED);
     const char* mode = chip ? LangString_SETTINGS_TEST_BATTERY_CHIP : LangString_SETTINGS_TEST_BATTERY_CURVE;
-    SetValue(s_mode, ready || gauge_ok ? mode : "--");
-    if (lv_obj_has_flag(lv_obj_get_parent(s_chip.value), LV_OBJ_FLAG_HIDDEN) == chip) {
-        lv_obj_set_flag(lv_obj_get_parent(s_soc_raw.value), LV_OBJ_FLAG_HIDDEN, chip);
-        for (auto* row : {&s_chip, &s_design, &s_fcc, &s_rm}) {
-            lv_obj_set_flag(lv_obj_get_parent(row->value), LV_OBJ_FLAG_HIDDEN, !chip);
-        }
+    SetValue(s_labels.mode, ready || gauge_ok ? mode : "--");
+    SetValue(lv_obj_get_sibling(s_labels.soc_raw, -1), chip ? mode : LangString_SETTINGS_TEST_BATTERY_SOC_RAW);
+    const bool has_capacity = chip && sample.design_mah != 0;
+    for (auto* label : {s_labels.design, s_labels.fcc, s_labels.rm}) {
+        lv_obj_set_flag(lv_obj_get_parent(label), LV_OBJ_FLAG_HIDDEN, !has_capacity);
     }
 
-    auto show = [&](SettingsTestBatRow& row, unsigned value, const char* unit) {
+    auto show = [&](lv_obj_t* label, unsigned value, const char* unit, bool valid) {
         std::snprintf(buf, sizeof(buf), "%u%s", value, unit);
-        SetValue(row, gauge_ok ? buf : "--");
+        SetValue(label, valid ? buf : "--");
     };
-    show(s_soc, level, "%");
+    show(s_labels.soc, fallback ? bt_percent : level, "%", gauge_ok || fallback);
     int raw_pct = sample.percent;
-    if (gauge_ok && !chip) {
+    if (gauge_ok && ready && !chip) {
         raw_pct = static_cast<int>(BatteryGauge::VoltageToPercent(mv, ma > 5) + 0.5f);
     }
-    show(chip ? s_chip : s_soc_raw, raw_pct, "%");
-    if (chip) {
-        show(s_design, sample.design_mah, " mAh");
-        show(s_fcc, sample.full_mah, " mAh");
-        show(s_rm, sample.remaining_mah, " mAh");
+    show(s_labels.soc_raw, raw_pct, "%", gauge_ok);
+    if (has_capacity) {
+        show(s_labels.design, sample.design_mah, " mAh", gauge_ok);
+        show(s_labels.fcc, sample.full_mah, " mAh", gauge_ok);
+        show(s_labels.rm, sample.remaining_mah, " mAh", gauge_ok);
     }
     const char* gauge_state = charging ? LangString_SETTINGS_TEST_BATTERY_CHARGING
                               : discharging ? LangString_SETTINGS_TEST_BATTERY_DISCHARGING
                                             : LangString_SETTINGS_TEST_BATTERY_IDLE_LOAD;
-    SetValue(s_gauge_chg, ready && gauge_ok ? gauge_state : "--");
+    SetValue(s_labels.gauge_chg, gauge_ok ? gauge_state : "--");
+    if (mv || fallback) {
+        std::snprintf(buf, sizeof(buf), "%u mV", static_cast<unsigned>(fallback ? bt_mv : mv));
+        SetValue(s_labels.volt, buf);
+    } else {
+        SetValue(s_labels.volt, unavailable);
+    }
     if (mv) {
         TrackVoltage(mv);
-        std::snprintf(buf, sizeof(buf), "%u mV", static_cast<unsigned>(mv));
-        SetValue(s_volt, buf);
         std::snprintf(buf, sizeof(buf), "%u~%u Δ%u", static_cast<unsigned>(s_volt_min),
                       static_cast<unsigned>(s_volt_max), static_cast<unsigned>(s_volt_max - s_volt_min));
-        SetValue(s_volt_range, buf);
+        SetValue(s_labels.volt_range, buf);
     } else {
-        SetValue(s_volt, unavailable);
-        SetValue(s_volt_range, "--");
+        SetValue(s_labels.volt_range, "--");
     }
     if (ready && mv) {
         std::snprintf(buf, sizeof(buf), "%+d mA", static_cast<int>(ma));
-        SetValue(s_curr, buf);
+        SetValue(s_labels.curr, buf);
     } else {
-        SetValue(s_curr, unavailable);
+        SetValue(s_labels.curr, unavailable);
     }
 
     bool cx_ok = cx25601n_is_ready();
@@ -236,26 +230,17 @@ static void Poll() {
     bool have_vbus = false;
 
     if (!cx_ok) {
-        #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
-        if (sample.charge == LiteChargeState::Unavailable) {
-            SetValue(s_vbus, LangString_SETTINGS_TEST_NOT_DETECTED);
-            SetValue(s_chrg, "--");
+        if (sample.charge == BatteryGauge::ChargeState::Unavailable) {
+            SetValue(s_labels.vbus, LangString_SETTINGS_TEST_NOT_DETECTED);
         } else {
-            charging = sample.charge == LiteChargeState::Charging;
-            discharging = sample.charge == LiteChargeState::Discharging;
-            SetValue(s_vbus, discharging ? LangString_SETTINGS_TEST_BATTERY_VBUS_NONE
-                                         : LangString_SETTINGS_TEST_BATTERY_VBUS_UNKNOWN_IN);
-            SetValue(s_chrg, charging ? LangString_SETTINGS_TEST_BATTERY_CHARGING
-                             : discharging ? LangString_SETTINGS_TEST_BATTERY_DISCHARGING
-                                           : LangString_SETTINGS_TEST_BATTERY_FULL);
+            SetValue(s_labels.vbus, sample.charge == BatteryGauge::ChargeState::Discharging
+                                 ? LangString_SETTINGS_TEST_BATTERY_VBUS_NONE
+                                 : LangString_SETTINGS_TEST_BATTERY_VBUS_UNKNOWN_IN);
         }
-        #else
-        SetValue(s_vbus, LangString_SETTINGS_TEST_NOT_DETECTED);
-        SetValue(s_chrg, "--");
-        #endif
-        SetValue(s_chg_en, "--");
-        SetValue(s_ichg, "--");
-        SetValue(s_vreg, "--");
+        SetValue(s_labels.chrg, "--");
+        SetValue(s_labels.chg_en, "--");
+        SetValue(s_labels.ichg, "--");
+        SetValue(s_labels.vreg, "--");
     } else {
         have_vbus = (cx25601n_get_vbus_stat(&vbus_stat) == ESP_OK);
         have_chrg = (cx25601n_get_chrg_stat(&chrg_stat) == ESP_OK);
@@ -264,32 +249,32 @@ static void Poll() {
         // 初始化关了 DPDM：VBUS_STAT 常为 0，但芯片仍可充电；有充电流/STAT 时按有输入显示
         if (have_vbus) {
             if (vbus_stat == 0 && (chip_active || charging)) {
-                SetValue(s_vbus, LangString_SETTINGS_TEST_BATTERY_VBUS_UNKNOWN_IN);
+                SetValue(s_labels.vbus, LangString_SETTINGS_TEST_BATTERY_VBUS_UNKNOWN_IN);
             } else {
-                SetValue(s_vbus, VbusStatUi(vbus_stat));
+                SetValue(s_labels.vbus, VbusStatUi(vbus_stat));
             }
         } else {
-            SetValue(s_vbus, LangString_SETTINGS_TEST_READ_FAIL);
+            SetValue(s_labels.vbus, LangString_SETTINGS_TEST_READ_FAIL);
         }
-        SetValue(s_chrg, have_chrg ? ChrgStatUi(chrg_stat) : LangString_SETTINGS_TEST_READ_FAIL);
+        SetValue(s_labels.chrg, have_chrg ? ChrgStatUi(chrg_stat) : LangString_SETTINGS_TEST_READ_FAIL);
 
         if (cx25601n_is_charge_enabled(&chg_en) == ESP_OK) {
-            SetValue(s_chg_en,
+            SetValue(s_labels.chg_en,
                      chg_en ? LangString_SETTINGS_TEST_BATTERY_EN_ON : LangString_SETTINGS_TEST_BATTERY_EN_OFF);
         } else {
-            SetValue(s_chg_en, LangString_SETTINGS_TEST_READ_FAIL);
+            SetValue(s_labels.chg_en, LangString_SETTINGS_TEST_READ_FAIL);
         }
         if (cx25601n_get_ichg_ma(&ichg_ma) == ESP_OK) {
             std::snprintf(buf, sizeof(buf), "%lu mA", static_cast<unsigned long>(ichg_ma));
-            SetValue(s_ichg, buf);
+            SetValue(s_labels.ichg, buf);
         } else {
-            SetValue(s_ichg, LangString_SETTINGS_TEST_READ_FAIL);
+            SetValue(s_labels.ichg, LangString_SETTINGS_TEST_READ_FAIL);
         }
         if (cx25601n_get_vreg_mv(&vreg_mv) == ESP_OK) {
             std::snprintf(buf, sizeof(buf), "%lu mV", static_cast<unsigned long>(vreg_mv));
-            SetValue(s_vreg, buf);
+            SetValue(s_labels.vreg, buf);
         } else {
-            SetValue(s_vreg, LangString_SETTINGS_TEST_READ_FAIL);
+            SetValue(s_labels.vreg, LangString_SETTINGS_TEST_READ_FAIL);
         }
     }
 
@@ -302,20 +287,20 @@ static void Poll() {
         const bool power_present = vbus_typed || chip_active || charging;
 
         if (chip_active && !charging) {
-            SetValue(s_mismatch, LangString_SETTINGS_TEST_BATTERY_MISMATCH_CHIP);
+            SetValue(s_labels.mismatch, LangString_SETTINGS_TEST_BATTERY_MISMATCH_CHIP);
         } else if (charging && chip_idle) {
-            SetValue(s_mismatch, LangString_SETTINGS_TEST_BATTERY_MISMATCH_GAUGE);
+            SetValue(s_labels.mismatch, LangString_SETTINGS_TEST_BATTERY_MISMATCH_GAUGE);
         } else if (vbus_typed && chip_idle && !charging) {
-            SetValue(s_mismatch, LangString_SETTINGS_TEST_BATTERY_MISMATCH_NO_CHG);
+            SetValue(s_labels.mismatch, LangString_SETTINGS_TEST_BATTERY_MISMATCH_NO_CHG);
         } else if (!power_present && (charging || chip_active)) {
-            SetValue(s_mismatch, LangString_SETTINGS_TEST_BATTERY_MISMATCH_NO_IN);
+            SetValue(s_labels.mismatch, LangString_SETTINGS_TEST_BATTERY_MISMATCH_NO_IN);
         } else if (!vbus_typed && (charging || chip_active)) {
-            SetValue(s_mismatch, LangString_SETTINGS_TEST_BATTERY_MATCH_DPDM);
+            SetValue(s_labels.mismatch, LangString_SETTINGS_TEST_BATTERY_MATCH_DPDM);
         } else {
-            SetValue(s_mismatch, LangString_SETTINGS_TEST_BATTERY_MATCH_OK);
+            SetValue(s_labels.mismatch, LangString_SETTINGS_TEST_BATTERY_MATCH_OK);
         }
     } else {
-        SetValue(s_mismatch, "--");
+        SetValue(s_labels.mismatch, "--");
     }
 
     if (mv) {
@@ -348,24 +333,7 @@ static void OnDeleted(lv_event_t* e) {
     s_alive = false;
     s_scr = nullptr;
     s_body = nullptr;
-    s_gauge = {};
-    s_soc = {};
-    s_mode = {};
-    s_chip = {};
-    s_design = {};
-    s_fcc = {};
-    s_rm = {};
-    s_soc_raw = {};
-    s_volt = {};
-    s_volt_range = {};
-    s_curr = {};
-    s_gauge_chg = {};
-    s_vbus = {};
-    s_chrg = {};
-    s_chg_en = {};
-    s_ichg = {};
-    s_vreg = {};
-    s_mismatch = {};
+    s_labels = {};
     s_have_volt = false;
     s_volt_min = 0;
     s_volt_max = 0;
@@ -409,25 +377,23 @@ lv_obj_t* SettingsTestBatteryScreen::Create() {
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
     lv_obj_clear_flag(title, LV_OBJ_FLAG_CLICKABLE);
 
-    s_gauge = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_GAUGE);
-    s_mode = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_MODE);
-    s_soc = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_SOC);
-    s_soc_raw = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_SOC_RAW);
-    s_chip = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_CHIP);
-    lv_obj_add_flag(lv_obj_get_parent(s_soc_raw.value), LV_OBJ_FLAG_HIDDEN);
-    s_design = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_DESIGN);
-    s_fcc = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_FCC);
-    s_rm = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_RM);
-    s_volt = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_VOLT);
-    s_volt_range = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_VOLT_RANGE);
-    s_curr = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_CURR);
-    s_gauge_chg = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_GAUGE_STAT);
-    s_vbus = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_VBUS);
-    s_chrg = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_CHIP_CHG);
-    s_chg_en = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_CHG_EN);
-    s_ichg = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_ICHG);
-    s_vreg = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_VREG);
-    s_mismatch = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_MATCH);
+    s_labels.gauge = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_GAUGE);
+    s_labels.mode = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_MODE);
+    s_labels.soc = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_SOC);
+    s_labels.soc_raw = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_SOC_RAW);
+    s_labels.design = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_DESIGN);
+    s_labels.fcc = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_FCC);
+    s_labels.rm = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_RM);
+    s_labels.volt = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_VOLT);
+    s_labels.volt_range = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_VOLT_RANGE);
+    s_labels.curr = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_CURR);
+    s_labels.gauge_chg = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_GAUGE_STAT);
+    s_labels.vbus = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_VBUS);
+    s_labels.chrg = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_CHIP_CHG);
+    s_labels.chg_en = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_CHG_EN);
+    s_labels.ichg = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_ICHG);
+    s_labels.vreg = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_VREG);
+    s_labels.mismatch = CreateRow(body, LangString_SETTINGS_TEST_BATTERY_MATCH);
 
     ScreenSetIsHome(false);
     VkKeyScreenDesc keys{SettingsTestBatteryScreen::Create};

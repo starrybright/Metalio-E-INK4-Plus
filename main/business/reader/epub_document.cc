@@ -3,17 +3,25 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <unordered_map>
 #include <esp_log.h>
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "epub_document.h"
+#include "book_library.h"
 #include "infra/diagnostics/firmware_memory.h"
-
 #include "html_content.h"
 #include "zip_image_decode.h"
 
 static constexpr const char* TAG = "EpubDoc";
+
+struct EpubStreamGuard {
+    ZipReader& zip;
+    ~EpubStreamGuard() {
+        zip.CloseEntryStream();
+    }
+};
 
 static size_t EpubAvailableMemory() {
     const size_t free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -22,16 +30,6 @@ static size_t EpubAvailableMemory() {
 
 static std::string BytesToString(const std::vector<uint8_t>& bytes) {
     return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-}
-
-static std::string TitleFromPathFallback(const std::string& path) {
-    const size_t slash = path.find_last_of('/');
-    std::string base = slash == std::string::npos ? path : path.substr(slash + 1);
-    const size_t dot = base.find_last_of('.');
-    if (dot != std::string::npos) {
-        base = base.substr(0, dot);
-    }
-    return base;
 }
 
 static std::string XmlAttr(const std::string& tag, const char* attr) {
@@ -161,16 +159,8 @@ std::string EpubDocument::DirOf(const std::string& path) {
 
 void EpubDocument::Close() {
     zip_.Close();
-    path_.clear();
-    content_base_.clear();
-    title_.clear();
-    author_.clear();
-    language_.clear();
-    cover_href_.clear();
+    ClearMetadata();
     spine_.clear();
-    toc_.clear();
-    manifest_.clear();
-    manifest_props_.clear();
 }
 
 bool EpubDocument::Open(const char* path, bool load_toc) {
@@ -246,10 +236,7 @@ bool EpubDocument::ParseOpf(const std::string& opf_path, bool load_toc) try {
         return false;
     }
     {
-        struct OpfStreamGuard {
-            ZipReader& zip; // 流退出或分配异常时归还 ZIP 读取资源
-            ~OpfStreamGuard() { zip.CloseEntryStream(); }
-        } guard{zip_};
+        EpubStreamGuard guard{zip_};
         // 直接填充字符串，避免大型 OPF 同时保留字节缓冲和完整 XML 副本。
         if (opf_size >= EpubAvailableMemory()) {
             error_ = BookReadError::kNoMemory;
@@ -268,7 +255,8 @@ bool EpubDocument::ParseOpf(const std::string& opf_path, bool load_toc) try {
             return false;
         }
     }
-    content_base_ = DirOf(opf_path);
+    const auto content_base = DirOf(opf_path);
+    std::unordered_map<std::string, std::string> manifest;
 
     // 一次扫描：兼容 <item>/<opf:item>、<itemref>/<opf:itemref>、<meta>/<opf:meta>
     // （so-novel / EPUB4J 等会给 OPF 元素加 opf: 前缀；旧逻辑只找字面量 <item 会得到 spine=0）
@@ -286,8 +274,9 @@ bool EpubDocument::ParseOpf(const std::string& opf_path, bool load_toc) try {
             const std::string id = XmlAttr(tag, "id");
             const std::string href = XmlAttr(tag, "href");
             const std::string props = XmlAttr(tag, "properties");
+            std::string path = NormalizeZipPath(content_base, href);
             if (XmlAttr(tag, "media-type") == "application/x-dtbncx+xml") {
-                ncx_href = NormalizeZipPath(content_base_, href);
+                ncx_href = path;
             }
             std::string tokens = props;
             for (char& c : tokens) {
@@ -296,27 +285,21 @@ bool EpubDocument::ParseOpf(const std::string& opf_path, bool load_toc) try {
                 }
             }
             if ((" " + tokens + " ").find(" nav ") != std::string::npos) {
-                nav_href = NormalizeZipPath(content_base_, href);
+                nav_href = path;
             }
             if (!id.empty() && !href.empty()) {
-                manifest_[id] = NormalizeZipPath(content_base_, href);
-                if (!props.empty()) {
-                    manifest_props_[id] = props;
-                    if (props.find("cover-image") != std::string::npos) {
-                        cover_href_ = manifest_[id];
-                    }
+                if (props.find("cover-image") != std::string::npos) {
+                    cover_href_ = path;
                 }
+                manifest[id] = std::move(path);
             }
         } else if (TagNameIs(tag, "spine")) {
             toc_id = XmlAttr(tag, "toc");
         } else if (TagNameIs(tag, "itemref")) {
             const std::string idref = XmlAttr(tag, "idref");
-            auto it = manifest_.find(idref);
-            if (it != manifest_.end()) {
-                EpubSpineItem item;
-                item.id = idref;
-                item.href = it->second;
-                spine_.push_back(std::move(item));
+            auto it = manifest.find(idref);
+            if (it != manifest.end()) {
+                spine_.push_back(it->second);
             }
         } else if (TagNameIs(tag, "meta")) {
             const std::string name = XmlAttr(tag, "name");
@@ -338,20 +321,21 @@ bool EpubDocument::ParseOpf(const std::string& opf_path, bool load_toc) try {
     }
 
     if (cover_href_.empty() && !cover_id.empty()) {
-        auto it = manifest_.find(cover_id);
-        if (it != manifest_.end()) {
+        auto it = manifest.find(cover_id);
+        if (it != manifest.end()) {
             cover_href_ = it->second;
         }
     }
 
     if (title_.empty()) {
-        title_ = TitleFromPathFallback(path_);
+        title_ = TitleFromPath(path_.c_str());
     }
 
-    const auto ncx = manifest_.find(toc_id);
-    if (ncx != manifest_.end()) {
+    const auto ncx = manifest.find(toc_id);
+    if (ncx != manifest.end()) {
         ncx_href = ncx->second;
     }
+    manifest.clear();
     std::string().swap(xml);
     if (load_toc) {
         if (nav_href.empty() || !ParseNavigation(nav_href, false)) {
@@ -379,10 +363,7 @@ bool EpubDocument::ParseNavigation(const std::string& href, bool ncx) try {
         ESP_LOGW(TAG, "toc open failed format=%s error=%d", ncx ? "ncx" : "nav", static_cast<int>(zip_.Error()));
         return false;
     }
-    struct NavigationStreamGuard {
-        ZipReader& zip; // 导航解析退出或分配异常时关闭读取流
-        ~NavigationStreamGuard() { zip.CloseEntryStream(); }
-    } stream_guard{zip_};
+    EpubStreamGuard guard{zip_};
     std::vector<Node> nodes;
     std::vector<size_t> stack;
     std::string tag, type_attribute = "epub:type";
@@ -552,7 +533,7 @@ bool EpubDocument::ParseNavigation(const std::string& href, bool ncx) try {
         ESP_LOGW(TAG, "toc parse failed format=%s bytes=%u reason=markup_or_read", ncx ? "ncx" : "nav", static_cast<unsigned>(total));
         return false;
     }
-    std::vector<EpubTocEntry> parsed;
+    std::vector<ChapterTocEntry> parsed;
     for (size_t i = 0; i < nodes.size(); ++i) {
         Node& node = nodes[i];
         if (node.link.empty()) {
@@ -579,12 +560,11 @@ bool EpubDocument::ParseNavigation(const std::string& href, bool ncx) try {
         }
         const size_t hash = node.link.find('#');
         const std::string path = hash == 0 ? href : NormalizeZipPath(DirOf(href), node.link);
-        const auto item =
-            std::find_if(spine_.begin(), spine_.end(), [&](const EpubSpineItem& s) { return s.href == path; });
+        const auto item = std::find(spine_.begin(), spine_.end(), path);
         if (item == spine_.end()) {
             continue;
         }
-        EpubTocEntry entry;
+        ChapterTocEntry entry;
         entry.title = std::move(title);
         entry.depth = node.depth;
         entry.spine_index = item - spine_.begin();
@@ -607,36 +587,6 @@ bool EpubDocument::ParseNavigation(const std::string& href, bool ncx) try {
     return false;
 }
 
-const EpubSpineItem* EpubDocument::SpineItem(int index) const {
-    if (index < 0 || index >= SpineCount()) {
-        return nullptr;
-    }
-    return &spine_[static_cast<size_t>(index)];
-}
-
-bool EpubDocument::LoadItemBytes(const char* href, std::vector<uint8_t>& out, size_t max_bytes) {
-    out.clear();
-    if (href == nullptr || href[0] == '\0') {
-        return false;
-    }
-    return zip_.ReadEntry(href, out, max_bytes);
-}
-
-bool EpubDocument::GetItemUncompressedSize(const char* href, size_t* size) {
-    if (href == nullptr || href[0] == '\0' || size == nullptr) {
-        return false;
-    }
-    return zip_.GetUncompressedSize(href, size);
-}
-
-bool EpubDocument::LoadCoverBytes(std::vector<uint8_t>& out, size_t max_bytes) {
-    out.clear();
-    if (cover_href_.empty()) {
-        return false;
-    }
-    return LoadItemBytes(cover_href_.c_str(), out, max_bytes);
-}
-
 bool EpubDocument::DecodeItemImageToL8(const char* href, int max_w, int max_h, RasterImage& out,
                                        const std::atomic<bool>* abort, ImageDecodeError* error) {
     out.Reset();
@@ -649,62 +599,31 @@ bool EpubDocument::DecodeItemImageToL8(const char* href, int max_w, int max_h, R
     return DecodeZipEntryImageToL8(zip_, href, max_w, max_h, out, abort, error);
 }
 
-bool EpubDocument::DecodeCoverImageToL8(int max_w, int max_h, RasterImage& out, const std::atomic<bool>* abort) {
-    out.Reset();
-    if (cover_href_.empty()) {
-        return false;
-    }
-    return DecodeItemImageToL8(cover_href_.c_str(), max_w, max_h, out, abort);
-}
-
-bool EpubDocument::StreamChapterBlocks(int spine_index, const ContentBlockSink& sink, const HtmlAnchorSink& anchors,
-                                       const std::atomic<bool>* cancelled) {
-    error_ = BookReadError::kInvalidData;
-    const auto* item = SpineItem(spine_index);
-    if (!item) {
-        return false;
-    }
-    if (!zip_.OpenEntryStream(item->href.c_str())) {
+bool EpubDocument::ReadChapter(int index, HtmlBlockParser& parser, const std::atomic<bool>* cancelled) {
+    const auto& href = spine_[index];
+    if (!zip_.OpenEntryStream(href.c_str())) {
         error_ = zip_.Error();
         return false;
     }
 
-    struct StreamGuard {
-        ZipReader& zip;
-
-        ~StreamGuard() {
-            zip.CloseEntryStream();
-        }
-    } guard{zip_};
-
-    HtmlBlockParser parser(DirOf(item->href), sink, anchors);
+    EpubStreamGuard guard{zip_};
+    parser.base_dir = DirOf(href);
     uint8_t bytes[2048];
-    uint64_t total = 0;
-    while (!zip_.EntryStreamEof() && !zip_.EntryStreamError()) {
-        if (cancelled && cancelled->load()) {
-            error_ = BookReadError::kCancelled;
+    size_t since_yield = 0;
+    while (!zip_.EntryStreamEof()) {
+        if (!ContinueReading(cancelled, since_yield, 16 * 1024)) {
             return false;
         }
         const size_t got = zip_.EntryStreamRead(bytes, sizeof(bytes));
-        total += got;
-        if ((total & 16383) == 0) {
-            vTaskDelay(1);
-        }
-        if (total > zip_.EntryStreamUncompSize() || !parser.Feed(bytes, got)) {
+        if (zip_.EntryStreamError() || (!got && !zip_.EntryStreamEof())) {
+            error_ = zip_.Error();
             return false;
         }
-        if (got == 0 && !zip_.EntryStreamEof()) {
+        since_yield += got;
+        if (!parser.Feed(bytes, got)) {
             return false;
         }
     }
-    if (zip_.EntryStreamError()) {
-        error_ = zip_.Error();
-        return false;
-    }
-    if (total != zip_.EntryStreamUncompSize() || !parser.Finish()) {
-        return false;
-    }
-    error_ = BookReadError::kNone;
     return true;
 }
 
@@ -716,24 +635,12 @@ bool EpubDocument::DetectPageImages() {
     for (int index = 0; index < SpineCount(); ++index) {
         size_t size = 0;
         // 一页一图的标记文档应很小；大型或复杂文档保留普通图文排版。
-        if (!GetItemUncompressedSize(spine_[index].href.c_str(), &size) || size > 128 * 1024 ||
+        if (!zip_.GetUncompressedSize(spine_[index].c_str(), &size) || size > 128 * 1024 ||
             size > 4 * 1024 * 1024 - markup_bytes) {
             return false;
         }
         markup_bytes += size;
-        int images = 0;
-        const bool ok = StreamChapterBlocks(index, [&](ContentBlock&& block) {
-            if (block.kind == ContentKind::kImage) {
-                return ++images <= 1;
-            }
-            for (unsigned char c : block.text) {
-                if (!std::isspace(c)) {
-                    return false;
-                }
-            }
-            return true;
-        });
-        if (!ok || images != 1) {
+        if (!IsSingleImagePage(index)) {
             return false;
         }
     }

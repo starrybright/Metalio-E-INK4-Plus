@@ -35,9 +35,9 @@ const char* BtChipOta_ErrorName(BtChipOtaError error);
 bool BtChipOta_ValidateFile(const char* path, BtChipOtaHeader* header);
 
 /**
- * @brief 通过 UART1 执行完整升级：AT+OTA=1 进入 OTA 模式，再按 0x01 到 0x0B 发送升级包
+ * @brief 通过蓝牙串口进入 OTA 模式并发送升级包
  * @param progress 已发送比例回调，0 到 100，在调用线程执行
- * @note 阻塞直到结束，期间独占蓝牙串口；芯片固件需 V1.11 及以上
+ * @note 阻塞期间独占蓝牙串口，调用方负责校验升级包和芯片版本
  */
 BtChipOtaError BtChipOta_Run(const char* path, const std::function<void(int)>& progress);
 

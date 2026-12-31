@@ -183,10 +183,10 @@ static void UartGpioInputTask(void*) {
     }
 }
 
-static esp_err_t ConfigureInputs(uint32_t input_mask) {
+static esp_err_t ConfigureInputs(uint32_t input_mask, unsigned info_attempts = 10) {
     uint8_t info[3]{};
     esp_err_t err = ESP_FAIL;
-    for (unsigned attempt = 0; attempt < 10; ++attempt) {
+    for (unsigned attempt = 0; attempt < info_attempts; ++attempt) {
         err = UartGpioCommand(4, nullptr, 0, info, sizeof(info));
         if (err == ESP_OK) {
             break;
@@ -221,11 +221,11 @@ void UartGpioPause() {
     s_valid.store(0);
 }
 
-esp_err_t UartGpioResume() {
+esp_err_t UartGpioResume(unsigned info_attempts) {
     auto& uart = SimpleUart::getInstance();
     std::lock_guard<std::recursive_timed_mutex> lock(uart.commandMutex());
     s_paused.store(false);
-    const esp_err_t err = ConfigureInputs(s_inputs);
+    const esp_err_t err = ConfigureInputs(s_inputs, info_attempts);
     if (err != ESP_OK) {
         s_paused.store(true);
         return err;

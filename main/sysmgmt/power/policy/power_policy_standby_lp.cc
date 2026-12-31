@@ -170,7 +170,9 @@ static bool IsKeyWakeCause(esp_sleep_wakeup_cause_t cause) {
     return cause == ESP_SLEEP_WAKEUP_GPIO || cause == ESP_SLEEP_WAKEUP_EXT1;
 }
 
-static bool RunLightSleepSlice() {
+static bool RunDelaySlice();
+
+static bool RunStandbySlice() {
     const int64_t deadline = esp_timer_get_time() + 5000000;
     while (power_hw_standby_rails_park() != ESP_OK) {
         if (AbortStandbyWait("rail_park", deadline)) {
@@ -180,6 +182,10 @@ static bool RunLightSleepSlice() {
         if (DelayMsWithStandbyKeyPoll(500)) {
             return true;
         }
+    }
+    // 串口调试仅替换浅睡等待，仍执行相同的外设休眠流程。
+    if (!kPowerPolicyStandbyLpUseLightSleep) {
+        return RunDelaySlice();
     }
     xSemaphoreTake(power_policy_mu, portMAX_DELAY);
     const int64_t remain_us = StandbyUiRemainUsLocked();
@@ -297,7 +303,7 @@ static bool RunStandbyLpMainLoop() {
             return true;
         }
 
-        const bool key_done = kPowerPolicyStandbyLpUseLightSleep ? RunLightSleepSlice() : RunDelaySlice();
+        const bool key_done = RunStandbySlice();
         if (key_done) {
             return true;
         }
@@ -338,9 +344,6 @@ static void StandbyLpTask(void* /*arg*/) {
         ESP_LOGI(TAG, "LP phase touch_slp done (asleep=%d)", PowerPolicy::GetInstance().IsTouchAsleep() ? 1 : 0);
         bool key_in_settle = WaitStandbyPaintReady();
         if (!key_in_settle) {
-            key_in_settle = DrainSdAndBootWork();
-        }
-        if (!key_in_settle) {
             ESP_LOGI(TAG, "LP phase epd_park");
             const int64_t park_deadline = esp_timer_get_time() + 10000000;
             while (!StandbyPresentation::EnterEpdSleep()) {
@@ -353,12 +356,15 @@ static void StandbyLpTask(void* /*arg*/) {
                     break;
                 }
             }
-            if (!key_in_settle) {
-                ESP_LOGI(TAG, "LP phase lp_loop");
-                RunStandbyLpMainLoop();
-            }
+        }
+        if (!key_in_settle) {
+            key_in_settle = DrainSdAndBootWork();
+        }
+        if (!key_in_settle) {
+            ESP_LOGI(TAG, "LP phase lp_loop");
+            RunStandbyLpMainLoop();
         } else {
-            ESP_LOGI(TAG, "LP phase skip park/loop (key in settle)");
+            ESP_LOGI(TAG, "LP phase skip remaining standby steps");
         }
 
         xSemaphoreTake(power_policy_mu, portMAX_DELAY);

@@ -38,16 +38,16 @@ public:
     /** @brief 读取完整 PCM 采样，短读或读取失败时返回 false */
     virtual bool InputData(std::vector<int16_t>& data);
 
-    /** @brief 读取音量配置并启动音频通道 */
-    virtual void Start();
+    /** @brief 启动音频通道，临时播放采样率为零时使用板级默认值。 */
+    virtual bool Start(uint32_t playback_rate = 0);
 
     /** @brief 查询硬件是否就绪，支持派生类按需管理 DMA 生命周期 */
     virtual bool HardwareReady() const {
         return true;
     }
 
-    /** @brief 释放按需申请的硬件资源，常驻 codec 默认无需处理 */
-    virtual void ReleaseHardware() {}
+    /** @brief 释放硬件资源，系统接管时可保留默认采样率的通道 */
+    virtual void ReleaseHardware(bool keep_default = false) {}
 
     /** @brief 查询是否支持同时输入和输出 */
     inline bool duplex() const {

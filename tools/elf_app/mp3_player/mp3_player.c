@@ -23,7 +23,7 @@ enum {
     PAGE_PREVIOUS, RELOAD, PAGE_NEXT, BACK, DOWNLOAD, EDIT_URL, EDIT_NAME, DELETE_CONFIRM,
     STREAM_VIEW, STREAM_START, FORMAT_MP3, FORMAT_OPUS, FORMAT_WAV,
     PRESET_MP3, PRESET_OPUS, PRESET_WAV,
-    ROW_FIRST = 32
+    ROW_FIRST = 32, RATE_FIRST = ROW_FIRST + 4
 };
 
 static const struct {
@@ -44,8 +44,10 @@ static unsigned delete_attempts;
 static char selected[247], delete_name[247], download_name[247];
 static char url[1025], save_name[247] = "download.mp3";
 static char playing_url[1025];
-static unsigned stream_format = XZ_APP_AUDIO_MP3, playing_format;
-static int stream_selected, url_supported;
+static unsigned stream_format = XZ_APP_AUDIO_MP3, playing_url_format;
+static xz_app_audio_caps_t caps;
+static unsigned rate_count, rate_index;
+static void* rate_buttons[sizeof(caps.sample_rates) / sizeof(caps.sample_rates[0])];
 static char names[4][247];
 static unsigned count;
 static uint32_t page, page_next, scan_cursor, scan_skip;
@@ -130,6 +132,14 @@ static void Number(uint64_t value) {
     text[used] = 0;
 }
 
+static void AddRate(unsigned hz) {
+    Number(hz / 1000);
+    if (hz % 1000) {
+        Add(".");
+        Number(hz % 1000 / 100);
+    }
+}
+
 static void Clock(uint64_t milliseconds) {
     const uint64_t seconds = milliseconds / 1000;
     if (seconds / 60 < 10) Add("0");
@@ -193,8 +203,8 @@ static void Controls(void) {
     if (view == VIEW_MAIN) {
         Enabled(previous_button, directory_ready && !busy);
         Enabled(next_button, directory_ready && !busy);
-        Enabled(play_button, (selected[0] || stream_selected) && !busy);
-        Enabled(delete_button, selected[0] && !stream_selected && !busy && !download_id);
+        Enabled(play_button, (selected[0] || playing_url_format) && !busy);
+        Enabled(delete_button, selected[0] && !playing_url_format && !busy && !download_id);
         Enabled(download_button, !busy);
         Enabled(page_previous, page && !busy);
         Enabled(page_next_button, more && !busy);
@@ -218,29 +228,38 @@ static void ShowRows(void) {
             api->set_style(rows[i], &style);
         }
     }
-    ShortName(stream_selected ? Tr("URL 音频", "URL audio") :
+    ShortName(playing_url_format ? Tr("URL 音频", "URL audio") :
         selected[0] ? selected : Tr("请选择一个 MP3 文件", "Select an MP3 file"));
     SetText(title_label, text);
     Controls();
 }
 
-static int PlayName(const char* name) {
+static int PlayAudio(unsigned source, const char* name, unsigned format) {
     char relative[256], path[241];
-    MusicPath(name, relative, sizeof(relative));
-    const int resolved = api->file_get_sd_path(api->host_context, relative, path, sizeof(path));
-    if (resolved < 0) return resolved;
+    if (source == XZ_APP_AUDIO_SD) {
+        MusicPath(name, relative, sizeof(relative));
+        const int resolved = api->file_get_sd_path(api->host_context, relative, path, sizeof(path));
+        if (resolved < 0) return resolved;
+    }
     const xz_app_audio_config_t config = {
-        .struct_size = sizeof(config), .source = XZ_APP_AUDIO_SD,
-        .format = XZ_APP_AUDIO_MP3, .path = path
+        .struct_size = sizeof(config), .source = source, .format = format,
+        .path = source == XZ_APP_AUDIO_SD ? path : name, .sample_rate = rate_count ? caps.sample_rates[rate_index] : 0
     };
     const int result = api->audio_play(api->host_context, &config);
-    if (result == XZ_APP_OK) {
-        stream_selected = 0;
-        Copy(selected, sizeof(selected), name);
-        last_audio_state = UINT32_MAX;
+    if (result != XZ_APP_OK) return result;
+    last_audio_state = UINT32_MAX;
+    if (name != playing_url && name != selected) {
+        playing_url_format = source == XZ_APP_AUDIO_URL ? format : 0;
+        if (playing_url_format) Copy(playing_url, sizeof(playing_url), name);
+        else Copy(selected, sizeof(selected), name);
         ShowRows();
     }
-    return result;
+    return XZ_APP_OK;
+}
+
+static int Replay(void) {
+    return playing_url_format ? PlayAudio(XZ_APP_AUDIO_URL, playing_url, playing_url_format) :
+                                PlayAudio(XZ_APP_AUDIO_SD, selected, XZ_APP_AUDIO_MP3);
 }
 
 static int SubmitFile(unsigned operation, const char* path, uint32_t cursor, int task) {
@@ -347,7 +366,7 @@ static void FinishList(const xz_app_file_status_t* status) {
     if (task == FILE_NAV) {
         if (!complete) Copy(next_name, sizeof(next_name), navigation > 0 ? nav_first : nav_previous);
         if (next_name[0]) {
-            result = PlayName(next_name);
+            result = PlayAudio(XZ_APP_AUDIO_SD, next_name, XZ_APP_AUDIO_MP3);
             if (result != XZ_APP_OK) Error(result);
             Message("", "");
         } else Message("music/ 中没有 MP3 文件", "No MP3 files in music/");
@@ -416,22 +435,6 @@ static int SaveForm(void) {
     if (view == VIEW_STREAM) return XZ_APP_OK;
     result = name_input ? api->get_text(name_input, save_name, sizeof(save_name)) : XZ_APP_ERR_NOT_READY;
     return result < 0 ? result : XZ_APP_OK;
-}
-
-static int PlayUrl(const char* address, unsigned format) {
-    const xz_app_audio_config_t config = {
-        .struct_size = sizeof(config), .source = XZ_APP_AUDIO_URL,
-        .format = format, .path = address
-    };
-    const int result = api->audio_play(api->host_context, &config);
-    if (result == XZ_APP_OK) {
-        Copy(playing_url, sizeof(playing_url), address);
-        playing_format = format;
-        stream_selected = 1;
-        last_audio_state = UINT32_MAX;
-        ShowRows();
-    }
-    return result;
 }
 
 static void StartDownload(void) {
@@ -538,10 +541,21 @@ static void PollAudio(void) {
         Add(" / ");
         if (status.duration_ms && status.state != XZ_APP_AUDIO_STOPPED) Clock(status.duration_ms);
         else Add("--:--");
+        if (rate_count) {
+            Add("   ");
+            AddRate(caps.sample_rates[rate_index]);
+            Add(" kHz");
+        }
         SetText(state_label, text);
         SetText(play_button, status.state == XZ_APP_AUDIO_PLAYING || status.state == XZ_APP_AUDIO_LOADING ?
             Tr("暂停", "Pause") : status.state == XZ_APP_AUDIO_PAUSED ? Tr("继续", "Resume") : Tr("播放", "Play"));
-        if (status.state == XZ_APP_AUDIO_ERROR && last_audio_state != XZ_APP_AUDIO_ERROR) Error(status.result);
+        if (status.state == XZ_APP_AUDIO_ERROR && last_audio_state != XZ_APP_AUDIO_ERROR) {
+            if (playing_url_format == XZ_APP_AUDIO_WAV_PCM && status.result == XZ_APP_ERR_UNSUPPORTED)
+                api->notify(api->host_context, Tr("请检查 WAV 格式和采样率", "Check WAV format and sample rate."));
+            else if (status.result == XZ_APP_ERR_BUSY || status.result == XZ_APP_ERR_NOT_READY)
+                api->notify(api->host_context, Tr("音频未就绪，请检查模式或采样率", "Check audio mode or sample rate."));
+            else Error(status.result);
+        }
         last_audio_state = status.state;
         last_position = status.position_ms / 1000;
         last_duration = status.duration_ms;
@@ -584,6 +598,11 @@ static void SubmitInput(void* context) {
     api->keyboard_close(api->host_context);
 }
 
+static void HighlightRate(unsigned index) {
+    const xz_app_style_t style = {20, XZ_APP_ALIGN_CENTER, 8, 2, index == rate_index};
+    api->set_style(rate_buttons[index], &style);
+}
+
 static void Click(void* context) {
     const unsigned action = (unsigned)(uintptr_t)context;
     int result = XZ_APP_OK;
@@ -616,7 +635,7 @@ static void Click(void* context) {
         if (!Render(VIEW_STREAM)) Error(XZ_APP_ERR_MEMORY);
     } else if (action == STREAM_START) {
         result = SaveForm();
-        if (result == XZ_APP_OK) result = PlayUrl(url, stream_format);
+        if (result == XZ_APP_OK) result = PlayAudio(XZ_APP_AUDIO_URL, url, stream_format);
     } else if (action >= PRESET_MP3 && action <= PRESET_WAV) {
         const unsigned index = action - PRESET_MP3;
         Copy(url, sizeof(url), stream_presets[index].url);
@@ -625,7 +644,7 @@ static void Click(void* context) {
             Error(XZ_APP_ERR_MEMORY);
             return;
         }
-        result = PlayUrl(url, stream_format);
+        result = PlayAudio(XZ_APP_AUDIO_URL, url, stream_format);
     } else if (action == DOWNLOAD) {
         if (download_id) {
             api->network_close(api->host_context, download_id);
@@ -634,7 +653,7 @@ static void Click(void* context) {
             Message("已请求取消，正在收尾", "Cancellation requested");
             SetText(download_button, Tr("开始下载", "Download"));
         } else StartDownload();
-    } else if (action == DELETE_VIEW && selected[0] && !stream_selected && !download_id && !file_task) {
+    } else if (action == DELETE_VIEW && selected[0] && !playing_url_format && !download_id && !file_task) {
         Copy(delete_name, sizeof(delete_name), selected);
         if (!Render(VIEW_DELETE)) Error(XZ_APP_ERR_MEMORY);
     } else if (action == DELETE_CONFIRM) {
@@ -654,17 +673,38 @@ static void Click(void* context) {
     else if (action == PAGE_PREVIOUS && page) StartListing(page - 1, 0, (page - 1) * 4);
     else if (action == PAGE_NEXT && more) StartListing(page + 1, page_next, 0);
     else if (action == PREVIOUS || action == NEXT) Navigate(action == PREVIOUS ? -1 : 1);
-    else if (action >= ROW_FIRST && action < ROW_FIRST + count) result = PlayName(names[action - ROW_FIRST]);
-    else if (action == PLAY && (selected[0] || stream_selected)) {
+    else if (action >= ROW_FIRST && action < ROW_FIRST + count) {
+        result = PlayAudio(XZ_APP_AUDIO_SD, names[action - ROW_FIRST], XZ_APP_AUDIO_MP3);
+    } else if (action == PLAY || (action >= RATE_FIRST && action < RATE_FIRST + rate_count)) {
+        if (action == RATE_FIRST + rate_index) return;
         xz_app_audio_status_t status = {.struct_size = sizeof(status)};
         result = api->audio_get_status(api->host_context, &status);
-        if (result == XZ_APP_OK) {
-            if (status.state == XZ_APP_AUDIO_PAUSED) result = api->audio_pause(api->host_context, 0);
-            else if (status.state == XZ_APP_AUDIO_PLAYING || status.state == XZ_APP_AUDIO_LOADING) result = api->audio_pause(api->host_context, 1);
-            else result = stream_selected ? PlayUrl(playing_url, playing_format) : PlayName(selected);
+        if (result != XZ_APP_OK) {
+            Error(result);
+            return;
+        }
+        const int active = status.state == XZ_APP_AUDIO_PLAYING || status.state == XZ_APP_AUDIO_LOADING;
+        if (action == PLAY) {
+            if (active || status.state == XZ_APP_AUDIO_PAUSED) result = api->audio_pause(api->host_context, active);
+            else if (selected[0] || playing_url_format) result = Replay();
+        } else {
+            const unsigned previous = rate_index;
+            rate_index = action - RATE_FIRST;
+            if (active) result = Replay();
+            else if (status.state == XZ_APP_AUDIO_PAUSED) result = api->audio_stop(api->host_context);
+            if (result != XZ_APP_OK) rate_index = previous;
+            else {
+                HighlightRate(previous);
+                HighlightRate(rate_index);
+                last_position = UINT64_MAX;
+            }
         }
     }
-    if (result != XZ_APP_OK) Error(result);
+    if (result == XZ_APP_ERR_UNSUPPORTED &&
+        (action == PRESET_OPUS || (action == STREAM_START && stream_format == XZ_APP_AUDIO_OGG_OPUS) ||
+         ((action == PLAY || action >= RATE_FIRST) && playing_url_format == XZ_APP_AUDIO_OGG_OPUS))) {
+        api->notify(api->host_context, Tr("Opus 请选择 8、16 或 48 kHz", "For Opus, select 8, 16 or 48 kHz."));
+    } else if (result != XZ_APP_OK) Error(result);
     Tick(0);
 }
 
@@ -711,7 +751,22 @@ static int Render(int target) {
     const int width = api->width - 32, height = api->height - 32, third = (width - 24) / 3;
     panel = api->container(api->root, 16, 16, width, height, 0);
     if (!panel) return 0;
-    if (!Label(0, 0, width, 40, target == VIEW_MAIN ? Tr("MP3 播放器", "MP3 Player") :
+    const int rates = rate_count && (target == VIEW_MAIN || target == VIEW_STREAM);
+    const int compact = height < 680;
+    if (rates) {
+        const int y = compact ? 0 : target == VIEW_MAIN ? 548 : 504;
+        if (!compact && !Label(0, y, width, 36, Tr("输出采样率 (kHz)", "Output rate (kHz)"), 25, XZ_APP_ALIGN_CENTER)) return 0;
+        const int step = (width + 6) / rate_count;
+        for (unsigned i = 0; i < rate_count; ++i) {
+            Empty();
+            AddRate(caps.sample_rates[i]);
+            rate_buttons[i] = api->button(panel, i * step, compact ? 0 : y + 40, step - 6, compact ? 40 : 54,
+                                          text, Click, (void*)(uintptr_t)(RATE_FIRST + i));
+            if (!rate_buttons[i]) return 0;
+            HighlightRate(i);
+        }
+    }
+    if ((!rates || !compact) && !Label(0, 0, width, 40, target == VIEW_MAIN ? Tr("MP3 播放器", "MP3 Player") :
         target == VIEW_DOWNLOAD ? Tr("网络音频", "Online audio") : target == VIEW_STREAM ? Tr("URL 播放", "URL playback") :
         Tr("删除文件", "Delete file"), 30, XZ_APP_ALIGN_CENTER)) return 0;
     if (target == VIEW_MAIN) {
@@ -745,7 +800,7 @@ static int Render(int target) {
         message_label = Label(0, 372, width, 64, message, 25, XZ_APP_ALIGN_LEFT);
         void* stream_entry = Button(0, 444, width, 44, Tr("URL 流式播放", "Play from URL"), STREAM_VIEW);
         if (!stream_entry) return 0;
-        Enabled(stream_entry, url_supported);
+        Enabled(stream_entry, (caps.sources & XZ_APP_AUDIO_URL) != 0);
         download_button = Button(0, height - 68, (width - 12) / 2, 56,
             download_id ? Tr("取消下载", "Cancel download") : Tr("开始下载", "Download"), DOWNLOAD);
         back_button = Button((width + 12) / 2, height - 68, (width - 12) / 2, 56, Tr("返回", "Back"), BACK);
@@ -797,11 +852,18 @@ int app_main(int argc, char** argv) {
         !api->keyboard || !api->keyboard_close || !api->file_start || !api->file_get_status || !api->file_get_entry ||
         !api->file_get_sd_path || !api->file_close || !api->download_start || !api->network_get_status || !api->network_close ||
         api->width < 480 || api->height < 600) return XZ_APP_ERR_UNSUPPORTED;
-    xz_app_audio_caps_t caps = {.struct_size = sizeof(caps)};
+    caps.struct_size = sizeof(caps);
     const int result = api->audio_get_caps(api->host_context, &caps);
     if (result != XZ_APP_OK) return result;
     if (!(caps.formats & XZ_APP_AUDIO_MP3) || !(caps.sources & XZ_APP_AUDIO_SD)) return XZ_APP_ERR_UNSUPPORTED;
-    url_supported = (caps.sources & XZ_APP_AUDIO_URL) != 0;
+    rate_index = rate_count = 0;
+    if (caps.struct_size >= offsetof(xz_app_audio_caps_t, sample_rates) + sizeof(caps.sample_rates)) {
+        for (unsigned i = 0; i < sizeof(rate_buttons) / sizeof(rate_buttons[0]); ++i) {
+            if (!caps.sample_rates[i]) continue;
+            if (caps.sample_rates[i] == caps.sample_rate) rate_index = rate_count;
+            caps.sample_rates[rate_count++] = caps.sample_rates[i];
+        }
+    }
     zh = !api->language || api->language[0] != 'e';
     if (!Render(VIEW_MAIN)) return XZ_APP_ERR_MEMORY;
     if (api->set_on_exit(api->host_context, Exit, 0) != XZ_APP_OK ||

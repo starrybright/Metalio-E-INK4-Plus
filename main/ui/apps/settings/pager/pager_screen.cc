@@ -24,7 +24,8 @@
 using PagerScreenState = BlePageTurnerState;
 using PagerScreenAction = BlePageTurnerAction;
 using PagerScreenSnapshot = BlePageTurnerSnapshot;
-static constexpr int64_t kRescanIntervalUs = 3000000;  // 后台扫描轮次间隔
+static constexpr int64_t kRescanIntervalUs = 1000000;  // 后台扫描轮次间隔
+static constexpr int64_t kErrorHoldUs = 3000000;       // 连接失败提示保留时长，之后恢复扫描
 enum class PagerScreenView { kList, kDevice, kForget, kKeys, kLearn };
 
 struct PagerScreenRowContext {
@@ -50,8 +51,6 @@ static uint32_t s_revision = UINT32_MAX;
 static int s_gap = 0;
 static int s_learn_height = 0;
 static int s_learn_y = 0;
-static bool s_scan_requested = false;
-static bool s_background_scan = false;
 static bool s_initial_scan = false;
 static bool s_scan_was_running = false;
 static int64_t s_next_scan_at = 0;
@@ -166,38 +165,48 @@ static const char* Progress(const PagerScreenSnapshot& state) {
     if (state.state == PagerScreenState::kStarting) {
         return LangString_SETTINGS_PAGER_STARTING;
     }
-    if (s_initial_scan && (s_scan_requested || state.scanning || state.searching)) {
+    if (s_initial_scan && !state.searching && state.state != PagerScreenState::kError) {
         return LangString_PAGER_SCANNING_SHORT;
     }
     return nullptr;
 }
 
 static void StopScanning() {
-    s_background_scan = false;
-    s_scan_requested = false;
     s_initial_scan = false;
     s_scan_was_running = false;
     s_next_scan_at = 0;
     BlePageTurnerStopScan();
 }
 
+// 列表和设备弹窗需要持续反映附近状态，其他弹窗不扫描。
+static bool ViewScans(PagerScreenView view) {
+    return view == PagerScreenView::kList || view == PagerScreenView::kDevice;
+}
+
 static void PollScan(const PagerScreenSnapshot& state) {
-    if (!s_background_scan) {
+    if (!ViewScans(s_view) || state.state == PagerScreenState::kStarting) {
+        return;
+    }
+    // 自动寻找自行调度扫描，管理页只展示结果。
+    if (state.searching || state.state == PagerScreenState::kConnecting) {
+        s_initial_scan = false;
+        s_scan_was_running = false;
+        s_next_scan_at = 0;
+        return;
+    }
+    if (state.scanning) {
+        s_scan_was_running = true;
         return;
     }
     const auto now = esp_timer_get_time();
-    if (state.state == PagerScreenState::kError || state.state == PagerScreenState::kConnecting) {
-        StopScanning();
-    } else if (state.scanning || s_scan_requested) {
-        s_scan_was_running = true;
-    } else if (s_scan_was_running) {
+    const bool failed = state.state == PagerScreenState::kError;
+    if (s_scan_was_running || (failed && !s_next_scan_at)) {
         s_scan_was_running = false;
         s_initial_scan = false;
-        s_next_scan_at = now + kRescanIntervalUs;
-    } else if (s_view == PagerScreenView::kList && s_next_scan_at && now >= s_next_scan_at && !TouchUiFingerIsDown()) {
-        s_scan_requested = BlePageTurnerScan(PagerKey_Receive, true);
-        s_scan_was_running = s_scan_requested;
-        s_next_scan_at = s_scan_requested ? 0 : now + kRescanIntervalUs;
+        s_next_scan_at = now + (failed ? kErrorHoldUs : kRescanIntervalUs);
+    }
+    if (now >= s_next_scan_at && !TouchUiFingerIsDown() && BlePageTurnerScan(!s_initial_scan)) {
+        s_next_scan_at = 0;
     }
 }
 
@@ -556,15 +565,15 @@ static void Show(PagerScreenView view) {
     if (!s_screen) {
         return;
     }
-    if (view != PagerScreenView::kList) {
+    if (!ViewScans(view)) {
         StopScanning();
     }
     if (s_view == PagerScreenView::kLearn && view != PagerScreenView::kLearn) {
         BlePageTurnerSetLearning(false);
     }
     s_view = view;
-    s_revision = UINT32_MAX;
     const auto state = UiSnapshot();
+    s_revision = state.revision;
     s_presented_state = state.state;
     if (view == PagerScreenView::kList) {
         s_displayed = state;
@@ -599,10 +608,16 @@ static void Show(PagerScreenView view) {
                                return;
                            }
                            if (SelectedConnected(current)) {
+                               StopScanning();
                                BlePageTurnerDisconnect();
-                           } else if (!current.Saved()[target].nearby) {
+                               return;
+                           }
+                           if (!current.Saved()[target].nearby) {
                                ScreenShowToast(LangString_PAGER_NOT_NEARBY);
-                           } else if (!BlePageTurnerConnectSaved(s_device)) {
+                               return;
+                           }
+                           StopScanning();
+                           if (!BlePageTurnerConnectSaved(s_device)) {
                                Error();
                            } else {
                                Connecting(s_device);
@@ -686,9 +701,6 @@ static void Refresh(lv_timer_t* timer) {
         return;
     }
     const auto state = UiSnapshot();
-    if (state.scanning || state.state == PagerScreenState::kError || state.state == PagerScreenState::kConnecting) {
-        s_scan_requested = false;
-    }
     PollScan(state);
     if (s_view == PagerScreenView::kLearn) {
         if (state.binding_pending || !UiModal::IsTop(s_modal)) {
@@ -725,10 +737,6 @@ static void Refresh(lv_timer_t* timer) {
     if (state.revision == s_revision && state.state == s_presented_state) {
         return;
     }
-    if (s_revision == UINT32_MAX) {
-        s_revision = state.revision;
-        return;
-    }
     if (TouchUiFingerIsDown()) {
         return;
     }
@@ -737,8 +745,9 @@ static void Refresh(lv_timer_t* timer) {
         return;
     }
     const int index = DeviceIndex(state);
-    if (s_view != PagerScreenView::kList && state.scanning && index >= 0 &&
-        DeviceStatus(state, index) == s_device_status) {
+    // 弹窗内扫描不改变显示内容时不重建，避免墨水屏反复刷新。
+    if (s_view != PagerScreenView::kList && index >= 0 && DeviceStatus(state, index) == s_device_status &&
+        (state.scanning || (s_view == PagerScreenView::kDevice && state.state == s_presented_state))) {
         s_revision = state.revision;
         return;
     }
@@ -758,6 +767,7 @@ static void Deleted(lv_event_t* event) {
         return;
     }
     StopScanning();
+    BlePageTurnerSetManaging(false);
     BlePageTurnerSetLearning(false);
     if (s_timer) {
         lv_timer_delete(s_timer);
@@ -779,7 +789,8 @@ lv_obj_t* PagerScreen::Create() {
     Strip(root);
     s_screen = root;
     s_modal = s_card = s_modal_body = nullptr;
-    s_scan_requested = s_background_scan = s_initial_scan = s_scan_was_running = false;
+    s_initial_scan = true;
+    s_scan_was_running = false;
     s_next_scan_at = 0;
     s_progress = s_device_status = nullptr;
     s_attempt_address[0] = '\0';
@@ -798,21 +809,13 @@ lv_obj_t* PagerScreen::Create() {
     lv_obj_set_pos(s_body, side, top);
     lv_obj_add_event_cb(root, Deleted, LV_EVENT_DELETE, nullptr);
     lv_obj_add_event_cb(root, [](lv_event_t*) { StopScanning(); }, LV_EVENT_SCREEN_UNLOADED, nullptr);
+    BlePageTurnerSetManaging(true);
     VkKeyScreenDesc keys{};
     keys.factory = PagerScreen::Create;
     keys.on_key = OnKey;
     VkKey_AttachScreen(root, "pager", keys);
     s_view = PagerScreenView::kList;
     s_timer = lv_timer_create(Refresh, 200, nullptr);
-    const auto state = UiSnapshot();
-    if (state.state != PagerScreenState::kConnecting) {
-        s_initial_scan = true;
-        s_scan_requested = BlePageTurnerScan(PagerKey_Receive);
-        s_background_scan = s_scan_was_running = s_scan_requested;
-        if (!s_scan_requested) {
-            s_initial_scan = false;
-        }
-    }
     Show(PagerScreenView::kList);
     return root;
 }

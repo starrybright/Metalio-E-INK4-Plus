@@ -8,6 +8,7 @@
 #include "assets/lang_reader.h"
 #include "boards/common/board/board.h"
 #include "business/reader/book_reading_sync.h"
+#include "infra/network/endpoints/cloudzao_endpoints.h"
 #include "infra/network/http/download_gate.h"
 #include "sysmgmt/tasks/task_executor.h"
 #include "ui/application_ui.h"
@@ -73,7 +74,7 @@ static BookReadingSyncResult SubmitReadingSync(const std::shared_ptr<ReadingSync
 
 void UiTryStartBootReadingSync() {
     static bool attempted = false; // 仅由系统节拍任务访问
-    if (attempted) {
+    if (attempted || !cloudzao_reading_sync_url[0]) {
         return;
     }
     auto& board = Board::GetInstance();
@@ -130,7 +131,11 @@ static void PollReadingSync() {
 
 void OnReadingSyncClicked(lv_event_t* event) try {
     auto* screen = lv_obj_get_screen(lv_event_get_target_obj(event));
-    if (!screen || lv_screen_active() != screen || ShelfDeleteBusy() || StandbyPresentation::IsActive()) {
+    if (!screen || lv_screen_active() != screen || ShelfBatchBusy() || StandbyPresentation::IsActive()) {
+        return;
+    }
+    if (!cloudzao_reading_sync_url[0]) {
+        ScreenShowToast(LangString_COMMON_SERVICE_UNCONFIGURED);
         return;
     }
     if (s_sync_work || s_sync_running.load(std::memory_order_acquire) || BindingPromptIfNeeded()) {

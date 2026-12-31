@@ -124,10 +124,9 @@ void AudioService::Start() {
     }
 
     if (!codec_started_ || !codec_->HardwareReady()) {
-        codec_->Start();
-        codec_started_ = codec_->HardwareReady();
+        codec_started_ = codec_->Start();
     }
-    if (!codec_->HardwareReady()) {
+    if (!codec_started_) {
         ESP_LOGE(TAG, "Audio start deferred: I2S resources unavailable");
         return;
     }

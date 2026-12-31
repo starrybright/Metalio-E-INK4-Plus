@@ -1,16 +1,20 @@
-# App Store
+# App Manager and App Store
 
 [简体中文](app-store.md)
 
-The App Store entry is available on both the 3.97-inch and 4.7-inch home screens.
+All models default to App Manager. Opening or refreshing the page reads installed apps from the SD card. Installed is the only filter. You can search by Chinese or English name, page through the list, view local details, open apps or uninstall them. The page makes no catalog, detail or update requests and has no feedback action. Uninstalling removes the app files and local settings.
 
-The App Store connects to the cloud app store and installs ELF apps in `metalio/e-ink/apps/` on the SD card. The home app grid lists App Store after built-in apps, followed by installed apps, continuing onto subsequent pages when necessary. The Store displays all apps in a single-column horizontal list with icons, names, versions, package sizes and Install or Open actions. Tap a row for details. Information stays above the fixed bottom actions. Pages have no on-screen back arrows. A short HOME or Back press closes one level at a time; holding HOME returns to the home screen. Returning from an app opened in details restores those details. Loading, refresh and operation results appear over the header without reserving list space or covering app rows. Download percentage appears inside the corresponding row action, which cancels on tap. Details use the bottom primary action for the same status.
+Transfer still downloads and installs pushed apps, handles version conflicts and confirms the result.
 
-## Usage
+## Online App Store
+
+Set `BOARD_SUPPORTS_APP_STORE` to `1` in `main/boards/<board>/config.h` and rebuild to restore App Store on the home screen. The domestic and international variants share this setting for each board.
+
+The App Store connects to the cloud app store and installs ELF apps in `metalio/e-ink/apps/` on the SD card. The home app grid lists App Store after built-in apps, followed by installed apps, continuing onto subsequent pages when necessary. The Store displays filtered apps in a single-column horizontal list with icons, names, versions, package sizes and Install or Open actions. Tap a row for details. Information stays above the fixed bottom actions. Pages have no on-screen back arrows. A short HOME or Back press closes one level at a time; holding HOME returns to the home screen. Returning from an app opened in details restores those details. Loading, refresh and operation results appear over the header without reserving list space or covering app rows. Download percentage appears inside the corresponding row action, which cancels on tap. Details use the bottom primary action for the same status.
 
 1. The platform must confirm that the device's fixed MAC has a valid binding, its board and chip are registered, and a published app supports the current firmware and ABI. The deployed API and storage service must be available.
 2. The store URL is managed by `cloudzao_app_store_url` in `main/infra/network/endpoints/cloudzao_endpoints.c`.
-3. Search above the toolbar filters loaded apps by Chinese or English name; ASCII matching ignores case. Confirm to apply, clear to restore the list, or tap outside the keyboard to discard edits. The filter panel provides Official (all apps), Recommended, Games, Office, Puzzle, Focus and Trend. Selecting a category applies it and closes the panel. Entry and refresh first read installed apps from SD, then accumulate catalog pages while memory permits. The list uses local pages sized to the viewport, shows the current and total page numbers, and supports swipe or page keys. Failed requests retain local apps and the loaded catalog; locally installed apps absent from the catalog remain visible. Empty states are hidden while loading. Check for updates in details queries the server; a newer compatible version requires confirmation before installation. Cancel or tap outside to keep the current version. Installed apps run offline, and unpublishing does not remove local copies.
+3. Search above the toolbar filters loaded apps by Chinese or English name; ASCII matching ignores case. Confirm to apply, clear to restore the list, or tap outside the keyboard to discard edits. The store opens with Not installed selected. Choose one filter by installation status (Installed or Not installed) or category (Recommended, Games, Office, Puzzle, Focus or Trend). Select Official to show all apps. Name search works with any filter. Installed includes apps with available updates. Not installed shows only apps in the loaded catalog that are missing from the device. Entry and refresh first read installed apps from SD, then load the catalog in pages. Once the first batch appears, you can page through, search, and filter the loaded apps while the remaining pages load in the background as memory permits. The list uses local pages sized to the viewport, shows the current and total page numbers, and supports swipe or page keys. Failed requests retain local apps and the loaded catalog; select Installed to see local apps missing from the catalog. Empty states are hidden while loading. Check for updates in details queries the server; a newer compatible version requires confirmation before installation. Cancel or tap outside to keep the current version. Installed apps run offline, and unpublishing does not remove local copies.
 
 The store and details hold a foreground soft network requirement. Ordinary idle power saving does not disconnect them, while normal inactivity standby remains available outside installation. Leaving or entering standby releases the page requirement and cancels in-flight requests with file cleanup; waking restores it. Manually disabled Wi-Fi remains disabled.
 
@@ -32,7 +36,7 @@ Failure, cancellation and leaving the page retain resumable data. Retrying verif
 
 `manifest.json.cloud-backup` provides manifest recovery. During an update, the previous ELF is retained as `<old-sha256>.elf` until the new manifest commits. Failure or cancellation before commit restores the previous version and retains the new package for resuming. Recovery after a power interruption uses the manifest digest to select the matching ELF rather than relying only on file size. Private state and recovery backups live in `metalio/e-ink/settings/apps/<app-name>--<appId>/`, with write staging files in the Store work directory. Updates retain persistent state. Uninstall deletes the app's state, recovery backups and write staging files, so reinstalling starts with fresh state. State cleanup failure reports a storage error and retains the installation manifest so removal can be retried. File formats and read, write, recovery and cleanup rules are documented in the [private storage interface](../tools/elf_app/README.md#private-storage-xz_app_cap_storage).
 
-## Installation queue
+## App Store installation queue
 
 Apps install in selection order, with one queue entry per app. Waiting apps show Queued. Cancel removes a waiting entry or stops the active download; the next app starts after cleanup. Download percentage appears inside the app action at most once per second. Queued, verifying and cancelling states use the same button. Tapping cancels a waiting or active download; the bottom primary action in details behaves identically. A failed item does not stop the queue and can be selected again. Active and queued installations pause inactivity standby. Leaving the Store clears waiting entries and cancels the active download, retaining verifiable partial files and checkpoints while preserving completed installations. Cancellation waits for the current network wait or SD block operation to return. Cancellation before manifest switching preserves the previous version; after the manifest commits, installation cleanup completes without rolling back the installed version. Downloads use 256 KiB HTTP ranges. After interruption, existing complete blocks are verified again and reused; unverified tails are downloaded again.
 
@@ -49,11 +53,15 @@ Summaries and categories can be edited on the server without uploading the ELF a
 
 The toolbar above the list contains filtering, the app count for the active filter and an icon-only refresh action. The toolbar, list and details use outlined surfaces; app icon sizes scale with the board. Details share one outer frame for information and fixed actions, separated by a single-pixel line inset on both sides.
 
-The store retrieves the catalog, app details and updates, and downloads app packages. The server checks device binding and compatibility. Installation state stays local; installation lists and results are not synchronized.
-
 ## Cloud communication
 
-The Store fetches catalogs, details and updates and downloads packages. The service verifies binding and compatibility. Installation status is local and is not synchronized to the service.
+The open-source build leaves the store, feedback and installation reporting services unconfigured. Configure them separately in `main/infra/network/endpoints/cloudzao_endpoints.c`. The device sends no installation results until reporting is configured.
+
+The Store retrieves the catalog, app details and updates. The server checks device binding and compatibility. After an installation or update, the device reads back the manifest and checks the installed file before reporting success once. Downloads alone, cancellations and failed installations do not trigger a success report.
+
+**Transfer > APP Push** uses the Store installer for apps sent from a phone. New apps and updates install automatically. If the installed version is the same or newer, the dialog shows both versions. Choose **Reinstall** to download and install the incoming version, or **Keep current version** to leave the app unchanged. Both a successful installation and the choice to keep the current version acknowledge only the push task. Cancelling or failing to install leaves it unconfirmed.
+
+On the Transfer screen, tap **Sync pending** to retry confirmation without reinstalling. The device does not store pending reports or resend them automatically after reconnecting.
 
 ## Diagnostic logging
 

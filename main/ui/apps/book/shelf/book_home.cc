@@ -436,7 +436,7 @@ void RenderReadingHome() {
             if (idx >= 0 && idx < static_cast<int>(st.shelf.books.size())) {
                 auto* cell = CreateBookCoverCell(recent_row, st.shelf.books[static_cast<size_t>(idx)], idx,
                                                  recent_cell_w, recent_cover_h, st.shelf.recent_covers, false,
-                                                 kRecentTitleGap, true);
+                                                 kRecentTitleGap);
                 auto* host = lv_obj_get_child(cell, 0);
                 home_progress.indices[k] = idx;
                 if (show_progress) {

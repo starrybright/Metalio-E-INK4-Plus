@@ -24,7 +24,7 @@
 #include "business/reader/book_library.h"
 #include "business/reader/book_progress_cache.h"
 #include "business/reader/ebook_document.h"
-#include "business/reader/epub_document.h"
+#include "business/reader/html_document.h"
 #include "business/reader/list_thumbnail_cache.h"
 #include "business/reader/reader_types.h"
 #include "infra/diagnostics/firmware_memory.h"
@@ -169,7 +169,7 @@ static void OnRecentDeleted(lv_event_t* event) {
 
 static void ShowCover(lv_obj_t* parent, std::unique_ptr<ReadingHomeBook> book, int w, int h, lv_obj_t* target) {
     if (!book->cover.data) {
-        ReadingLine(parent, FormatLabel(book->info.format), UiFontRole::Caption, 0, 0, w, h, LV_TEXT_ALIGN_CENTER);
+        ReadingLine(parent, FormatLabel(book->info.format), UiFontRole::Large, 0, 0, w, h, LV_TEXT_ALIGN_CENTER);
     } else {
         auto* image = lv_image_create(parent);
         const bool current = parent == target;
@@ -215,8 +215,12 @@ static void ShowCurrent(std::unique_ptr<ReadingHomeBook> book) {
     }
     BindClick(Action(s_home.card, LangString_BOOK_CONTINUE), OnRecentClicked, book.get());
     auto* slot = Panel(s_home.card, kCardPadding, ReadingY(30), kCoverWidth, kCoverHeight);
-    lv_obj_set_style_radius(slot, ReadingX(10), 0);
-    lv_obj_set_style_clip_corner(slot, true, 0);
+    if (book->cover.data) {
+        lv_obj_set_style_radius(slot, ReadingX(10), 0);
+        lv_obj_set_style_clip_corner(slot, true, 0);
+    } else {
+        Fill(slot, UiColorBackground(), ReadingX(10));
+    }
     ShowCover(slot, std::move(book), kCoverWidth, kCoverHeight, slot);
 }
 
@@ -241,7 +245,7 @@ static void ShowRecent(ReadingHomeLoad* load) {
         lv_obj_set_style_clip_corner(card, true, 0);
         const int height = kShelfHeight - ReadingCoverCaptionHeight();
         auto* slot = Panel(card, 0, 0, kShelfWidth, height);
-        Fill(slot, UiColorBackground(), ReadingX(10));
+        ReadingSetSurface(slot);
         CreateReadingCoverCaption(card, book->info.title, kShelfWidth, book->progress);
         ShowCover(slot, std::move(book), kShelfWidth, height, card);
     }
@@ -325,20 +329,24 @@ static void UpdateStats(time_t now) {
 
 // 旁路封面不包含作者。仅首页当前书需补取元数据，不解析 EPUB 目录或正文。
 static void LoadCurrentAuthor(BookInfo& info) {
-    if (info.format == BookFormat::kEpub) {
-        EpubDocument doc;
-        if (doc.Open(info.path.c_str(), false)) {
-            info.author = doc.Author();
-        } else {
-            ESP_LOGW(TAG, "operation=author format=epub result=unavailable");
+    bool ok = true;
+    if (IsChapterBookFormat(info.format)) {
+        auto doc = OpenChapterDocument(info.format, info.path.c_str(), false);
+        ok = doc != nullptr;
+        if (ok) {
+            info.author = doc->Author();
         }
     } else if (info.format == BookFormat::kEbook) {
         EbookDocument doc;
-        if (doc.Open(info.path.c_str())) {
+        ok = doc.Open(info.path.c_str());
+        if (ok) {
             info.author = doc.Author();
-        } else {
-            ESP_LOGW(TAG, "operation=author format=ebook result=unavailable");
         }
+    } else {
+        return;
+    }
+    if (!ok) {
+        ESP_LOGW(TAG, "operation=author result=unavailable");
     }
 }
 

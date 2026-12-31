@@ -22,7 +22,7 @@ The host uses UART1 at 115200 baud, 8N1, without flow control. Host pin assignme
 
 AT commands terminate with CR; CRLF is also accepted. Current ordinary commands use CRLF and HID commands use CR. Escapes below represent actual control bytes. HID replies use CRLF. The business controller splits on LF and trims whitespace, while the boot observer accepts CR or LF. UART read chunks are not message boundaries.
 
-Audio travels over I2S, separately from AT control. The host is an I2S slave clocked by ble_chip, configured for 16 kHz and stereo 32-bit slots. Capture shifts 32-bit values right by 12 and clips to 16 bits; playback feeds both slots from mono samples. Valid bits, slot sources and per-mode microphone routing must match the module firmware.
+Audio travels over I2S, separately from AT control. The Bluetooth chip supplies BCLK and WS to the I2S slave on the host. The default configuration uses 16 kHz and stereo 32-bit slots. At 44.1 kHz and above, the 470 uses the APLL as its internal I2S clock source. The 470 at lower rates and the 397 at all rates use their respective default clock sources. Capture shifts 32-bit values right by 12 and clips to 16 bits; playback feeds both slots from mono samples. Valid bits, slot sources and per-mode microphone routing must match the module firmware.
 
 ## 3. Operating modes
 
@@ -61,11 +61,17 @@ reply: SET MODE 3
 
 Integrated for receiving audio from phones or other sources. Lyrics and cover-art messages, encoding, fragmentation and transport remain unspecified. No dedicated lyrics/cover-art handling was found in the current implementation.
 
+Bluetooth upgrade uses mode 3 without resending the command if that mode is already confirmed. Auto standby and online updates are unavailable while this option is selected. The first valid `AT+UPDATE=N\r\n` report opens the OTA progress dialog and locks the controls. N is an integer from 0 to 100. At 100%, the dialog stays open for 3 seconds. Check the phone for the final result. A disconnect or error during transfer, or 60 seconds without a change in progress, closes the dialog and unlocks the controls. A timeout leaves the connection intact. The dialog reopens when progress changes or when the first report arrives after a reconnect, even if the percentage is unchanged. If the dialog cannot be created, the device skips further attempts for that transfer. Check the result on the phone. Leaving Bluetooth settings requests mode 1. If the switch fails, the last confirmed mode remains visible.
+
 ### Mode 4: low power
 
 Entry command: `AT+MODE=4\r`, reply: `SET MODE 4`. After entry, communication IO on the external MCU must be high impedance or low. Wake requires holding **ble_chip GPIO20** low for 700 ms. Post-wake mode, acknowledgement and full timing are unspecified.
 
-Lite requests mode 4 after switching off P10 in standby and pauses GPIO sampling. If a volume key is assigned to wake or shut down the device in standby, the Bluetooth chip stays active to detect key presses. On wake, ESP GPIO6 temporarily switches from I2S BCLK input to pull GPIO20 on the Bluetooth chip low. Lite restores the clock input and verifies the GPIO protocol before enabling P10. Audio mode 1 is reinitialized in the background.
+Lite requests mode 4 after switching off P10 and pauses GPIO sampling. A volume key assigned to wake or shut down the device keeps the chip active. A call or an active Bluetooth command defers standby. Mode 3 temporarily releases its amplifier power request.
+
+On wake, the controller checks that BCLK is idle before applying an open-drain pulse. A rapid wake allows time for the chip to shut down. The initial pulse and settling interval each last 800 ms. If both short GPIO probes time out, the controller retries once with a 1,000 ms pulse and an equal settling interval.
+
+Once the GPIO protocol responds, Lite powers the panel and queues the underlying page for refresh while restoring touch and SD. After the SD mount attempt, the audio worker waits up to five seconds for the wake frame. It reuses a matching mode report when GPIO responds. Otherwise it restores the last confirmed working mode and reapplies the peripheral pin levels. If no mode was known before sleep, the worker uses the wake report. Without either report it leaves the module unchanged.
 
 ### Mode 5: Bluetooth voice and HID
 
@@ -143,7 +149,7 @@ Background audio initialization first queries the Bluetooth firmware version. Fo
 - **Version**: send `AT+GVER=1\r\n`; accept `AT+GVER=V...`, 2–63 bytes, restricted to letters, digits and `.-_+`. Parameterless `AT+GVER\r` compatibility/reply format is unconfirmed.
 - **Name**: `AT+GLBN=1\r` returns `AT+LOCAL_NAME=<name>`. `AT+SLBN=<name>\r` restarts after about 700 ms. Reject the command-shaped echo; automatic configuration queries the name again after restart and restores the audio mode. Module name limits are unspecified. The UI is read-only; no manual rename UI or API is provided.
 - **Media**: `AT+PP\r` toggles playback, with `AT+PREV\r`, `AT+NEXT\r` and `AT+VOLDOWN\r`. Exact volume-up spelling is unconfirmed; do not assume `AT+VOLUP` is valid. `MPAUSE` conditions and dedicated handling are unspecified. Host software volume is independent.
-- **Sample rate**: mode 1 lists `AT+SAMPLE=N\r` for 8000, 16000, 44100, 48000, 88200 or 96000. Replies, default, persistence and restart requirements are unspecified. It is not integrated; coordinate the whole I2S/audio path before changing the configured 16 kHz.
+- **Sample rate**: in mode 1 the host sends `AT+SAMPLE=N\r\n` for 8000, 16000, 44100, 48000, 88200 or 96000. Replies, default, persistence and restart requirements are unspecified. For ELF playback at a non-default rate, the host sends the command, waits 700 ms and checks for error replies and power changes before starting I2S. When the same player hands playback directly to another session at a non-default rate, the host skips the intermediate switch to 16 kHz. Otherwise it requests 16 kHz after releasing I2S. On the first start after each change, including restoration, the host skips queued DMA blocks and checks the external clock by timing silent frames with a 4% tolerance. If the first check fails, it measures once more without resending the command.
 - **UART baud**: `AT+SUARTBAUD` syntax/replies are unspecified. The host initializes at 115200 without dynamic switching.
 
 ## 6. HID shortcuts

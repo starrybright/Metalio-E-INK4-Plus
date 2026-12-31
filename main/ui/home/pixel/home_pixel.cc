@@ -3,9 +3,12 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <esp_log.h>
 #include <esp_timer.h>
+#include "sdkconfig.h"
 #include "ui/common/widgets/weather_view.h"
 #include "ui/home/pixel/home_pixel.h"
 #include "assets/lang_config.h"
@@ -33,7 +36,6 @@ static constexpr int kDesignH = 1357;         // 参考图高度
 static constexpr uint32_t kRefreshMs = 1000;  // 检查时钟及内存缓存的周期
 
 struct HomePixelPixelUi {
-    AppEntry task_app{};           // 固定卡片自持入口，不引用可能扩容的应用列表
     lv_obj_t* root = nullptr;      // 当前主题根节点
     lv_obj_t* time = nullptr;      // 时分
     lv_obj_t* date = nullptr;      // 日期与星期
@@ -41,7 +43,9 @@ struct HomePixelPixelUi {
     std::string recent_filename;   // 已排版的完整文件名，避免每秒重复测宽
     lv_obj_t* percent = nullptr;   // 阅读百分比
     lv_obj_t* progress = nullptr;  // 阅读进度条
+    #if !CONFIG_PRODUCT_GLOBAL
     lv_obj_t* counts[3] = {};      // 今日、完成、未完成计数
+    #endif
     lv_timer_t* timer = nullptr;   // 首页刷新定时器
     lv_coord_t width = 0;          // 可绘宽度
     lv_coord_t height = 0;         // 状态栏下方可绘高度
@@ -84,15 +88,9 @@ static void LayoutNumber(lv_obj_t* label) {
     } else if (label == s.percent) {
         const int width = FitNumber(label, X(130), Y(60));
         lv_obj_set_pos(label, X(700) - X(25) - width, Y(42));
-    } else {
-        for (auto* count : s.counts) {
-            if (label != count) {
-                continue;
-            }
-            const int width = FitNumber(label, X(210), Y(48));
-            lv_obj_set_pos(label, (X(210) - width) / 2, TextFont()->line_height + 4);
-            break;
-        }
+    } else if (label != s.date) {
+        const int width = FitNumber(label, X(210), Y(48));
+        lv_obj_set_pos(label, (X(210) - width) / 2, TextFont()->line_height + 4);
     }
 }
 
@@ -227,16 +225,19 @@ static void Refresh(bool force) {
     tm local{};
     const bool valid = localtime_r(&now, &local) != nullptr && local.tm_year >= 120;
     char time_text[8] = "00:00";
-    char day[16] = {};
     char date_text[160] = "--/--/--";
     if (valid) {
         std::snprintf(time_text, sizeof(time_text), "%02d:%02d", local.tm_hour, local.tm_min);
-        std::strftime(day, sizeof(day), "%Y-%m-%d", &local);
         std::snprintf(date_text, sizeof(date_text), "%04d/%02d/%02d  |  %s  |  %s", local.tm_year + 1900,
                       local.tm_mon + 1, local.tm_mday, WeatherView_WeekdayShortName(local.tm_wday), LangString_HOME_PIXEL_DAY_NOTE);
     }
     SetText(s.time, time_text);
     SetText(s.date, date_text);
+    #if !CONFIG_PRODUCT_GLOBAL
+    char day[16] = {};
+    if (valid) {
+        std::strftime(day, sizeof(day), "%Y-%m-%d", &local);
+    }
     size_t values[3] = {};
     const bool has_tasks = checklist_cache_counts(valid ? day : nullptr, &values[0], &values[1], &values[2]);
     for (int i = 0; i < 3; ++i) {
@@ -246,6 +247,7 @@ static void Refresh(bool force) {
         }
         SetText(s.counts[i], count);
     }
+    #endif
     RefreshRecent();
 }
 
@@ -271,7 +273,12 @@ void HomePixel_Build(lv_obj_t* screen, lv_coord_t status_height) {
 
     const int panel_width = X(700);
     static const AppEntry recent_app = {nullptr, BookScreen::CreateLatest, {}, {}, {}, UiAppId::Book};
-    auto* reading = Card(X(64), Y(454), panel_width, Y(144), recent_app);
+    #if CONFIG_PRODUCT_GLOBAL
+    constexpr int kReadingCardY = 576; // 无待办卡片，阅读卡片在原两张卡片的区域内居中
+    #else
+    constexpr int kReadingCardY = 454;
+    #endif
+    auto* reading = Card(X(64), Y(kReadingCardY), panel_width, Y(144), recent_app);
     BlackTab(reading, LangString_BOOK_RECENT, false);
     s.recent = Text(reading, LangString_BOOK_NO_RECENT, X(30), Y(48), TextFont(), X(490));
     lv_obj_set_height(s.recent, lv_font_get_line_height(TextFont()));
@@ -294,8 +301,9 @@ void HomePixel_Build(lv_obj_t* screen, lv_coord_t status_height) {
     lv_bar_set_range(s.progress, 0, 1000);
     lv_bar_set_value(s.progress, 0, LV_ANIM_OFF);
 
-    s.task_app = kSlashApps[3];
-    auto* tasks = Card(X(64), Y(658), panel_width, Y(184), s.task_app);
+    #if !CONFIG_PRODUCT_GLOBAL
+    static const AppEntry task_app = {nullptr, nullptr, {}, {}, {}, UiAppId::Checklist};
+    auto* tasks = Card(X(64), Y(658), panel_width, Y(184), task_app);
     BlackTab(tasks, LangString_TASK_TITLE_TODO, false);
     const char* captions[] = {LangString_HOME_PIXEL_TODAY, LangString_TASK_TAB_DONE, LangString_COMMON_PENDING};
     for (int i = 0; i < 3; ++i) {
@@ -313,6 +321,7 @@ void HomePixel_Build(lv_obj_t* screen, lv_coord_t status_height) {
         lv_obj_set_style_border_color(s.counts[i], UiColorForeground(), 0);
         LayoutNumber(s.counts[i]);
     }
+    #endif
 
     s_app_child_start = lv_obj_get_child_count(s.root);
     HomePixel_FillAppsPage();
@@ -335,8 +344,11 @@ void HomePixel_FillAppsPage() {
     while (lv_obj_get_child_count(s.root) > s_app_child_start) {
         lv_obj_delete(lv_obj_get_child(s.root, s_app_child_start));
     }
-    const char* icons[] = {"A:ic_px_book.spng", "A:ic_px_wallpaper.spng", "A:ic_px_ai.spng",
-                           "A:ic_px_task.spng", "A:ic_px_cloud.spng",     "A:ic_px_setting.spng"};
+    static constexpr std::pair<UiAppId, const char*> icons[] = {
+        {UiAppId::Book, "A:ic_px_book.spng"}, {UiAppId::Wallpaper, "A:ic_px_wallpaper.spng"},
+        {UiAppId::Assistant, "A:ic_px_ai.spng"}, {UiAppId::Checklist, "A:ic_px_task.spng"},
+        {UiAppId::Cloud, "A:ic_px_cloud.spng"}, {UiAppId::Settings, "A:ic_px_setting.spng"},
+    };
     const int grid_left = X(64), grid_width = X(700);
     const int caption_height = TextFont()->line_height;
     const int row_gap = std::max<int>(Y(28), caption_height);
@@ -345,25 +357,26 @@ void HomePixel_FillAppsPage() {
     const int row_step = edge + row_gap;
     const int start = Home_page * kAppsPerPage;
     for (int i = 0; i < kAppsPerPage && start + i < kSlashAppCount; ++i) {
-        const int app = start + i;
-        const auto& entry = kSlashApps[app];
-        const bool is_buddy = entry.builtin_id == UiAppId::WorkBuddy;
+        const auto& entry = kSlashApps[start + i];
+        const auto id = entry.builtin_id;
         auto* card = Card(grid_left + (grid_width - edge) * (i % 3) / 2, Y(882) + (i / 3) * row_step, edge, edge,
                           entry);
         auto* icon = lv_image_create(card);
         const int icon_edge = std::max<int>(1, std::min<int>(X(104), edge - X(16)));
-        Home_SetAppIcon(icon, entry, icon_edge, app < 6 ? icons[app] : nullptr);
-        if (entry.builtin_id != UiAppId::Files) {
+        const auto* match = std::find_if(std::begin(icons), std::end(icons),
+                                         [id](const auto& item) { return item.first == id; });
+        Home_SetAppIcon(icon, entry, icon_edge, match == std::end(icons) ? nullptr : match->second);
+        if (id != UiAppId::Files) {
             lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CONTAIN);
         }
         lv_obj_set_style_image_recolor(icon, UiColorForeground(), 0);
         lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
         lv_image_set_antialias(icon, false);
         lv_obj_align(icon, LV_ALIGN_CENTER, 0, -Y(6));
-        const char* name = is_buddy   ? "buddy"
-                           : app == 0 ? LangString_HOME_PIXEL_READ
-                           : app == 3 ? LangString_HOME_PIXEL_NOTES
-                                      : Home_AppLabel(entry);
+        const char* name = id == UiAppId::WorkBuddy   ? "buddy"
+                           : id == UiAppId::Book      ? LangString_HOME_PIXEL_READ
+                           : id == UiAppId::Checklist ? LangString_HOME_PIXEL_NOTES
+                                                      : Home_AppLabel(entry);
         BlackTab(card, name, true);
     }
 }

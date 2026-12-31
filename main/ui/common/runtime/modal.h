@@ -5,12 +5,14 @@
 enum class UiModalPolicy {
     Dismissible, // 返回交给取消回调，其余按键不传给下层
     DismissibleWithHome, // 返回可取消，回主页时先放弃未确认的操作并继续系统导航
-    Locked // 仅业务完成或失败后关闭，窗口内部控件仍可响应
+    Locked, // 仅业务完成或失败后关闭，窗口内部控件仍可响应
+    DismissibleOnPage // 返回或翻页时关闭预览
 };
 enum class UiModalInput {
     Back, // 返回或 Home 短按
     Home, // 直达系统主页
-    Other // BOOT、长按、松手及无返回功能的翻页
+    Other, // BOOT、长按、松手等输入
+    Next // 由虚拟按键直接分发的下一页
 };
 
 class UiModal {

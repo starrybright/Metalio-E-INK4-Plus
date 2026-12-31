@@ -6,7 +6,8 @@
 
 constexpr int kAddrHexLen = 12;
 enum class AudioClient : uint32_t;
-enum class BtMode : uint8_t { kNone = 0, kMode1, kMode2, kMode3, kMode5 = 5 };
+// kUpgrade 仅供界面区分：芯片实际运行模式 3，期间禁止自动待机。
+enum class BtMode : uint8_t { kNone = 0, kMode1, kMode2, kMode3, kMode5 = 5, kUpgrade };
 enum class ConnState : uint8_t { kIdle, kConnecting, kConnected };
 
 struct BtDevice {
@@ -26,6 +27,7 @@ struct BluetoothControlSnapshot {
     std::vector<BtDevice> saved;
     ConnState connection = ConnState::kIdle;
     std::vector<BtDevice> devices;
+    int upgrade_percent = -1; // 蓝牙升级进度 0～100，-1 表示无进度弹窗
 };
 
 /** @brief 接入UART附加接收；控制能力持续接收在途操作的确认，不依赖页面。 */
@@ -34,7 +36,7 @@ void BluetoothStartControl();
 /** @brief 读取发生变更的状态快照，无变更时不复制设备列表。 */
 bool BluetoothReadControl(BluetoothControlSnapshot& snapshot);
 
-/** @brief 查询当前已确认的模块模式。 */
+/** @brief 查询当前已确认的模块模式，蓝牙升级期间返回 kUpgrade。 */
 BtMode BluetoothCurrentMode();
 
 /** @brief 查询是否有模式切换或复位操作尚未收尾。 */
@@ -71,5 +73,11 @@ void BluetoothRequestVoicePath(AudioClient client, bool need_mic);
 /** @brief 提交模块复位；复位前等待调用方提供的安全窗口，不借用页面。 */
 bool BluetoothResetModule(std::function<bool()> ready);
 
-/** @brief 停止页面监听，保留模式二链路事件接收。 */
+/** @brief 停止页面监听，保留模式二链路事件接收；蓝牙升级时退出并切回模式一。 */
 void BluetoothLeaveControlPage();
+
+/** @brief 待机前暂停共享串口的蓝牙业务，通话或命令执行中返回 false。 */
+bool BluetoothPauseForStandby();
+
+/** @brief 退出或取消待机时恢复蓝牙业务和功放需求。 */
+void BluetoothResumeAfterStandby();

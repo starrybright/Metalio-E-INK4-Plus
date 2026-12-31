@@ -1,6 +1,9 @@
 #include <atomic>
 #include <charconv>
+#include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -40,16 +43,16 @@ static std::mutex s_reply_mutex;                      // 保护跨任务应答�
 static char s_reply_line[128]{};                      // 当前串口应答行
 static size_t s_reply_length = 0;                     // 当前应答行长度
 static bool s_reply_overflow = false;                 // 当前应答行超长
-static bool s_applying = false;                       // 正在执行模式配置
-static bool s_expect_mode = false;                    // 已发送模式命令并等待确认
-static bool s_mode_ack = false;                       // 已收到模式1成功应答
+static unsigned s_expected_mode = 0;                 // 发送模式命令前设置，匹配应答后清零
+static unsigned s_reported_mode = 0;                 // 本次上电后最近确认的工作模式
+static unsigned s_saved_mode = 0;                    // 断电前已确认的模式，恢复重试期间保持不变
+static std::atomic<bool> s_resume_mode{false};        // 本次供电恢复是否需要还原工作模式
 static bool s_command_error = false;                  // 本次配置收到失败应答
 static char s_bt_version[64] = {};                    // 最近收到的有效版本，由应答互斥锁保护
 static std::atomic<int64_t> s_version_query_sent_us{0};  // 最近一次成功下发版本查询的时间，节流重查
 static bool s_name_received = false;                  // 已收到名称查询应答
 static bool s_name_matches = false;                   // 模块名称与板级设备名称一致
 
-#if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
 static int64_t s_battery_valid_until_us = 0;
 static uint16_t s_battery_percent = 0;
 static uint16_t s_battery_mv = 0;
@@ -61,13 +64,24 @@ static void ParseBatteryReply(const char* reply, const char* end) {
         return;
     }
     const auto voltage = std::from_chars(soc.ptr + 1, end, mv);
-    if (voltage.ec == std::errc{} && voltage.ptr == end && mv >= 2500 && mv <= 5000) {
+    if (voltage.ec == std::errc{} && voltage.ptr == end && mv > 0 && mv <= 6000) {
         s_battery_percent = percent;
         s_battery_mv = mv;
         s_battery_valid_until_us = esp_timer_get_time() + 2LL * 1000 * 1000;
     }
 }
-#endif
+
+bool BluetoothAudio_SharesGpioUart() {
+    return s_config.shared_gpio_uart;
+}
+
+unsigned BluetoothAudio_ParseMode(const char* reply) {
+    const char* mode = reply && strncmp(reply, "AT+", 3) != 0 ? strstr(reply, "SET MODE ") : nullptr;
+    if (!mode || mode[9] < '1' || mode[9] > '5' || (mode[10] && mode[10] != ' ')) {
+        return 0;
+    }
+    return mode[9] - '0';
+}
 
 static void OnUartData(const std::vector<uint8_t>& data) {
     if (s_config.on_uart_data) {
@@ -108,19 +122,19 @@ static void OnUartData(const std::vector<uint8_t>& data) {
                         s_bt_version[version_length] = '\0';
                     }
                 }
-                #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
                 constexpr char battery_prefix[] = "AT+GBAT=";
                 if (strncmp(reply, battery_prefix, sizeof(battery_prefix) - 1) == 0 && s_powered.load()) {
                     ParseBatteryReply(reply + sizeof(battery_prefix) - 1, reply + reply_length);
                 }
-                #endif
-            }
-            if (!s_reply_overflow && s_applying) {
-                const char* mode = strstr(s_reply_line, "SET MODE 1");
-                if (s_expect_mode && mode && (mode[10] == 0 || mode[10] == ' ')) {
-                    s_mode_ack = true;
+                // 休眠应答不能覆盖休眠前的工作模式。
+                const unsigned mode = BluetoothAudio_ParseMode(reply);
+                if (mode && mode != 4) {
+                    s_reported_mode = mode;
+                    if (s_expected_mode == mode) {
+                        s_expected_mode = 0;
+                    }
                 }
-                if (strstr(s_reply_line, "ERROR") || strstr(s_reply_line, "FAIL")) {
+                if (strncmp(s_reply_line, "ERR", 3) == 0 || strstr(s_reply_line, "ERROR") || strstr(s_reply_line, "FAIL")) {
                     s_command_error = true;
                 }
             }
@@ -129,6 +143,13 @@ static void OnUartData(const std::vector<uint8_t>& data) {
         } else if (c >= 32 && c < 127) {
             if (s_reply_length + 1 < sizeof(s_reply_line)) {
                 s_reply_line[s_reply_length++] = char(c);
+                // 模式 4 应答可能在换行前断电，收到末位即确认。
+                if (s_expected_mode == 4 && c == '4') {
+                    s_reply_line[s_reply_length] = 0;
+                    if (BluetoothAudio_ParseMode(s_reply_line) == 4) {
+                        s_expected_mode = 0;
+                    }
+                }
             } else {
                 s_reply_overflow = true;
             }
@@ -212,60 +233,85 @@ static void ConfigureDeviceName(unsigned epoch) {
     }
 }
 
-static bool ApplyMode(unsigned epoch) {
+static esp_err_t ApplyAudioConfig(unsigned epoch, unsigned target = 1, const char* sample_command = nullptr,
+                                  bool wait_ack = true) {
+    static constexpr struct {
+        const char* prepare; // 切换前的收发配置
+        const char* select;  // 模式 4 按协议仅以回车结尾
+    } commands[] = {
+        {nullptr, nullptr},
+        {"AT+RX=2\r\n", "AT+MODE=1\r\n"},
+        {"AT+TX=1\r\n", "AT+MODE=2\r\n"},
+        {"AT+RX=1\r\n", "AT+MODE=3\r\n"},
+        {nullptr, "AT+MODE=4\r"},
+        {nullptr, "AT+MODE=5\r\n"},
+    };
+    if (target == 0 || target >= std::size(commands)) {
+        return ESP_ERR_INVALID_ARG;
+    }
     auto& uart = SimpleUart::getInstance();
-    std::lock_guard<std::recursive_timed_mutex> transaction(uart.commandMutex());
-
-    struct ReplyScope {
-        ~ReplyScope() {
-            std::lock_guard<std::mutex> lock(s_reply_mutex);
-            s_applying = false;
-            s_expect_mode = false;
+    std::unique_lock<std::recursive_timed_mutex> transaction(uart.commandMutex(), std::defer_lock);
+    if (sample_command) {
+        if (!transaction.try_lock_for(std::chrono::milliseconds(100)) || !BluetoothAudio_ModeReady()) {
+            return ESP_ERR_INVALID_STATE;
         }
-    } scope;
+    } else {
+        transaction.lock();
+    }
 
     {
         std::lock_guard<std::mutex> lock(s_reply_mutex);
-        s_expect_mode = false;
-        s_mode_ack = false;
+        s_expected_mode = 0;
         s_command_error = false;
-        s_applying = true;
         s_reply_length = 0;
         s_reply_overflow = false;
     }
-    if (!PowerUnchanged(epoch) || !uart.sendString("AT+RX=2\r\n")) {
-        return false;
+    const char* command = sample_command ? sample_command : commands[target].prepare;
+    if (command) {
+        if (!PowerUnchanged(epoch) || !uart.sendString(command)) {
+            return ESP_FAIL;
+        }
+        vTaskDelay(pdMS_TO_TICKS(700));
     }
-    vTaskDelay(pdMS_TO_TICKS(700));
     if (!PowerUnchanged(epoch)) {
-        return false;
+        return ESP_ERR_INVALID_STATE;
     }
-    {
+    if (wait_ack) {
         std::lock_guard<std::mutex> lock(s_reply_mutex);
-        if (s_command_error) {
-            return false;
+        if (s_command_error || sample_command) {
+            return s_command_error ? ESP_FAIL : ESP_OK;
         }
         s_reply_length = 0;
         s_reply_overflow = false;
-        s_expect_mode = true;
+        s_expected_mode = target;
     }
-    if (!uart.sendString("AT+MODE=1\r\n")) {
-        return false;
+    if (!uart.sendString(commands[target].select)) {
+        return ESP_FAIL;
     }
-    const int64_t deadline = esp_timer_get_time() + kAckTimeoutMs * 1000;
+    if (!wait_ack) {
+        return ESP_OK;
+    }
+    const int64_t deadline = esp_timer_get_time() + (target == 4 ? 500 : kAckTimeoutMs) * 1000;
     while (PowerUnchanged(epoch) && esp_timer_get_time() < deadline) {
         {
             std::lock_guard<std::mutex> lock(s_reply_mutex);
-            if (s_command_error) {
-                return false;
+            if (s_command_error && target != 4) {
+                return ESP_FAIL;
             }
-            if (s_mode_ack) {
-                return true;
+            if (s_expected_mode == 0) {
+                return ESP_OK;
             }
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-    return false;
+    return ESP_ERR_TIMEOUT;
+}
+
+esp_err_t BluetoothAudio_SendMode(unsigned mode, bool wait_ack) {
+    if (!SimpleUart::getInstance().isInitialized()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ApplyAudioConfig(s_power_epoch.load(), mode, nullptr, wait_ack || mode == 4);
 }
 
 static void NotifyBootResetDone() {
@@ -284,7 +330,7 @@ static bool RecoverUnresponsiveChip(unsigned epoch) {
         return false;
     }
     for (int attempt = 0; attempt < 2 && PowerUnchanged(epoch); ++attempt) {
-        if (ApplyMode(epoch)) {
+        if (ApplyAudioConfig(epoch) == ESP_OK) {
             ESP_LOGI(TAG, "Audio mode recovered after chip recovery");
             return true;
         }
@@ -317,18 +363,40 @@ static void ModeWorker(void*) {
                 }
             }
             if (reset_ok) {
-                if (!PowerUnchanged(epoch)) {
-                    break;
-                }
                 const int64_t settle = kBootSettleUs - (esp_timer_get_time() - s_power_restored_us.load());
                 if (settle > 0) {
                     vTaskDelay(pdMS_TO_TICKS((settle + 999) / 1000));
                 }
-                if (attempt == 0) {
+                if (!PowerUnchanged(epoch)) {
+                    break;
+                }
+                unsigned target = 1;
+                const bool resume = s_resume_mode.load() && s_config.wake_ready;
+                if (resume) {
+                    // 等待画面期间不占用串口和外设锁。
+                    const bool ready = s_config.wake_ready();
+                    std::lock_guard<std::mutex> lock(s_reply_mutex);
+                    target = s_saved_mode ? s_saved_mode : s_reported_mode;
+                    if (!target) {
+                        ESP_LOGW(TAG, "No confirmed standby mode, leaving module unchanged");
+                        break;
+                    }
+                    if (ready && s_reported_mode == target) {
+                        success = PowerUnchanged(epoch);
+                        break;
+                    }
+                } else if (s_resume_mode.load()) {
+                    // 手动复位只恢复断电前已确认的模式，启动应答不能覆盖重试目标。
+                    std::lock_guard<std::mutex> lock(s_reply_mutex);
+                    target = s_saved_mode ? s_saved_mode : 1;
+                } else if (attempt == 0) {
                     ConfigureDeviceName(epoch);
                 }
-                if (ApplyMode(epoch)) {
-                    success = true;
+                success = ApplyAudioConfig(epoch, target) == ESP_OK;
+                if (resume && s_config.restore_pins && PowerUnchanged(epoch)) {
+                    s_config.restore_pins();
+                }
+                if (success) {
                     break;
                 }
                 stage = "mode_ack";
@@ -339,7 +407,7 @@ static void ModeWorker(void*) {
             }
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
-        if (!success && !s_config.shared_gpio_uart && PowerUnchanged(epoch)) {
+        if (!success && !s_config.shared_gpio_uart && !s_resume_mode.load() && PowerUnchanged(epoch)) {
             success = RecoverUnresponsiveChip(epoch);
         }
         if (s_power_epoch.load() == epoch) {
@@ -399,19 +467,25 @@ void BluetoothAudio_RequestModeInit() {
 }
 
 void BluetoothAudio_OnPowerOff() {
-    s_powered.store(false);
+    {
+        std::lock_guard<std::mutex> lock(s_reply_mutex);
+        if (s_powered.exchange(false)) {
+            s_saved_mode = s_reported_mode;
+        }
+        s_reported_mode = 0;
+        s_reply_length = 0;
+        s_reply_overflow = false;
+        s_battery_valid_until_us = 0;
+    }
     // 断电后旧查询不可能再有应答，恢复供电后允许立即重查未知版本。
     s_version_query_sent_us.store(0);
-    #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
-    std::lock_guard<std::mutex> lock(s_reply_mutex);
-    s_battery_valid_until_us = 0;
-    #endif
     s_power_epoch.fetch_add(1);
     s_ready_epoch.store(~0U);
     s_completed_epoch.store(~0U);
 }
 
-void BluetoothAudio_OnPowerRestored() {
+void BluetoothAudio_OnPowerRestored(bool resume_mode) {
+    s_resume_mode.store(resume_mode);
     s_power_restored_us.store(esp_timer_get_time());
     s_powered.store(true);
 }
@@ -448,12 +522,21 @@ bool BluetoothAudio_EnsureStarted() {
         codec->SetOutputVolume(80);
         s_codec_started = true;
     }
-    codec->Start();
-    return codec->HardwareReady();
+    return codec->Start();
 }
 
 bool BluetoothAudio_ModeReady() {
     return s_powered.load() && s_ready_epoch.load() == s_power_epoch.load();
+}
+
+bool BluetoothAudio_SetSampleRate(uint32_t rate) {
+    char command[24];
+    std::snprintf(command, sizeof(command), "AT+SAMPLE=%u\r\n", unsigned(rate));
+    if (ApplyAudioConfig(s_power_epoch.load(), 1, command) != ESP_OK) {
+        ESP_LOGE(TAG, "operation=sample_rate stage=command rate=%u", unsigned(rate));
+        return false;
+    }
+    return true;
 }
 
 BluetoothAudioState BluetoothAudio_GetState() {
@@ -534,17 +617,19 @@ bool BluetoothAudio_GetVersion(char* version, size_t capacity) {
     return true;
 }
 
-#if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
+int64_t BluetoothAudio_GetBattery(uint16_t& percent, uint16_t& voltage_mv) {
+    std::lock_guard<std::mutex> lock(s_reply_mutex);
+    const bool valid = s_battery_valid_until_us && esp_timer_get_time() <= s_battery_valid_until_us;
+    percent = valid ? s_battery_percent : 0;
+    voltage_mv = valid ? s_battery_mv : 0;
+    return valid ? s_battery_valid_until_us : 0;
+}
+
 int64_t BluetoothAudio_PollBattery(uint16_t& percent, uint16_t& voltage_mv) {
-    const esp_err_t result = SendQuery("AT+GBAT=1\r\n");
-    int64_t valid_until;
-    {
-        std::lock_guard<std::mutex> lock(s_reply_mutex);
-        valid_until = s_battery_valid_until_us;
-        const bool valid = valid_until && esp_timer_get_time() <= valid_until;
-        percent = valid ? s_battery_percent : 0;
-        voltage_mv = valid ? s_battery_mv : 0;
-    }
+    // GPIO 与音频共用串口时，需等模式恢复完成再查询。
+    const bool ready = s_worker.load() && (!s_config.shared_gpio_uart || BluetoothAudio_ModeReady());
+    const esp_err_t result = ready ? SendQuery("AT+GBAT=1\r\n") : ESP_ERR_INVALID_STATE;
+    const int64_t valid_until = BluetoothAudio_GetBattery(percent, voltage_mv);
     // 异步查询使用最近一次有效应答，串口忙或芯片休眠时不累计失败。
     static unsigned failures = 0;
     if (result == ESP_FAIL || (result == ESP_OK && !voltage_mv)) {
@@ -556,7 +641,6 @@ int64_t BluetoothAudio_PollBattery(uint16_t& percent, uint16_t& voltage_mv) {
     }
     return valid_until;
 }
-#endif
 
 esp_err_t BluetoothAudio_SetPa(bool on) {
     return s_config.set_pa ? s_config.set_pa(on) : ESP_ERR_INVALID_STATE;

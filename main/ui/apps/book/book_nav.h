@@ -97,6 +97,9 @@ void CancelListCoverFill();
 /** @brief 作废正文插图后台解码；翻页 clean 前调用。 */
 void CancelPageImageLoad();
 
+/** @brief 判断前台页面是否正在切换，不包含后台预取。 */
+bool ReaderNavigationPending();
+
 /** @brief 在 UI 提交导航；忙碌时消费并丢弃相对翻页，绝对跳转保留最新目标。 */
 bool RequestReaderNavigation(BookSession::NavigationKind kind, int value = 0);
 

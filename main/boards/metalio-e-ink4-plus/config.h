@@ -64,6 +64,7 @@
 #define EPD_IO_CAM_SCR_EN 5     // P05 摄像头/屏幕电源，高有效
 #define EPD_IO_AUDIO_SEL 6      // P06 FSUSB42 SEL 功放输入选路：0蓝牙芯片，1为4G通话（ES8311）；板上下拉默认蓝牙
 #define POWER_DISCHARGE_MOTOR_PULSE_MS 3000             // 共享电源断电后马达持续置高的放电时长 ms
+#define BOARD_HAS_BT_POWER_RESET 1                     // 支持通过断电复位蓝牙芯片
 #define POWER_BT_RESET_LOW_MS 3000                     // 蓝牙手动复位时共享电源的最短断电时长 ms
 #define POWER_RAIL_SETTLE_MS 80                         // 外围电源上电后、恢复下一路电源或显示总线前的稳定等待 ms
 #define I2C_SDA_PIN GPIO_NUM_0  // 共享外设 I2C SDA
@@ -142,13 +143,12 @@
 #define NT26_RX_PIN GPIO_NUM_59
 #define NT26_MRDY_PIN GPIO_NUM_60
 #define NT26_SRDY_PIN GPIO_NUM_3
-#define BOARD_HAS_CELLULAR_VOICE 1 // 支持 4G 语音；NT26 I2S 经 ES8311 输出，麦克风 1 并接 ES8311
+#define BOARD_HAS_CELLULAR_VOICE 0 // 关闭电话和短信，保留 4G 数据联网
 #define BOARD_CELLULAR_HAS_EXTERNAL_SIM 1 // 是否装配外置 SIM 卡座
 #define BOARD_CELLULAR_INTERNAL_SIM_SLOT 1 // 内置 SIM 使用的模组通道
 
 // 显示刷新与界面
 #define BOARD_DISPLAY_GRAY_LEVELS 16            // 原生显示灰阶数
-#define BOARD_DISPLAY_GRAY_GAMMA 2.0            // 输出灰度指数，1.0 为线性，大于 1.0 加深中间灰度
 #define BOARD_REFRESH_PROFILE_MASK 7                       // 刷新档位位图：bit0清晰、bit1均衡、bit2快速
 #define BOARD_REFRESH_PROFILE_DEFAULT 1                    // 默认均衡档，保持持久化枚举值
 #define BOARD_DISPLAY_FULL_REFRESH_OPTIONS {10, 15, 20}     // 可选周期全刷局刷次数
@@ -161,6 +161,7 @@
 #define BOARD_UI_CAPTION_FONT_SIZE 25                      // 辅助说明及紧凑区域字号
 #define BOARD_THEME_DARK_DEFAULT 0                    // 默认深色模式开关
 #define BOARD_SUPPORTS_READING_THEME 1                // 是否允许选择和恢复阅读主题
+#define BOARD_SUPPORTS_APP_STORE 0                    // 启用在线商店，关闭时保留应用管理和传输安装
 #define BOARD_HOME_STYLE_DEFAULT 2                    // 默认首页主题编号，见 HomeCardStyle
 
 // 阅读默认值
@@ -188,6 +189,7 @@
 #define BOARD_READER_TOC_ROWS 9                       // 目录每页目标行数，含存在时的正文入口；空间不足时减少
 
 // 电池与充电
+#define BOARD_BATTERY_USE_BT_VOLTAGE 0          // 从蓝牙模块读取电池电压
 #define BOARD_BATTERY_USE_CHIP_SOC 1           // 允许使用芯片 SOC，关闭时使用电压换算
 #define BOARD_BATTERY_DESIGN_CAPACITY_MAH 2000 // 电池标称容量，mAh
 #define BOARD_BATTERY_FULL_MV 4300              // 满电确认电压

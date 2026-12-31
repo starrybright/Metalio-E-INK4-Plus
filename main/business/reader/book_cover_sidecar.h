@@ -12,7 +12,7 @@ bool BookCoverSidecarPath(const char* book_path, char* out, size_t out_sz);
 /** @brief 查询封面缓存的编码和尺寸是否满足当前面板及显示区域要求。 */
 bool BookCoverSidecarAdequate(const char* book_path, int need_w, int need_h);
 
-/** @brief 从 EPUB 或 EBOOK 提取并原子保存封面，灰阶屏单独写入 A2L8。 */
+/** @brief 从 EPUB、EBOOK 或 MOBI 提取并原子保存封面，灰阶屏单独写入 A2L8。 */
 bool SaveBookCoverSidecar(const char* book_path);
 
 /** @brief 保存已解码的 L8 封面，仅在尺寸更大时覆盖已有缓存。 */

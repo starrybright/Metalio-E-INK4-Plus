@@ -16,7 +16,8 @@
 
 #define BOARD_CELLULAR_UART_BAUD 2000000 // 蜂窝 UART 目标波特率
 #define BOARD_CELLULAR_HAS_EXTERNAL_SIM 0 // 是否装配外置 SIM 卡座
-#define BOARD_CELLULAR_INTERNAL_SIM_SLOT 1 // 内置 SIM 使用的模组通道
+#define BOARD_CELLULAR_INTERNAL_SIM_SLOT 0 // 内置 SIM 使用的模组通道
+#define BOARD_CELLULAR_NO_SIM_CONFIRM_ATTEMPT 4 // 恢复射频后从第几次 CPIN 查询起确认无卡
 #define NT26_UART_PORT UART_NUM_1 // 蜂窝 UART，与蓝牙 UART2 分离
 #define NT26_RX_PIN GPIO_NUM_11    // NT26 UART RX
 #define NT26_TX_PIN GPIO_NUM_12    // NT26 UART TX
@@ -25,6 +26,7 @@
 
 #define BOARD_BT_DEVICE_NAME "METALIO-E-INK4-LITE" // 蓝牙设备名称
 #define BT_CHIP_WAKE_GPIO AUDIO_I2S_SPK_GPIO_BCLK // 蓝牙芯片 GPIO20，模式 4 下复用为低有效唤醒输入
+#define BOARD_HAS_BT_POWER_RESET 0 // 无蓝牙复位控制，设置页隐藏复位入口
 #define BT_AUDIO_UART_PORT UART_NUM_2
 #define BT_AUDIO_TX_PIN GPIO_NUM_48  // 蓝牙音频 UART TX
 #define BT_AUDIO_RX_PIN GPIO_NUM_47  // 蓝牙音频 UART RX
@@ -100,8 +102,9 @@
 #define BOARD_CHARGE_DONE_GPIO GPIO_NUM_44 // DONE，低电平表示充满
 #define BOARD_CHARGE_USB_ABSENT_MAX_MV 400 // 无 USB 输入时检测电压上限，毫伏
 
+#define BOARD_BATTERY_USE_BT_VOLTAGE 1          // 从蓝牙模块读取电池电压
 #define BOARD_BATTERY_USE_CHIP_SOC 0             // 状态栏使用蓝牙电压换算
-#define BOARD_BATTERY_FULL_MV 4330              // 通用线性换算上限，Lite 满电由 DONE 判定
+#define BOARD_BATTERY_FULL_MV 4330              // 结合蓝牙模块上报的 100% 确认满电，毫伏
 #define BOARD_BATTERY_STEP_PERCENT 1            // 电量显示步长
 #define BOARD_BATTERY_LINEAR 0                  // 状态栏按放电曲线换算
 #define BOARD_BATTERY_DISCHARGE_MV {3300, 3481, 3565, 3624, 3663, 3702, 3757, 3828, 3919, 4021, 4211} // 与 Plus 同曲线，每10%取点，毫伏
@@ -154,6 +157,7 @@
 #define BOARD_READER_TOC_ROWS 9                       // 目录每页目标行数，含存在时的正文入口；空间不足时减少
 #define BOARD_THEME_DARK_DEFAULT 0                    // 默认深色模式开关
 #define BOARD_SUPPORTS_READING_THEME 0                // 是否允许选择和恢复阅读主题
+#define BOARD_SUPPORTS_APP_STORE 0                    // 启用在线商店，关闭时保留应用管理和传输安装
 #define BOARD_HOME_STYLE_DEFAULT 2                    // 默认首页主题编号，见 HomeCardStyle
 #define BOARD_IDLE_TO_STANDBY_SECONDS (5 * 60) // 无操作进入浅睡待机的秒数
 #define BOARD_NET_GRACE_OPTIONS_SECONDS {30, 60, 120, 0} // 空闲保网档位，秒；0表示永不因空闲断网

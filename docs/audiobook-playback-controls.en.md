@@ -4,7 +4,11 @@
 
 ## Usage and configuration
 
+Audiobook playback is available only in the domestic edition. The international edition hides the Listen tab and ignores any previously saved setting that would start narration automatically.
+
 Open Listen in the reading card to enable narration, adjust speed, choose a voice and set a stop time. Presets are Off, 30 min and 1 hour. Custom accepts 1 minute through 23 hours 59 minutes.
+
+For full-page comics, the narration switch shows Off. Tapping it displays “Comics do not support narration.” Your setting for text books is preserved. You can still adjust the speed, select and preview voices, and use interval page turning.
 
 Narration requires network access and a compatible synthesis service. Book text is sent to that service. Service configuration is centralized in `main/infra/network/endpoints/cloudzao_endpoints.c`; business code uses `api_endpoints.h`, and HTTP requests reuse common headers.
 
@@ -16,7 +20,7 @@ The switch, speed, voice and timer options use the shared `Settings` interface a
 - Narration and interval page turning share the existing reader polling loop, with no separate timer. Narration pauses interval page turning; disabling narration restarts its interval. Narration advances according to completed audio output.
 - Speed changes coalesce for 400 ms, cancel the old session and restart the current sentence after resources are released.
 - Opening the voice list pauses narration. Selecting a voice saves it; Preview downloads and plays an example. Preview changes coalesce for 300 ms and use one background task and the existing MP3 decoder.
-- Leaving the voice list resumes narration only if it was running before entry. Manual navigation restarts narration on the new page. Disabling narration, standby and departure cancel playback. Entering the reader again follows the saved switch.
+- Leaving the voice list resumes narration only if it was running before entry. Manual navigation restarts narration on the new page. Disabling narration, standby and departure cancel playback. Reopening a book with text restores the saved narration setting.
 - The stop deadline starts when narration is enabled and continues during previews and settings changes. Expiry disables narration. Timer options persist; remaining time and sentence position do not.
 
 ## Implementation and limits

@@ -4,6 +4,11 @@
 #include "lvgl.h"
 
 #ifdef __cplusplus
+#include <memory>
+
+/** @brief 在持有 LVGL 锁时获取触点处的对话图片，最后一份引用也须在锁内释放 */
+std::shared_ptr<const lv_image_dsc_t> a2ui_image_pick(const lv_point_t& point);
+
 extern "C" {
 #endif
 
@@ -20,7 +25,7 @@ void a2ui_image_set_http_origin(const char* origin);
 /**
  * @brief 为图像控件加载图片，每个控件的显示缓冲区由本模块持有。
  * @note 调用方须持 LVGL 锁；内存图像同步显示，文件或网络图像异步加载。
- * @note max_w 和 max_h 当前仅保留接口兼容，不作为解码尺寸限制。
+ * @note 在 max_w × max_h 内等比显示，不放大小图。正文和预览共享解码后的像素。
  * @note 页面销毁时先取消加载，再销毁图像控件，最后清理显示缓冲区。
  */
 esp_err_t a2ui_image_load_async(lv_obj_t* img_obj, const char* url, int max_w, int max_h);

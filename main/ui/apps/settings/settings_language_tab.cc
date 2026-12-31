@@ -15,7 +15,10 @@ static constexpr SettingsLangOption kLangOptions[] = {
     {"zh-CN", &LangString_SETTINGS_LANG_ZH_CN},
     {"zh-TW", &LangString_SETTINGS_LANG_ZH_TW},
     {"en-US", &LangString_SETTINGS_LANG_EN_US},
-};
+#if !CONFIG_PRODUCT_GLOBAL
+    {"ru-RU", &LangString_SETTINGS_LANG_RU_RU},
+#endif
+};  // GLOBAL（自建版）未打包俄文，選了會正規化為 en-US，故隱藏 ru-RU 列
 
 const char* SettingsLanguageName() {
     for (const auto& option : kLangOptions) {

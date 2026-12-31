@@ -3,7 +3,6 @@
 #include <cstring>
 #include <utility>
 #include <esp_log.h>
-#include <esp_timer.h>
 #include <wifi_station.h>
 #include "ui/apps/settings/network/network_wifi.h"
 #include "ui/apps/settings/network/network_keyboard.h"
@@ -27,8 +26,6 @@
 static UiPageLifecycle s_page;
 static WifiSetupSessionPtr s_session;
 static WifiSetupRequest s_request;
-static int64_t s_next_scan_us = 0;
-static bool s_scan_pending = false;
 static WifiSetupStage s_shown_stage = WifiSetupStage::Queued;
 static bool s_suspended = false;
 
@@ -117,6 +114,42 @@ static void ShowConnectionSuccess(const std::string& ssid) {
     UiPaintQrCode(qr, Network_State().transfer_info.url);
 }
 
+static void Network_SetStatus(const char* text) {
+    auto& state = Network_State();
+    if (!state.transfer_mode && state.ui.status_lbl) {
+        lv_label_set_text(state.ui.status_lbl, text);
+    }
+}
+
+static void FinishScan(const char* error) {
+    auto& state = Network_State();
+    state.scan_in_progress = false;
+    Network_StyleScanBtn();
+    if (state.settings_mode && error) {
+        ScreenShowToast(error);
+    }
+    if (state.ui.status_lbl) {
+        char text[64];
+        if (!error) {
+            std::snprintf(text, sizeof(text), LangString_NETWORK_SCAN_DONE_FMT, int(state.scan_results.size()));
+        }
+        lv_label_set_text(state.ui.status_lbl, error ? error : text);
+        // 传输页沿用扫描中的居中标签，提示结束后再展开列表。
+        if (state.transfer_mode) {
+            state.transfer_scan_timer = lv_timer_create([](lv_timer_t* timer) {
+                Network_State().transfer_scan_timer = nullptr;
+                lv_timer_delete(timer);
+                Network_RebuildListPage();
+            }, 1200, nullptr);
+            if (state.transfer_scan_timer) {
+                return;
+            }
+            ESP_LOGW("Network", "operation=scan stage=result_timer result=unavailable");
+        }
+    }
+    Network_RebuildListPage();
+}
+
 static bool EnsureSession() {
     if (WifiSetupIsOpen(s_session)) {
         return true;
@@ -126,36 +159,27 @@ static bool EnsureSession() {
         return false;
     }
     s_session = WifiSetupOpen(Network_State().transfer_mode);
-    if (!s_session) {
-        s_next_scan_us = esp_timer_get_time() + 15 * 1000 * 1000;
-        s_scan_pending = false;
-        Network_State().scan_in_progress = false;
-        Network_PostScanResult(LangString_NETWORK_SCAN_TASK_FAIL);
-        Network_StyleScanBtn(true);
+    if (!s_session && Network_State().scan_in_progress) {
+        ESP_LOGW("Network", "operation=scan stage=open result=unavailable");
+        FinishScan(LangString_NETWORK_SCAN_TASK_FAIL);
     }
     return s_session != nullptr;
 }
 
 static void ApplySetupResult(WifiSetupResult& result) {
     auto& state = Network_State();
-    state.scan_in_progress = false;
-    state.connect_in_progress = false;
-    Network_StyleScanBtn(true);
     if (result.operation == WifiSetupOperation::Scan) {
         if (result.ok) {
             state.scan_results = std::move(result.access_points);
             state.nearby_page = 0;
-            char text[64];
-            std::snprintf(text, sizeof(text), LangString_NETWORK_SCAN_DONE_FMT, int(state.scan_results.size()));
-            Network_PostScanResult(text);
+            FinishScan(nullptr);
         } else {
-            Network_PostScanResult(result.error[0] ? result.error : result.timeout ? LangString_NETWORK_SCAN_TIMEOUT
-                                                                                 : LangString_NETWORK_SCAN_FAIL);
+            FinishScan(result.error[0] ? result.error : result.timeout ? LangString_NETWORK_SCAN_TIMEOUT
+                                                                        : LangString_NETWORK_SCAN_FAIL);
         }
-        s_next_scan_us = esp_timer_get_time() + 15 * 1000 * 1000;
-        Network_RebuildListPage();
         return;
     }
+    state.connect_in_progress = false;
     if (result.operation == WifiSetupOperation::Connect) {
         if (result.ok) {
             state.transfer_info = result.transfer;
@@ -198,13 +222,13 @@ static void PollSetup() {
     if (s_suspended) {
         return;
     }
-    if (Network_State().settings_list_dirty && !TouchUiFingerIsDown()) {
-        Network_RebuildListPage();
-    }
     if (s_request && s_request->completed.load(std::memory_order_acquire)) {
         auto result = std::move(s_request);
         ApplySetupResult(*result);
         return;
+    }
+    if (Network_State().settings_list_dirty && !TouchUiFingerIsDown()) {
+        Network_RebuildListPage();
     }
     if (s_request) {
         const auto stage = s_request->stage.load(std::memory_order_acquire);
@@ -215,77 +239,70 @@ static void PollSetup() {
         s_shown_stage = stage;
         return;
     }
-    if (s_session && Network_State().settings_mode && !Network_State().settings_detail &&
-        !s_scan_pending && esp_timer_get_time() >= s_next_scan_us &&
-        WifiStation::GetInstance().IsUserEnabled()) {
-        s_scan_pending = true;
-    }
-    if (s_scan_pending && esp_timer_get_time() >= s_next_scan_us && EnsureSession()) {
-        s_scan_pending = false;
+    // 有扫描请求但尚未提交时，等待上一个会话关闭。
+    if (Network_State().scan_in_progress && EnsureSession()) {
         s_request = WifiSetupSubmit(s_session, WifiSetupOperation::Scan);
         if (!s_request) {
-            s_next_scan_us = esp_timer_get_time() + 15 * 1000 * 1000;
-            Network_State().scan_in_progress = false;
-            Network_PostScanResult(LangString_NETWORK_SCAN_TASK_FAIL);
-            Network_StyleScanBtn(true);
+            ESP_LOGW("Network", "operation=scan stage=submit result=unavailable");
+            FinishScan(LangString_NETWORK_SCAN_TASK_FAIL);
         }
     }
 }
 
 static void CloseSetup(bool resume_station) {
+    auto& state = Network_State();
+    if (state.transfer_scan_timer) {
+        lv_timer_delete(state.transfer_scan_timer);
+        state.transfer_scan_timer = nullptr;
+    }
     WifiSetupClose(s_session, resume_station);
     s_session.reset();
     s_request.reset();
-    Network_State().scan_in_progress = false;
-    Network_State().connect_in_progress = false;
+    state.connect_in_progress = false;
 }
 
 void Network_BindWifiSetup(lv_obj_t* root) {
     Network_StopForScreen();
     s_suspended = false;
     s_shown_stage = WifiSetupStage::Queued;
-    s_scan_pending = false;
-    s_next_scan_us = 0;
     s_page.Bind(root, {PollSetup, [](UiPagePowerEvent event) {
+        auto& state = Network_State();
         if (event == UiPagePowerEvent::StopTransfers) {
             s_suspended = true;
-            s_scan_pending = s_scan_pending || s_session || Network_State().transfer_mode;
+            // 设置页仅续做中断的扫描，独立配网页和传输页沿用原唤醒策略。
+            if (!state.settings_mode && (state.transfer_mode || s_session)) {
+                state.scan_in_progress = true;
+            }
             CloseSetup(false);
             Network_CloseStatusOverlay();
         } else if (event == UiPagePowerEvent::FinishResume) {
             s_suspended = false;
-            s_next_scan_us = 0;
-            Network_State().scan_in_progress = s_scan_pending;
+            Network_StyleScanBtn();
         }
     }, [] { Network_OnScreenUnload(nullptr); }, 100}, true);
+    Network_ScheduleScan();
 }
 
 void Network_StopForScreen() {
     s_page.Unbind();
-    s_scan_pending = false;
+    Network_State().scan_in_progress = false;
+    Network_State().settings_list_dirty = false;
     CloseSetup(true);
 }
 
-void Network_ScheduleScan() {
-    if (!WifiStation::GetInstance().IsUserEnabled()) {
-        Network_PostScanResult(LangString_WIFI_DISABLED_RETRY);
-        ScreenShowToast(LangString_WIFI_DISABLED_RETRY);
-        return;
-    }
-    if (s_request || s_scan_pending) {
-        return;
-    }
+void Network_ScheduleScan(lv_event_t*) {
     auto& state = Network_State();
-    if (state.transfer_scan_timer) {
-        lv_timer_delete(state.transfer_scan_timer);
-        state.transfer_scan_timer = nullptr;
+    if (s_request || state.scan_in_progress || state.transfer_scan_timer) {
+        return;
     }
-    state.transfer_scan_pending = state.transfer_mode;
-    state.transfer_scan_message.clear();
+    if (!WifiStation::GetInstance().IsUserEnabled()) {
+        Network_SetStatus(LangString_WIFI_DISABLED_RETRY);
+        ScreenShowToast(LangString_WIFI_DISABLED_RETRY);
+        Network_RebuildListPage();
+        return;
+    }
     state.scan_in_progress = true;
-    s_scan_pending = true;
-    s_next_scan_us = 0;
-    Network_StyleScanBtn(false);
+    Network_StyleScanBtn();
     Network_SetStatus(LangString_NETWORK_SCANNING);
     Network_RebuildListPage();
     PollSetup();
@@ -297,7 +314,7 @@ void Network_ScheduleConnect(const std::string& ssid, const std::string& passwor
         ScreenShowToast(LangString_WIFI_DISABLED_RETRY);
         return;
     }
-    if (s_request || s_scan_pending) {
+    if (s_request || Network_State().scan_in_progress) {
         return;
     }
     if (ssid.empty() || ssid.size() > kMaxSsidLen) {
@@ -325,7 +342,7 @@ void Network_ScheduleConnect(const std::string& ssid, const std::string& passwor
 }
 
 void Network_ScheduleSavedChange(WifiSetupOperation operation, const std::string& ssid) {
-    if (s_request || s_scan_pending || !EnsureSession()) {
+    if (s_request || Network_State().scan_in_progress || !EnsureSession()) {
         ScreenShowToast(LangString_NETWORK_BUSY_RETRY);
         return;
     }

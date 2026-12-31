@@ -7,10 +7,12 @@ extern "C" {
 extern const char cloudzao_log_upload_host[];
 extern const char cloudzao_path_device_logs[];
 extern const char cloudzao_app_store_url[];                        // 应用商店默认 API 基址
+extern const char cloudzao_path_app_store_install_report[];        // 应用安装结果上报路径，相对于商店基址
 extern const char cloudzao_app_store_bug_reports_url[];            // 应用问题反馈地址，%s 为应用 ID
 extern const char cloudzao_host[];                                 // 业务 API 基址
 extern const char cloudzao_ota_url[];                              // OTA 检查地址
 extern const char xiaozhi_ota_url[];                              // 小智 OTA 檢查位址（保留小智服務商）
+extern const char cloudzao_bt_ota_url[];                           // 蓝牙芯片固件查询地址
 extern const char cloudzao_profile_url[];
 extern const char cloudzao_profile_confirm_url[];
 extern const char cloudzao_profile_rebuild_url[];

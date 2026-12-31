@@ -124,14 +124,14 @@ int ChargerControl_GetChargeCurrentMa(void) {
 }
 
 bool ChargerControl_SetChargeCurrentMa(int ma) {
-    #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
-    return ma == BOARD_CHARGE_CURRENT_DEFAULT_MA;
-    #else
-    std::lock_guard<std::mutex> lock(s_save_mutex);
-    if (!ValidCurrent(ma) || !cx25601n_is_ready() || s_save_timer == nullptr) {
+    if (!ValidCurrent(ma)) {
         return false;
     }
+    std::lock_guard<std::mutex> lock(s_save_mutex);
     const int previous_ma = s_current_ma.load();
+    if (!cx25601n_is_ready() || !s_save_timer) {
+        return ma == previous_ma;
+    }
     if (ma == previous_ma && !s_save_pending) {
         return true;
     }
@@ -154,5 +154,4 @@ bool ChargerControl_SetChargeCurrentMa(int ma) {
         return false;
     }
     return true;
-    #endif
 }

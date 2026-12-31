@@ -22,6 +22,7 @@
 #include "ui/common/widgets/screen_common.h"
 
 static std::atomic<bool> s_next_page_requested{false};
+static std::atomic<bool> s_waiting_for_illustration{false}; // UI 暂缓翻页期间不计入工作线程的超时
 static std::atomic<bool> s_wanted{false};
 static std::mutex s_page_mutex;
 static std::string s_page_text;
@@ -60,6 +61,17 @@ static void ClearPlaybackIntent() {
     ClearPreviewState(false);
 }
 
+bool BookAudiobookEnabled() {
+    #if CONFIG_PRODUCT_GLOBAL
+    // 海外版本无听书入口，忽略设备上残留的开启状态，避免自动朗读且无法关闭。
+    return false;
+    #else
+    const auto& reader = Book_State().reader;
+    return !reader.opening.load() && reader.session && reader.session->IsOpen() &&
+           !reader.session->IsPageImagesMode() && AudiobookPrefsEnabled();
+    #endif
+}
+
 static bool AudiobookReaderVisible() {
     const auto& st = Book_State();
     return st.reader.read_scr && lv_obj_is_valid(st.reader.read_scr) && lv_screen_active() == st.reader.read_scr &&
@@ -95,7 +107,7 @@ static void ArmAudiobookSleep() {
 static void SyncAudiobookStandbyHold() {
     const bool busy = AudiobookSessionIsActive() || !AudiobookSessionSettled() ||
                       s_restart_pending || s_preview_mode || s_voice_picker_hold;
-    const bool hold = busy && AudiobookPrefsEnabled() && AudiobookReaderVisible() && !AudiobookSleepExpired();
+    const bool hold = busy && BookAudiobookEnabled() && AudiobookReaderVisible() && !AudiobookSleepExpired();
     if (hold) {
         const int64_t now = esp_timer_get_time();
         if (!s_standby_hold) {
@@ -138,12 +150,15 @@ static bool RequestNextPageFromWorker() {
 }
 
 static bool WaitPageReadyFromWorker() {
-    const int64_t deadline = esp_timer_get_time() + 20000000;
+    constexpr int64_t timeout_us = 20000000;
+    int64_t deadline = esp_timer_get_time() + timeout_us;
     while (StillWanted() && AudiobookSessionIsActive() && !s_auto_turn_failed.load()) {
         if (s_page_ready.load()) {
             return true;
         }
-        if (esp_timer_get_time() >= deadline) {
+        if (s_waiting_for_illustration.load()) {
+            deadline = esp_timer_get_time() + timeout_us;
+        } else if (esp_timer_get_time() >= deadline) {
             ESP_LOGE(TAG, "operation=listen_page result=timeout");
             return false;
         }
@@ -186,7 +201,8 @@ static void MaybeToastAudiobookNetworkError() {
 }
 
 static void StartSessionIfNeeded(bool force = false) {
-    if (!AudiobookPrefsEnabled() || !AudiobookReaderVisible() || AudiobookSleepExpired() ||
+    // BookAudiobookEnabled 同時封死 GLOBAL 與漫畫頁面圖。
+    if (!BookAudiobookEnabled() || !AudiobookReaderVisible() || AudiobookSleepExpired() ||
         AudiobookPageImagesBook()) {
         return;
     }
@@ -211,15 +227,7 @@ void BookAudiobookApplyEnabled(bool enabled) {
     }
     ResetReaderAutoTurnDeadline();
     if (!enabled) {
-        s_wanted.store(false);
-        s_next_page_requested.store(false);
-        s_auto_turn_queued = false;
-        ClearPlaybackIntent();
-        AudiobookPreviewStop();
-        AudiobookSessionForgetPosition();
-        DisarmAudiobookSleep();
-        AudiobookSessionStop();
-        SyncAudiobookStandbyHold();
+        BookAudiobookLeaveReader();
         return;
     }
     if (s_voice_picker_hold) {
@@ -231,7 +239,7 @@ void BookAudiobookApplyEnabled(bool enabled) {
 }
 
 void BookAudiobookNotifyPageChanged(bool from_audiobook_auto) {
-    if (!AudiobookPrefsEnabled()) {
+    if (!BookAudiobookEnabled()) {
         return;
     }
     if (AudiobookPageImagesBook()) {
@@ -283,7 +291,7 @@ void BookAudiobookMaybeResume() {
 }
 
 void BookAudiobookOnTimerChanged() {
-    if (!AudiobookPrefsEnabled() || !AudiobookReaderVisible()) {
+    if (!BookAudiobookEnabled() || !AudiobookReaderVisible()) {
         DisarmAudiobookSleep();
         SyncAudiobookStandbyHold();
         return;
@@ -328,7 +336,7 @@ void BookAudiobookOnVoicePickerClosed() {
     }
     ClearPreviewState();
     const bool resume =
-        s_resume_after_voice_picker && AudiobookReaderVisible() && !AudiobookSleepExpired() && AudiobookPrefsEnabled();
+        s_resume_after_voice_picker && AudiobookReaderVisible() && !AudiobookSleepExpired() && BookAudiobookEnabled();
     s_voice_picker_hold = false;
     s_resume_after_voice_picker = false;
     if (resume) {
@@ -359,14 +367,17 @@ void BookAudiobookPoll() {
         s_restart_pending = false;
         AudiobookSessionStop();
     }
-    const bool wanted = AudiobookPrefsEnabled() && AudiobookReaderVisible() && !AudiobookSleepExpired() &&
+    const bool enabled = BookAudiobookEnabled();
+    const bool wanted = enabled && AudiobookReaderVisible() && !AudiobookSleepExpired() &&
                         !s_preview_mode && !s_voice_picker_hold && !page_images;
     s_wanted.store(wanted);
+    const bool viewing = Book_State().reader.illustration_preview != nullptr;
+    s_waiting_for_illustration.store(viewing);
     if (s_next_page_requested.load() && !s_auto_turn_queued) {
         if (!wanted || !AudiobookSessionIsActive() || !AudiobookSessionWantsResume()) {
             s_next_page_requested.store(false);
             s_auto_turn_failed.store(true);
-        } else if (!ReaderPageWorkPending() && !ReaderWorkersBusy() &&
+        } else if (!viewing && !ReaderPageWorkPending() && !ReaderWorkersBusy() &&
                    !Book_State().reader.layout_again && !Book_State().reader.prefs_reopen_pending &&
                    s_reader_paint.seq.load() == s_reader_paint.done.load()) {
             auto& st = Book_State();
@@ -377,7 +388,7 @@ void BookAudiobookPoll() {
         }
     }
     MaybeToastAudiobookNetworkError();
-    if (AudiobookPrefsEnabled() && AudiobookSleepExpired()) {
+    if (enabled && AudiobookSleepExpired()) {
         BookAudiobookApplyEnabled(false);
         if (Book_State().reader.read_chrome == BookUiState::ReadChrome::kSettings) {
             RequestSettingsSheetPaint();

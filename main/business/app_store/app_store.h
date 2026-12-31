@@ -43,8 +43,11 @@ struct AppStoreItem {
 /** @brief 读取应用列表变更次数；安装、更新、卸载或 SD 介质切换后改变，首页据此判断是否重新扫描 */
 uint32_t AppStoreInstalledAppsChangeCount();
 
-/** @brief 读取并恢复已安装应用清单，不请求网络 */
-bool AppStoreScan(std::vector<AppStoreItem>& items, std::string& error);
+/**
+ * @brief 读取并恢复已安装应用清单，不请求网络
+ * @param target 推送时按应用标识查找，复用已确认的安装目录，省略图标和排序。未安装时保留目录冲突检查所需的列表。
+ */
+bool AppStoreScan(std::vector<AppStoreItem>& items, std::string& error, AppStoreItem* target = nullptr);
 
 struct AppStoreCatalogPage {
     size_t number = 1;     // 当前页，从一开始
@@ -58,6 +61,17 @@ struct AppStoreCatalogPage {
 bool AppStoreFetch(const std::string& server, std::vector<AppStoreItem>& items, std::string& error,
                    const std::atomic<bool>& cancelled, AppStoreCatalogPage* page = nullptr);
 
+struct CloudPushResource;
+
+/** @brief 校验推送任务并读取商店安装所需的版本信息 */
+bool AppStoreParsePush(const cJSON* obj, CloudPushResource& out);
+
+/** @brief 商店安装或更新成功后上报一次安装结果。 */
+void AppStoreReportInstalled(const std::string& server, const AppStoreItem& item);
+
+/** @brief 读取已保存或默认的商店服务地址 */
+std::string AppStoreConfiguredServer();
+
 /** @brief 查询指定应用的兼容新版本，不修改本机安装状态 */
 bool AppStoreCheckUpdate(const std::string& server, const AppStoreItem& current, AppStoreItem& candidate,
                          bool& available, std::string& error, const std::atomic<bool>& cancelled);
@@ -67,14 +81,18 @@ bool AppStoreDetail(const std::string& server, AppStoreItem& item, std::string& 
                     const std::atomic<bool>& cancelled);
 
 struct AppStoreProgress {
-    std::atomic<size_t> bytes{0};        // 已写入 SD 的字节数
-    std::atomic<size_t> total{0};        // 当前包的总字节数
+    std::atomic<int> percent{-1};       // 下载百分比，尚未开始时为 -1
     std::atomic<bool> verifying{false};  // 正在校验或提交安装
 };
 
-/** @brief 下载、严格校验并切换已安装版本 */
-bool AppStoreInstall(const std::string& server, const AppStoreItem& item, std::string& error,
-                     const std::atomic<bool>& cancelled, AppStoreProgress* progress = nullptr);
+/**
+ * @brief 下载、严格校验并切换已安装版本
+ * @param installed 本次安装前由 AppStoreScan 取得的列表，商店安装成功后就地更新。
+ * @param replace_version 推送首次传入空串，遇到同版或降级时返回待确认的本机版本。确认重装后原样传回，商店传空指针。
+ */
+bool AppStoreInstall(const std::string& server, AppStoreItem& item, std::vector<AppStoreItem>& installed,
+                     std::string& error, const std::atomic<bool>& cancelled, AppStoreProgress& progress,
+                     std::string* replace_version = nullptr);
 
 /** @brief 删除本机应用及其安装文件 */
 bool AppStoreRemove(const AppStoreItem& item, std::string& error);
@@ -93,9 +111,6 @@ bool AppStoreLocateAsset(const AppStoreItem& item, std::string& path, size_t& of
 
 /** @brief 比较三段数字版本 */
 bool AppStoreNewer(const std::string& candidate, const std::string& current);
-
-/** @brief 检查并规范化本地服务器基址 */
-bool AppStoreNormalizeServer(std::string& server);
 
 /** @brief 按当前语言返回应用名称 */
 const char* AppStoreName(const AppStoreItem& item);

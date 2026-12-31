@@ -37,6 +37,11 @@ public:
         return cancel_.load();
     }
 
+    /** @brief 供自行管理连接的流程轮询取消状态，引用不得超过门闩生命周期。 */
+    const std::atomic<bool>& CancelFlag() const {
+        return cancel_;
+    }
+
     /** @brief 必须声明在 HTTP 所有者之后，确保先解除借用再销毁 HTTP 对象。 */
     class Binding {
     public:

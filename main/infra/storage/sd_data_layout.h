@@ -3,6 +3,17 @@
 #include <cstdint>
 #include <string>
 
+// append only: POS/BKM/RSI store format as uint32; kCbz=4 predates upstream MOBI/FB2.
+enum class BookFormat : uint8_t {
+    kUnknown = 0,
+    kTxt = 1,
+    kEpub = 2,
+    kEbook = 3,
+    kCbz = 4,
+    kMobi = 5,
+    kFb2 = 6,
+};
+
 enum class SdBookRecordStatus : uint8_t { Missing, Invalid, Ok };
 inline constexpr char kSdBookProgressFile[] = "/reading.pos";
 
@@ -13,6 +24,9 @@ struct SdBookRecord {
     uint64_t file_size = 0;
     int64_t mtime = 0;
 };
+
+/** @brief 按扩展名识别书籍格式，兼容 FAT 短文件名，不读取正文。 */
+BookFormat DetectFormatByPath(const char* path);
 
 /** @brief 打开书籍前校验身份并迁入可用旧记录；迁移失败时保留旧记录。 */
 bool SdDataPrepareBookRecord(const char* book, uint64_t size, bool import_progress, bool import_bookmarks,

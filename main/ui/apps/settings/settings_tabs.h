@@ -5,9 +5,6 @@
 /** @brief 显示本机头像及昵称，仅用户信息页允许联网同步。 */
 void SettingsCreateDeviceProfile(lv_obj_t* parent, lv_obj_t* name, int size, bool sync);
 
-/** @brief 离开设置时释放跨页面复用的用户资料。 */
-void SettingsClearDeviceProfile();
-
 /** @brief 构建设置→用户信息页（系统信息列表与固件更新检测） */
 void SettingsAboutTab_Build(lv_obj_t* page, lv_event_cb_t open_binding);
 

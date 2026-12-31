@@ -1,7 +1,7 @@
 #pragma once
 
 /** @brief 按书籍语言获取目录首页文案，不改变界面语言 */
-const char* LangBookHomeLabel(bool chinese);
+const char* LangBookHomeLabel(const char* code);
 
 // 阅读器补充文案；声明随源码维护，不依赖本地生成的语言头。
 
@@ -13,6 +13,8 @@ extern const char* LangString_BOOK_OPEN_FAILED_UNSUPPORTED;
 extern const char* LangString_BOOK_OPEN_CANCELLED;
 extern const char* LangString_BOOK_TOC_BUILDING;
 extern const char* LangString_BOOK_LOADING;
+extern const char* LangString_BOOK_SELECT_ALL_SHORT;
+extern const char* LangString_BOOK_NO_SUBFOLDERS;
 extern const char* LangString_TTF_CANCELLED;
 extern const char* LangString_TTF_GLYPH_MEMORY;
 extern const char* LangString_TTF_CANCELLED_OR_NO_SD;
@@ -26,6 +28,7 @@ extern const char* LangString_BOOK_TEXT_ALIGN;
 extern const char* LangString_BOOK_TEXT_ALIGN_LEFT;
 extern const char* LangString_BOOK_TEXT_ALIGN_JUSTIFY;
 extern const char* LangString_BOOK_INLINE_IMAGES;
+extern const char* LangString_BOOK_HYPHENATION;
 extern const char* LangString_BOOK_ILLUSTRATION;
 extern const char* LangString_BOOK_TEXT_DIRECTION;
 extern const char* LangString_BOOK_TEXT_LEFT_TO_RIGHT;
@@ -164,6 +167,7 @@ extern const char* LangString_BOOK_AUDIOBOOK_VOICE_COUNT_FMT;
 extern const char* LangString_BOOK_AUDIOBOOK_PREVIEW;
 extern const char* LangString_BOOK_AUDIOBOOK_PREVIEW_FAIL;
 extern const char* LangString_BOOK_AUDIOBOOK_UNAVAILABLE;
+extern const char* LangString_BOOK_AUDIOBOOK_COMIC_UNSUPPORTED;
 extern const char* LangString_BOOK_READING_SETTINGS;
 extern const char* LangString_BOOK_SELECTED_ITEMS_FMT;
 extern const char* LangString_BOOK_TAP_MENU_REQUIRED;

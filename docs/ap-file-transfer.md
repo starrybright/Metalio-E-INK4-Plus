@@ -26,7 +26,7 @@
 - [ap_request_worker.cc](../main/business/transfer/ap_request_worker.cc)：内部有界异步请求队列、PSRAM 工作任务及停止屏障。
 - [fileman.html](../main/ui/apps/cloud/ap/fileman.html)：文件管理界面、队列、压缩、发送背压、进度与取消。
 - [cloud_screen.cc](../main/ui/apps/cloud/cloud_screen.cc)：页面无线模式切换与结果回传。
-- [pack_ap_fileman.py](../tools/assets/pack_ap_fileman.py)：生成公共页面资源与中英文语言入口，分别压缩为 gzip。
+- [pack_ap_fileman.py](../tools/assets/pack_ap_fileman.py)：生成公共页面资源与中英俄语言入口，分别压缩为 gzip。
 - [SdCardManager.cc](../main/boards/common/storage/SdCardManager.cc)：SD 挂载、总线配置及 DMA 对齐中转缓冲。
 - [wifi_station.cc](../components/esp-wifi-connect/wifi_station.cc)：STA 启停及每次启动时应用功率限制。
 - [config.h](../main/boards/metalio-e-ink4-plus/config.h)：470 的板级 Wi-Fi TX 功率请求上限。
@@ -166,7 +166,7 @@ EPUB 按原文件扩展名判断，不区分大小写，使用 `identity`：整�
 
 ### 6.2 与网页压缩及掩码的区别
 
-页面布局、样式和业务脚本共用一份 `ap_fileman.js.gz`，中英文入口仅保存语言字典与加载结构；标识图片单独提供，两种语言共用。构建脚本从现有页面源和英文文案生成 gzip 资源并嵌入 Flash。设备按当前语言返回入口，直接发送压缩资源，由浏览器展开和渲染，设备不在 RAM 解压页面。
+页面布局、样式和业务脚本共用一份 `ap_fileman.js.gz`，中英俄入口仅保存语言字典与加载结构；标识图片单独提供，三种语言共用。构建脚本从现有页面源及英文、俄文文案生成 gzip 资源并嵌入 Flash。设备按当前语言返回入口，直接发送压缩资源，由浏览器展开和渲染，设备不在 RAM 解压页面。
 
 网页 gzip、上传应用层 zlib、EPUB 内部 ZIP 是不同处理层。上传不启用 WebSocket `permessage-deflate`；客户端掩码由 SDK 解除，属于协议异或处理，不是压缩或加密。
 

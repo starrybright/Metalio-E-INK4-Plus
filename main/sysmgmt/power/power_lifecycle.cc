@@ -170,9 +170,18 @@ static void BatteryShutdownTask(void* arg) {
     vTaskDeleteWithCaps(nullptr);
 }
 
+static bool PowerLifecycleWaitStandbyFrame() {
+    if (EpdWait(s_resume_sequence.load(), 5000)) {
+        return true;
+    }
+    ESP_LOGW(TAG, "Wake frame failed or timed out, restoring audio");
+    return false;
+}
+
 void PowerLifecycleInit() {
     const PowerHardwareCallbacks callbacks{PrepareNetworkPowerOff, NetworkPowerRestored, PowerLifecycleResumeCellular,
-                                           SleepCancelled};
+                                           SleepCancelled, StandbyPresentation::HasWakeRequest,
+                                           StandbyPresentation::QueueWakeFrame, PowerLifecycleWaitStandbyFrame};
     power_hw_configure(&callbacks);
 }
 
@@ -259,7 +268,7 @@ void PowerLifecyclePrepareStandbyOverlay() {
     UiPrepareStandbyOverlay();
 }
 
-void PowerLifecyclePauseStandbyActivities() {
+bool PowerLifecyclePauseStandbyActivities() {
     UiPauseWallpaperDecode(true);
     BlePageTurnerSetStandby(true);
     UiPauseStandbyApplications();
@@ -268,7 +277,7 @@ void PowerLifecyclePauseStandbyActivities() {
     SdLogWriter_OnSdUnmounting();
     SdAccessQuiesce();
     UiPauseStandbyViews();
-    PowerPolicy::GetInstance().RequestReevaluate();
+    return PowerPolicy::GetInstance().RequestReevaluate();
 }
 
 void PowerLifecycleResumeStandbyStorage() {
@@ -295,12 +304,18 @@ void PowerLifecycleFinishStandbyResume() {
 }
 
 void PowerLifecycleSetStandbyResuming(bool pending) {
-    if (pending) {
-        const auto stats = EpdGetStats();
-        s_resume_sequence.store(stats.submitted);
-        s_resume_errors.store(stats.errors);
+    if (!pending) {
+        s_resuming.store(false);
+        s_resume_sequence.store(0);
+        return;
     }
-    s_resuming.store(pending);
+    // 提前提交与正常退出共用一帧，提前刷新失败时重新等待下一帧。
+    const auto stats = EpdGetStats();
+    if (!s_resume_sequence.load() || stats.last_error != ESP_OK) {
+        s_resume_sequence.store(stats.submitted + 1);
+        s_resume_errors.store(stats.errors);
+        s_resuming.store(true);
+    }
 }
 
 bool PowerLifecycleIsStandbyResuming() {
@@ -308,7 +323,7 @@ bool PowerLifecycleIsStandbyResuming() {
         return false;
     }
     const auto stats = EpdGetStats();
-    if (static_cast<int32_t>(stats.completed - s_resume_sequence.load()) > 0) {
+    if (static_cast<int32_t>(stats.completed - s_resume_sequence.load()) >= 0) {
         s_resuming.store(false);
         return false;
     }

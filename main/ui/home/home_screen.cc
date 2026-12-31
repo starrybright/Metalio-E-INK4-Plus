@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -52,28 +53,6 @@ void Home_OnAppNameDraw(lv_event_t* e) {
     lv_area_t area;
     lv_obj_get_content_coords(name, &area);
     lv_draw_label(lv_event_get_layer(e), &dsc, &area);
-}
-
-static constexpr UiAppId kBuiltinApps[] = {
-    UiAppId::Checklist, UiAppId::Assistant, UiAppId::Book, UiAppId::Wallpaper, UiAppId::Cloud, UiAppId::Settings,
-    #if !CONFIG_PRODUCT_GLOBAL
-    UiAppId::WorkBuddy,
-    #endif
-};
-
-static constexpr UiAppId kBuiltinSlashApps[] = {
-    UiAppId::Book, UiAppId::Wallpaper, UiAppId::Assistant, UiAppId::Checklist, UiAppId::Cloud, UiAppId::Settings,
-    #if !CONFIG_PRODUCT_GLOBAL
-    UiAppId::WorkBuddy,
-    #endif
-};
-
-static AppEntry BuiltinApp(UiAppId id) {
-    const auto info = UiGetAppInfo(id);
-    AppEntry entry{};
-    entry.icon_path = info.icon_path;
-    entry.builtin_id = id;
-    return entry;
 }
 
 // 根据当前主题分页，新增应用排在内置应用之后。
@@ -137,52 +116,38 @@ void Home_SetAppIcon(lv_obj_t* image, const AppEntry& entry, int edge, const cha
     lv_obj_clear_flag(image, LV_OBJ_FLAG_CLICKABLE);
 }
 
+static void AppendBuiltinApps(std::vector<AppEntry>& apps, std::initializer_list<UiAppId> ids) {
+    for (const auto id : ids) {
+        // Checklist 在 GLOBAL 還原入口（Google 清單）；WorkBuddy／Store／
+        // 電話／簡訊在 GLOBAL 未註冊，靠下方空資訊過濾。
+        // 未註冊的應用和缺少蜂窩硬體時的電話、簡訊均返回空資訊。
+        const auto info = UiGetAppInfo(id);
+        if (info.icon_path) {
+            apps.push_back({info.icon_path, nullptr, {}, {}, {}, id});
+        }
+    }
+}
+
 static void Home_RefreshInstalledApps(std::vector<AppStoreItem> items) {
     kApps.clear();
     kSlashApps.clear();
-    if (UiThemeIsReading()) {
-        for (const auto id : {UiAppId::Wallpaper, UiAppId::Assistant, UiAppId::Cloud, UiAppId::Checklist,
-                              #if !CONFIG_PRODUCT_GLOBAL
-                              UiAppId::WorkBuddy,
-                              #endif
-                              UiAppId::Files,
-                              #if !CONFIG_PRODUCT_GLOBAL
-                              UiAppId::Store,
-                              #endif
-                              }) {
-            kApps.push_back(BuiltinApp(id));
-        }
+    const bool reading = UiThemeIsReading();
+    if (reading) {
+        AppendBuiltinApps(kApps, {UiAppId::Wallpaper, UiAppId::Assistant, UiAppId::Cloud, UiAppId::Checklist,
+                                  UiAppId::WorkBuddy, UiAppId::Files, UiAppId::Store, UiAppId::Phone, UiAppId::Sms});
     } else {
-        for (const auto id : kBuiltinApps) {
-            kApps.push_back(BuiltinApp(id));
+        AppendBuiltinApps(kApps, {UiAppId::Checklist, UiAppId::Assistant, UiAppId::Book, UiAppId::Wallpaper});
+        AppendBuiltinApps(kSlashApps, {UiAppId::Book, UiAppId::Wallpaper, UiAppId::Assistant, UiAppId::Checklist});
+        for (auto* apps : {&kApps, &kSlashApps}) {
+            AppendBuiltinApps(*apps, {UiAppId::Cloud, UiAppId::Settings, UiAppId::WorkBuddy,
+                                      UiAppId::Phone, UiAppId::Sms, UiAppId::Store, UiAppId::Files});
         }
-        for (const auto id : kBuiltinSlashApps) {
-            kSlashApps.push_back(BuiltinApp(id));
-        }
-    }
-    #if BOARD_HAS_CELLULAR_VOICE && !CONFIG_PRODUCT_GLOBAL
-    for (const auto id : {UiAppId::Phone, UiAppId::Sms}) {
-        if (UiGetAppInfo(id).name != nullptr) {
-            kApps.push_back(BuiltinApp(id));
-            if (!UiThemeIsReading()) {
-                kSlashApps.push_back(BuiltinApp(id));
-            }
-        }
-    }
-    #endif
-    if (!UiThemeIsReading()) {
-        #if !CONFIG_PRODUCT_GLOBAL
-        kApps.push_back(BuiltinApp(UiAppId::Store));
-        kSlashApps.push_back(BuiltinApp(UiAppId::Store));
-        #endif
-        kApps.push_back(BuiltinApp(UiAppId::Files));
-        kSlashApps.push_back(BuiltinApp(UiAppId::Files));
     }
     s_home_installed = std::move(items);
     for (const auto& item : s_home_installed) {
         const AppEntry entry = {"A:ic_app_home_task.spng", nullptr, item.app_id, item.name, item.name_en};
         kApps.push_back(entry);
-        if (!UiThemeIsReading()) {
+        if (!reading) {
             kSlashApps.push_back(entry);
         }
     }

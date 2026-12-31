@@ -1,5 +1,7 @@
 #include <utility>
 #include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include "audio_runtime.h"
 #include "boards/common/audio/bluetooth/bluetooth_audio.h"
 #include "boards/common/board/board.h"
@@ -79,51 +81,72 @@ void AudioRuntime::RetryPendingReleases() {
     }
 }
 
-void AudioRuntime::DropLocalPlayback(bool release_hardware) {
+void AudioRuntime::DropLocalPlayback(bool keep_default) {
     if (!local_playback_owner_.exchange(nullptr)) {
         return;
     }
-    clients_.fetch_and(~static_cast<uint32_t>(AudioClient::AppPlayback), std::memory_order_acq_rel);
-    if (release_hardware) {
-        if (auto* codec = Board::GetInstance().GetAudioCodec()) {
-            codec->ReleaseHardware();
-        }
+    if (auto* codec = Board::GetInstance().GetAudioCodec()) {
+        codec->ReleaseHardware(keep_default);
     }
+    clients_.fetch_and(~static_cast<uint32_t>(AudioClient::AppPlayback), std::memory_order_acq_rel);
 }
 
-bool AudioRuntime::AcquireLocalPlayback(void* owner, bool skip_idle_check) {
+LocalPlaybackResult AudioRuntime::AcquireLocalPlayback(void* owner, bool skip_idle_check, uint32_t sample_rate,
+                                                       void* previous) {
+    // 启动硬件读取 NVS，必须在内部 RAM 栈执行。投递后等到结果写回再释放会话。
+    std::atomic<LocalPlaybackResult> result{LocalPlaybackResult::Pending};
+    auto acquire = [&] {
+        try {
+            result.store(TryAcquireLocalPlayback(owner, skip_idle_check, sample_rate, previous));
+        } catch (...) {
+            ESP_LOGE(TAG, "operation=local_acquire result=exception");
+            result.store(LocalPlaybackResult::Failed);
+        }
+    };
+    if (TaskExecutor::IsCurrent(TaskDomain::Audio)) {
+        acquire();
+    } else if (!TaskExecutor::Schedule(acquire, TaskDomain::Audio)) {
+        return LocalPlaybackResult::Busy;
+    }
+    while (result.load() == LocalPlaybackResult::Pending) vTaskDelay(pdMS_TO_TICKS(10));
+    return result.load();
+}
+
+LocalPlaybackResult AudioRuntime::TryAcquireLocalPlayback(void* owner, bool skip_idle_check, uint32_t sample_rate,
+                                                          void* previous) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    if (!owner || clients_.load() || running_.load() ||
+    const auto playback = static_cast<uint32_t>(AudioClient::AppPlayback);
+    const auto clients = clients_.load();
+    const bool replacing = previous && local_playback_owner_.load() == previous && clients == playback;
+    if (!owner || (clients && !replacing) || running_.load() ||
         (!skip_idle_check && SystemState::GetInstance().Device() != kDeviceStateIdle) ||
         !BluetoothAudio_ModeReady()) {
-        return false;
+        return LocalPlaybackResult::Busy;
     }
     auto* codec = Board::GetInstance().GetAudioCodec();
     if (!codec || codec->output_channels() != 1) {
-        return false;
+        return LocalPlaybackResult::Failed;
     }
+    // 切换和恢复外部时钟期间也计入音频占用，防止待机提前断电。
+    if (!replacing) clients_.fetch_or(playback, std::memory_order_acq_rel);
+    local_playback_owner_.store(owner);
     try {
-        codec->Start();
+        if (codec->Start(sample_rate)) return LocalPlaybackResult::Ready;
     } catch (...) {
-        codec->ReleaseHardware();
+        DropLocalPlayback();
         throw;
     }
-    if (!codec->HardwareReady()) {
-        return false;
-    }
-    clients_.fetch_or(static_cast<uint32_t>(AudioClient::AppPlayback), std::memory_order_acq_rel);
-    local_playback_owner_.store(owner);
-    return true;
+    DropLocalPlayback();
+    return LocalPlaybackResult::Failed;
 }
 
 bool AudioRuntime::AcquireLocalRecording(void* owner) {
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
     auto* codec = Board::GetInstance().GetAudioCodec();
     if (!codec || codec->input_sample_rate() != 16000 ||
         (codec->input_channels() != 1 && !(codec->input_channels() == 2 && codec->input_reference()))) {
         return false;
     }
-    return AcquireLocalPlayback(owner);
+    return AcquireLocalPlayback(owner) == LocalPlaybackResult::Ready;
 }
 
 bool AudioRuntime::ReadLocalRecording(void* owner, std::vector<int16_t>& pcm) {
@@ -158,17 +181,21 @@ bool AudioRuntime::WriteLocalPlayback(void* owner, std::vector<int16_t>& pcm) {
     return codec && codec->HardwareReady() && codec->OutputData(pcm);
 }
 
-void AudioRuntime::ReleaseLocalPlayback(void* owner) {
+void AudioRuntime::ReleaseLocalPlayback(void* owner, bool replacing) {
+    // 等待期间不持锁，允许新会话或系统音频接管。新任务启动失败时仍按原路径释放。
+    if (replacing) {
+        for (int i = 0; i < 25 && local_playback_owner_.load() == owner; ++i) vTaskDelay(pdMS_TO_TICKS(10));
+    }
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!owner || local_playback_owner_.load() != owner) {
         return;
     }
-    DropLocalPlayback(true);
+    DropLocalPlayback();
 }
 
 void AudioRuntime::EnsureStarted() {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    DropLocalPlayback(false);
+    DropLocalPlayback(true); // 系统音频可直接接管默认采样率的通道
     if (!BluetoothAudio_ModeReady()) {
         BluetoothAudio_RequestModeInit();
         return;
@@ -198,7 +225,7 @@ void AudioRuntime::EnsureStarted() {
 
 void AudioRuntime::StopIfRunning(bool force) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    DropLocalPlayback(true);
+    DropLocalPlayback();
     // 重启前必须退出音频任务并停止 I2S DMA，不能被老化占用保护跳过。
     if (!force && (clients_ & static_cast<uint32_t>(AudioClient::AgingTest))) {
         ESP_LOGW(TAG, "operation=stop result=deferred reason=aging_test");

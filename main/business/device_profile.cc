@@ -1,3 +1,4 @@
+#include <atomic>
 #include <cerrno>
 #include <cctype>
 #include <climits>
@@ -21,6 +22,8 @@
 
 #define TAG "DeviceProfile"
 
+static std::atomic<unsigned> s_reset_generation{0};
+
 static std::string Directory() {
     auto id = ApiDeviceId();
     std::erase(id, ':');
@@ -35,6 +38,7 @@ static std::string Directory() {
 
 static bool ClearOwner(const std::string& dir) {
     if (dir.empty()) {
+        ESP_LOGE(TAG, "operation=clear stage=device_id result=invalid");
         return false;
     }
     struct stat st{};
@@ -53,15 +57,20 @@ static bool ClearOwner(const std::string& dir) {
     return true;
 }
 
+unsigned DeviceProfileResetGeneration() {
+    return s_reset_generation.load();
+}
+
 bool DeviceProfileReset(bool mounted) try {
     Settings store("device_profile", true);
     const int epoch = store.GetInt("epoch");
     if (store.ReadFailed() || !store.SetInt("epoch", epoch == INT_MAX ? 1 : epoch + 1) ||
-        !store.Commit() || (mounted && !ClearOwner(Directory()))) {
+        !store.Commit()) {
         ESP_LOGE(TAG, "operation=reset result=failed");
         return false;
     }
-    return true;
+    ++s_reset_generation;
+    return !mounted || ClearOwner(Directory());
 } catch (const std::bad_alloc&) {
     ESP_LOGE(TAG, "operation=reset result=no_memory");
     return false;

@@ -127,6 +127,7 @@ static const ConfigField kFields[] = {
     CFG_INT("reader", "text_align", 1, 0, 1),
     CFG_INT("reader", "orient", 0, -1, 3),
     CFG_INT("reader", "inline_images", 1, 0, 1),
+    CFG_INT("reader", "hyphenation", 0, 0, 1),
     CFG_INT("reader", "background", 0, 0, 3),
     CFG_INT("reader", "foot_msk", kBookReaderFooterDefault, 0, 63),
     CFG_INT("reader", "foot_layout", 0, 0, 2),
@@ -370,7 +371,7 @@ static bool ValidValue(const ConfigField& field, const cJSON* value) {
         const char* text = value->valuestring;
         if (HasKey(field, "language")) {
             return !std::strcmp(text, "zh-CN") || !std::strcmp(text, "zh-TW") ||
-                   !std::strcmp(text, "en-US");
+                   !std::strcmp(text, "en-US") || !std::strcmp(text, "ru-RU");
         }
         if (HasKey(field, "tap_zones")) {
             return std::strlen(text) == 9 && std::strspn(text, "0123456789") == 9 && std::strchr(text, '2');
@@ -1205,6 +1206,11 @@ static bool SyncFile(bool reading) {
     }
     if (restoring && !StoreResetPending(s_reset_pending & ~(1u << reading))) {
         s_failure_stage = "reset_state";
+        return false;
+    }
+    if (reading && fresh && s_initialized.load() && !restoring && !s_reset_pending &&
+        !BookHomeSnapshotHydrateFromNvs(true)) {
+        s_failure_stage = "reload_recent";
         return false;
     }
     s_files[reading].generation = generation;

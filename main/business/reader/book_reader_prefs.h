@@ -320,6 +320,7 @@ int BookReaderPrefsTextDirection();
 
 /** @brief 设置并保存竖排列方向 */
 void BookReaderPrefsSetTextDirection(int direction);
+
 /** @brief 获取页内插图开关，默认开启。 */
 int BookReaderPrefsInlineImages();
 
@@ -336,6 +337,9 @@ int BookReaderPrefsBookmarkSort();
 
 /** @brief 設定並保存書籤清單排序偏好。 */
 void BookReaderPrefsSetBookmarkSort(int sort);
+
+/** @brief 设置并保存横排自动断词开关，默认关闭。 */
+void BookReaderPrefsSetHyphenation(bool enabled);
 
 /** @brief 读取晃动翻页开关，默认关闭 */
 int BookReaderPrefsShakeTurn();

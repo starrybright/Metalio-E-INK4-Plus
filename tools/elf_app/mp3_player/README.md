@@ -17,6 +17,14 @@ Music stays under `metalio/e-ink/apps/mp3_player/music/` relative to the SD card
 
 File requests use `music/<filename>`; the host resolves it to the product-root relative `apps/mp3_player/music/<filename>` for playback. Do not modify the same file through USB or another tool during playback or file operations. Uninstall does not automatically remove manually added or downloaded music.
 
+## Output sample rate
+
+The main and URL playback screens show the rates reported by the firmware in kHz. A dark button marks the selection. Each launch starts at 16 kHz. The controls are hidden on older firmware that does not report a list of rates.
+
+- Selecting a different rate restarts active playback from the beginning and reconnects URL streams. Changing the rate while paused stops playback. Press Play to start over. Track changes keep the selection.
+- Compare rates using the same MP3. The status line shows the requested rate. The host checks the clock when switching. If playback fails, check that the Bluetooth chip is in mode 1 or select 16 kHz and press Play.
+- See the [shared audio interface](../README.md#audio-playback-xz_app_cap_audio) for supported rates by format. For WAV, select the file’s sample rate.
+
 ## URL downloads
 
 Open Online, use Edit URL and Edit filename to open the system keyboard, then confirm the keyboard and press Download.
@@ -33,7 +41,7 @@ The **MP3 demo**, **Opus demo** and **WAV demo** buttons fill in a direct URL, s
 
 Open **Online → Play from URL**, enter a direct audio URL, select MP3, Opus or WAV, then press the play button displaying that format. The format is selected explicitly rather than inferred from the URL suffix. Pause/resume and Stop control the current audio. Returning to the main view keeps playback active; selecting a local file replaces URL playback. The main view displays **URL audio**, which cannot be deleted through the file controls.
 
-Streaming does not write to SD or change files in `music/`. Supported formats are MP3, Ogg-wrapped mono Opus and 16kHz mono 16-bit PCM WAV. See the [shared audio interface](../README.md#audio-playback-xz_app_cap_audio) for encoding restrictions, timeouts and lifecycle. Only direct HTTP/HTTPS audio responses are supported; web pages, redirects, live-stream protocols and authentication requiring custom headers are unsupported. Unknown duration displays `--:--`.
+Streaming does not write to SD or change files in `music/`. Supported formats are MP3, Ogg-wrapped mono Opus and mono 16-bit PCM WAV. See the [shared audio interface](../README.md#audio-playback-xz_app_cap_audio) for encoding restrictions, timeouts and lifecycle. Only direct HTTP/HTTPS audio responses are supported; web pages, redirects, live-stream protocols and authentication requiring custom headers are unsupported. Unknown duration displays `--:--`.
 
 Firmware must advertise `XZ_APP_AUDIO_URL` in `audio_get_caps`. Older firmware disables the URL playback entry while keeping local playback and downloads available. Leaving the application foreground or entering standby stops network audio; start playback again on return.
 

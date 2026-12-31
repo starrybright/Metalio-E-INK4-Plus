@@ -26,5 +26,8 @@ bool DeviceProfileSync(DeviceProfile& data, int size);
 /** @brief 确认当前绑定下已保存并显示的分项。 */
 void DeviceProfileConfirm(const DeviceProfile& data);
 
+/** @brief 获取本次开机期间的恢复出厂代次，用于作废内存缓存和在途结果。 */
+unsigned DeviceProfileResetGeneration();
+
 /** @brief 恢复出厂时作废旧资料，仅清理在场卡上的本机目录。 */
 bool DeviceProfileReset(bool mounted);

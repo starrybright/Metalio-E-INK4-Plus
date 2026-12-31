@@ -480,7 +480,7 @@ void WarnReaderWorkersBusy(const char* where) {
 }
 
 void ReleaseReaderSessionForLeave(bool preserve_voice_bridge) {
-    BookAudiobookLeaveReader();
+    BookAudiobookApplyEnabled(false);
     // 89.35：問 AI／備註覆蓋頁是 read_scr 的子物件、靜態指標為行程級全域。
     // 先關面板清靜態指標，再拆閱讀器；否則面板隨舊畫面釋放後 s_panel 懸空，
     // 重進書後問 AI 入口在防重檢查靜默返回、唯重開機可清。ClosePanel 內的
@@ -678,8 +678,9 @@ void AttachReadBodyInput(lv_obj_t* obj) {
     lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
     // 页内热区：touch_feed 按下早震；业务回调里勿再 Pulse
     HapticAttachClick(obj);
-    lv_obj_add_event_cb(obj, OnReadContentClicked, LV_EVENT_CLICKED, nullptr);
-    // P2：触控长按进选区（LVGL 抬起后仍会送 CLICKED，选区以旗标吃掉一次）
+    const auto trigger = lv_obj_check_type(obj, &lv_image_class) ? LV_EVENT_SHORT_CLICKED : LV_EVENT_CLICKED;
+    lv_obj_add_event_cb(obj, OnReadContentClicked, trigger, nullptr);
+    // P2：觸控長按進選區（LVGL 抬起後仍會送 CLICKED，選區以旗標吃掉一次）
     lv_obj_add_event_cb(obj, BookSelectionHandleLongPress, LV_EVENT_LONG_PRESSED, nullptr);
 }
 
@@ -708,10 +709,18 @@ void CancelListCoverFill() {
 // 作废正文插图后台解码；翻页 clean 前调用。
 void CancelPageImageLoad() {
     auto& st = Book_State();
+    st.reader.illustration_tap = {};
+    if (st.reader.illustration_preview) {
+        lv_obj_delete(st.reader.illustration_preview);
+    }
     st.reader.page_image_abort.store(true, std::memory_order_relaxed);
     st.reader.page_image_token.fetch_add(1);
     st.reader.page_image_pending.clear();
     st.reader.page_image_again = false;
+}
+
+bool ReaderNavigationPending() {
+    return pending || ready || (page_work_busy && !prefetching);
 }
 
 bool RequestReaderNavigation(BookNavKind kind, int value) {
@@ -721,7 +730,7 @@ bool RequestReaderNavigation(BookNavKind kind, int value) {
         return false;
     }
     const bool relative = kind == BookNavKind::kDelta || kind == BookNavKind::kChapterDelta;
-    if (relative && (pending || ready || (page_work_busy && !prefetching) ||
+    if (relative && (ReaderNavigationPending() ||
                      (st.reader.layout_busy.load() && !st.reader.session->StructurePending()) ||
                      BookFontReloadBusy() || st.reader.layout_again ||
                      st.reader.prefs_reopen_pending ||
@@ -872,7 +881,9 @@ static void PublishReaderPage(std::unique_ptr<ReaderPageResult> output) {
 }
 
 void PollReaderPageWork() {
+    #if !CONFIG_PRODUCT_GLOBAL
     BookAudiobookPoll();
+    #endif
     PollReaderAutoTurn();
     static FirmwareCacheReclaimer reclaimer(ReclaimReaderPrefetch, nullptr);
     std::lock_guard<std::recursive_mutex> cache_lock(prefetch_mutex);

@@ -5,6 +5,9 @@
 // 外置蓝牙模块的控件、设备列表与交互呈现。
 class BluetoothScreen {
 public:
+    /** @brief 获取当前蓝牙模式的本地化名称。 */
+    static const char* CurrentModeName();
+
     /** @brief 把蓝牙页控件构建进 parent */
     static void BuildInto(lv_obj_t* parent);
 

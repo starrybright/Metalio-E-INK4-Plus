@@ -26,40 +26,42 @@ static uint32_t LookupRange(const Gb18030Range* ranges, size_t count, uint32_t p
     return 0;
 }
 
-bool LooksLikeUtf8(const uint8_t* data, size_t len) {
-    if (data == nullptr || len == 0) {
-        return true;
+void AppendUtf8(std::string& text, uint32_t cp) {
+    char bytes[4];
+    const size_t size = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    for (size_t i = size - 1; i > 0; --i) {
+        bytes[i] = static_cast<char>(0x80 | (cp & 0x3F));
+        cp >>= 6;
     }
-    const size_t limit = len < 8192 ? len : 8192;
-    size_t i = 0;
-    while (i < limit) {
-        const uint8_t b = data[i];
-        if (b < 0x80u) {
-            ++i;
-            continue;
-        }
-        const size_t need = b >= 0xC2u && b <= 0xDFu   ? 2
-                            : b >= 0xE0u && b <= 0xEFu ? 3
-                            : b >= 0xF0u && b <= 0xF4u ? 4
-                                                       : 0;
-        if (need == 0) {
-            return false;
-        }
-        for (size_t k = 1; k < need && i + k < limit; ++k) {
-            if ((data[i + k] & 0xC0u) != 0x80u) {
+    constexpr uint8_t prefix[] = {0, 0xC0, 0xE0, 0xF0};
+    bytes[0] = static_cast<char>(prefix[size - 1] | cp);
+    text.append(bytes, size);
+}
+
+bool Utf8Probe::Feed(const uint8_t* data, size_t len) {
+    for (size_t i = 0; i < len; ++i) {
+        const auto b = data[i];
+        if (remaining) {
+            if (b < low || b > high) {
                 return false;
             }
+            --remaining;
+            low = 0x80;
+            high = 0xBF;
+        } else if (b >= 0x80) {
+            if (b < 0xC2 || b > 0xF4) {
+                return false;
+            }
+            remaining = b < 0xE0 ? 1 : b < 0xF0 ? 2 : 3;
+            low = b == 0xE0 ? 0xA0 : b == 0xF0 ? 0x90 : 0x80;
+            high = b == 0xED ? 0x9F : b == 0xF4 ? 0x8F : 0xBF;
         }
-        if (i + 1 < limit && ((b == 0xE0u && data[i + 1] < 0xA0u) || (b == 0xEDu && data[i + 1] >= 0xA0u) ||
-                              (b == 0xF0u && data[i + 1] < 0x90u) || (b == 0xF4u && data[i + 1] >= 0x90u))) {
-            return false;
-        }
-        if (limit - i < need) {
-            return true;
-        }
-        i += need;
     }
     return true;
+}
+
+bool LooksLikeUtf8(const uint8_t* data, size_t len) {
+    return !data || Utf8Probe{}.Feed(data, len < 8192 ? len : 8192);
 }
 
 size_t Utf8Next(const uint8_t* s, size_t len, uint32_t* cp) {

@@ -213,7 +213,6 @@ struct ScreenPinyinInput {
     void CloseDownloadDialog();
     void Query();
     void Refresh();
-    void Resize(lv_coord_t candidate_height);
     void UpdateLanguageKey();
     void SwitchLanguage();
     bool CompositionPending() const {
@@ -274,12 +273,6 @@ static lv_obj_t* PinyinButton(lv_obj_t* parent, const char* text, lv_event_cb_t 
     HapticAttachClick(button);
     lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, input);
     return button;
-}
-
-void ScreenPinyinInput::Resize(lv_coord_t candidate_height) {
-    const lv_coord_t notice_height = dictionary_notice && !lv_obj_has_flag(dictionary_notice, LV_OBJ_FLAG_HIDDEN)
-        ? 2 * UiFont()->line_height + UiSy(12) : 0;
-    lv_obj_set_height(root, ScreenPinyinInputPreferredHeight() + candidate_height + notice_height);
 }
 
 void ScreenPinyinInput::CloseDownloadDialog() {
@@ -362,7 +355,6 @@ void ScreenPinyinInput::PollDownload() {
     if (result->saved) {
         dictionary_warning = false;
         lv_obj_add_flag(dictionary_notice, LV_OBJ_FLAG_HIDDEN);
-        Resize(lv_obj_has_flag(candidates, LV_OBJ_FLAG_HIDDEN) ? 0 : lv_obj_get_height(candidates));
         ScreenShowToast(LangString_CLOUD_DOWNLOADED);
     } else if (!SdAccessIsQuiescing() && lv_obj_is_visible(root)) {
         ScreenShowToast(result->gate.IsCancelled() ? LangString_CLOUD_CANCELLED : result->error);
@@ -391,7 +383,6 @@ void ScreenPinyinInput::Refresh() {
     size_t peek = pages.back();
     if (NextCandidate(peek).empty()) {
         lv_obj_add_flag(candidates, LV_OBJ_FLAG_HIDDEN);
-        Resize(0);
         changed_after_submit = EpdGetStats().submitted;
         return;
     }
@@ -402,14 +393,12 @@ void ScreenPinyinInput::Refresh() {
     lv_coord_t row_height = font->line_height + UiSy(12);
     if (changed) {
         lv_obj_set_height(candidates, row_height + border);
-        Resize(row_height + border);
     }
     lv_obj_update_layout(root);
     const lv_coord_t budget = lv_obj_get_content_width(words);
+    // 词间距并入按钮，左右各占一半，点击空白时选中较近的词条
     const lv_coord_t gap = ScreenMeasureTextWidth(font, "  ");
-    if (lv_obj_get_style_pad_column(words, LV_PART_MAIN) != gap) {
-        lv_obj_set_style_pad_column(words, gap, 0);
-    }
+    const lv_coord_t text_budget = std::max<lv_coord_t>(1, budget - gap);
     lv_coord_t used = 0;
     size_t visible_count = 0;
     size_t cursor = pages.back();
@@ -423,15 +412,16 @@ void ScreenPinyinInput::Refresh() {
         FormatCandidate(word, text);
         const lv_font_t* item_font = font;
         lv_coord_t width = ScreenMeasureTextWidth(item_font, text);
-        if (i == 0 && width > budget) {
+        if (i == 0 && width > text_budget) {
             item_font = UiFont(UiFontRole::Caption);
             width = ScreenMeasureTextWidth(item_font, text);
         }
-        if (i > 0 && used + gap + width > budget) {
+        if (i > 0 && used + width + gap > budget) {
             cursor = start;
             break;
         }
-        width = std::max<lv_coord_t>(1, std::min(width, budget));
+        width = std::max<lv_coord_t>(1, std::min(width, text_budget));
+        const lv_coord_t button_width = width + gap;
         lv_point_t size;
         lv_text_get_size(&size, text, item_font, 0, 0, width, LV_TEXT_FLAG_NONE);
         const lv_coord_t height = size.y + UiSy(12);
@@ -439,7 +429,8 @@ void ScreenPinyinInput::Refresh() {
         auto* label = lv_obj_get_child(buttons[i], 0);
         const bool text_changed = std::strcmp(lv_label_get_text(label), text) != 0;
         changed |= text_changed || lv_obj_has_flag(buttons[i], LV_OBJ_FLAG_HIDDEN) ||
-                   lv_obj_get_style_text_font(label, LV_PART_MAIN) != item_font || lv_obj_get_width(buttons[i]) != width ||
+                   lv_obj_get_style_text_font(label, LV_PART_MAIN) != item_font ||
+                   lv_obj_get_width(buttons[i]) != button_width ||
                    lv_obj_get_height(buttons[i]) != height;
         if (lv_obj_get_style_text_font(label, LV_PART_MAIN) != item_font) {
             lv_obj_set_style_text_font(label, item_font, 0);
@@ -448,11 +439,11 @@ void ScreenPinyinInput::Refresh() {
         if (text_changed) {
             lv_label_set_text(label, text);
         }
-        lv_obj_set_size(buttons[i], width, height);
+        lv_obj_set_size(buttons[i], button_width, height);
         lv_obj_remove_flag(buttons[i], LV_OBJ_FLAG_HIDDEN);
         visible[i] = word;
         ++visible_count;
-        used += (i ? gap : 0) + width;
+        used += button_width;
     }
     for (size_t i = visible_count; i < kVisibleCandidates; ++i) {
         changed |= !lv_obj_has_flag(buttons[i], LV_OBJ_FLAG_HIDDEN);
@@ -468,7 +459,6 @@ void ScreenPinyinInput::Refresh() {
     lv_obj_set_state(previous, LV_STATE_DISABLED, disable_previous);
     lv_obj_set_state(next, LV_STATE_DISABLED, disable_next);
     lv_obj_set_height(candidates, row_height + border);
-    Resize(row_height + border);
     if (changed) {
         changed_after_submit = EpdGetStats().submitted;
     }
@@ -804,6 +794,7 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, std::fun
     }
     std::unique_ptr<lv_obj_t, decltype(&lv_obj_delete)> guard(root, &lv_obj_delete);
     state->root = root;
+    lv_obj_set_height(root, LV_SIZE_CONTENT);
     lv_obj_set_style_text_font(root, UiFont(), 0);
     lv_obj_set_style_text_color(root, UiColorForeground(), 0);
     auto* input = state.get();
@@ -818,9 +809,11 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, std::fun
     }
     input->dictionary_notice = lv_obj_create(root);
     PinyinContainer(input->dictionary_notice);
-    lv_obj_set_height(input->dictionary_notice, 2 * UiFont()->line_height + UiSy(12));
+    lv_obj_set_height(input->dictionary_notice, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_ver(input->dictionary_notice, UiSy(6), 0);
     lv_obj_set_flex_flow(input->dictionary_notice, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(input->dictionary_notice, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(input->dictionary_notice, UiSx(8), 0);
     input->dictionary_message = lv_label_create(input->dictionary_notice);
     lv_obj_set_width(input->dictionary_message, 0);
     lv_obj_set_flex_grow(input->dictionary_message, 1);
@@ -828,8 +821,9 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, std::fun
     auto* download_button = PinyinButton(input->dictionary_notice, LangString_CLOUD_DOWNLOAD, [](lv_event_t* event) {
         static_cast<ScreenPinyinInput*>(lv_event_get_user_data(event))->StartDownload();
     }, input);
-    lv_obj_set_width(download_button, UiSx(76));
-    lv_obj_set_height(download_button, UiSy(42));
+    lv_obj_set_style_min_width(download_button, UiSx(76), 0);
+    lv_obj_set_style_pad_hor(download_button, UiSx(10), 0);
+    lv_obj_set_height(download_button, std::max<int>(UiSy(42), UiFont()->line_height + 2));
     lv_obj_set_style_border_width(download_button, 1, 0);
     lv_obj_set_style_border_color(download_button, UiColorForeground(), 0);
     lv_obj_set_style_radius(download_button, UiSx(6), 0);
@@ -846,7 +840,6 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, std::fun
     lv_obj_set_style_border_color(input->candidates, UiColorForeground(), 0);
     lv_obj_set_flex_flow(input->candidates, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(input->candidates, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(input->candidates, UiSx(10), 0);
     const auto page = [](lv_event_t* event) {
         auto* input = static_cast<ScreenPinyinInput*>(lv_event_get_user_data(event));
         if (!input->ViewReady()) {
@@ -875,7 +868,7 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, std::fun
         input->Refresh();
     };
     input->previous = PinyinButton(input->candidates, "<", page, input);
-    lv_obj_set_width(input->previous, UiSx(28));
+    lv_obj_set_width(input->previous, UiSx(33));  // 与候选词热区相接，不留点击空隙
     input->words = lv_obj_create(input->candidates);
     PinyinContainer(input->words);
     lv_obj_set_width(input->words, 0);
@@ -891,7 +884,7 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, std::fun
         lv_obj_set_user_data(input->buttons[i], reinterpret_cast<void*>(i));
     }
     input->next = PinyinButton(input->candidates, ">", page, input);
-    lv_obj_set_width(input->next, UiSx(28));
+    lv_obj_set_width(input->next, UiSx(33));
     input->keyboard = ScreenKeyboardCreate(root, nullptr, [](ScreenKeyboardEvent event, const char* text, void* context) {
         static_cast<ScreenPinyinInput*>(context)->Keyboard(event, text);
     }, input, true);
@@ -978,8 +971,11 @@ bool ScreenPinyinInputBindForm(lv_obj_t* layer, lv_obj_t* textarea, lv_obj_t* fo
     return true;
 }
 
+// 上游已刪此 API（面板改 LV_SIZE_CONTENT），但我方注音呼叫端
+// （備註編輯／整頁問 AI／人員設定）仍以此預留遮罩高度，保留定義。
+// 高度核對：卡片上下留白 UiSy(8)/UiSy(12)＋鍵盤本體，zh-TW 為 tall
+// 鍵盤（模式切換不改變面板高度），其餘為一般鍵盤，與收起候選欄時一致。
 lv_coord_t ScreenPinyinInputPreferredHeight() {
-    // zh-TW 預設注音且模式切換不改變面板高度，避免書架遮罩區與鍵盤錯位。
     if (LangIsTraditional()) {
         return ScreenKeyboardTallPreferredHeight() + UiSy(8) + UiSy(12);
     }

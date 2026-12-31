@@ -3,6 +3,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
 #include <utility>
 #include <esp_app_desc.h>
@@ -73,7 +74,7 @@ static void AsyncApplyCheckResult(void* p) try {
     }
 
     if (msg->result.status != FirmwareCheckStatus::Available) {
-        SetStatusTip(msg->result.status != FirmwareCheckStatus::Current ? LangString_OTA_CHECK_FAILED
+        SetStatusTip(msg->result.status != FirmwareCheckStatus::Current ? LangString_OTA_CHECK_FAILED_STATUS
                                                                         : LangString_OTA_ALREADY_LATEST);
         s_check_busy.store(false, std::memory_order_release);
         return;
@@ -108,13 +109,13 @@ static void AsyncApplyCheckResult(void* p) try {
 
     s_about_prompt = shown;
     if (!shown) {
-        SetStatusTip(LangString_OTA_CHECK_FAILED);
+        SetStatusTip(LangString_OTA_CHECK_FAILED_STATUS);
         s_check_busy.store(false, std::memory_order_release);
     }
 } catch (const std::bad_alloc&) {
     s_check_busy.store(false, std::memory_order_release);
     ESP_LOGE(TAG, "operation=present_firmware_check result=no_memory");
-    SetStatusTip(LangString_OTA_CHECK_FAILED);
+    SetStatusTip(LangString_OTA_CHECK_FAILED_STATUS);
 }
 
 static void PostCheckResult(uint32_t gen, FirmwareCheckResult result) {
@@ -126,7 +127,7 @@ static void PostCheckResult(uint32_t gen, FirmwareCheckResult result) {
             posted = msg != nullptr && lv_async_call(AsyncApplyCheckResult, msg) == LV_RESULT_OK;
             if (!posted) {
                 s_check_busy.store(false, std::memory_order_release);
-                SetStatusTip(LangString_OTA_CHECK_FAILED);
+                SetStatusTip(LangString_OTA_CHECK_FAILED_STATUS);
                 ESP_LOGE(TAG, "operation=present_firmware_check result=dispatch_failed");
             }
         }
@@ -160,7 +161,7 @@ static void OnFirmwareRowClicked(lv_event_t* e) {
                        gen == s_check_gen.load(std::memory_order_acquire);
             },
             [gen](FirmwareCheckResult result) { PostCheckResult(gen, std::move(result)); })) {
-        SetStatusTip(LangString_OTA_CHECK_FAILED);
+        SetStatusTip(LangString_OTA_CHECK_FAILED_STATUS);
         s_check_busy.store(false, std::memory_order_release);
     }
 }
@@ -188,20 +189,16 @@ struct SettingsProfileView {
     lv_obj_t* image = nullptr;
     lv_obj_t* name = nullptr;
     std::shared_ptr<DeviceProfile> data;
-    unsigned mount = 0;
     int size = 0;
     bool sync = false;
 };
 
-// 仅在设置页内复用同一张卡的资料，按用户信息页尺寸解码，首页缩小显示。
+// 仅缓存显示内容，按用户信息页尺寸解码，首页缩小显示。
 static std::string s_cached_name;
-static unsigned s_cached_mount = 0;
 static RasterImage s_cached_photo;
-
-void SettingsClearDeviceProfile() {
-    s_cached_name.clear();
-    s_cached_photo = {};
-}
+static std::optional<unsigned> s_cached_mount;
+static unsigned s_cached_reset = 0;
+static bool s_profile_loaded = false;
 
 static UiPageLifecycle s_profile_page;
 static SettingsProfileView* s_profile = nullptr;
@@ -209,6 +206,7 @@ static SettingsProfileView* s_profile = nullptr;
 struct SettingsProfileJob : ScreenUiCompletion {
     std::shared_ptr<DeviceProfile> data;
     uint32_t generation = 0;
+    unsigned reset = 0;
     bool success = false;
 };
 
@@ -241,6 +239,7 @@ static void ShowCachedProfile(SettingsProfileView& view) {
     RasterImage photo;
     if (!s_cached_photo.empty() && !ScaleRasterToFit(s_cached_photo, view.size, view.size, photo)) {
         ESP_LOGW(TAG, "operation=profile stage=scale result=failed");
+        SetProfilePhoto(view, {});
         return;
     }
     if (photo.width != view.photo.width || photo.pixels != view.photo.pixels) {
@@ -250,14 +249,20 @@ static void ShowCachedProfile(SettingsProfileView& view) {
 
 static void ApplyProfile(ScreenUiCompletion* completion) {
     std::unique_ptr<SettingsProfileJob> job(static_cast<SettingsProfileJob*>(completion));
+    auto& data = *job->data;
+    if (data.mount != s_cached_mount || data.mount != SdAccessMountGeneration() ||
+        job->reset != DeviceProfileResetGeneration() ||
+        (!job->success && !data.owner_changed)) {
+        return;
+    }
     if (!s_profile_page.IsCurrent(job->generation)) {
+        // 离页后同步可能已写卡，当前页面自行重读，不接收旧页面的回调数据。
+        if (data.owner_changed || data.ack_picture || data.ack_profile) {
+            s_cached_mount.reset();
+        }
         return;
     }
     auto& view = *s_profile;
-    auto& data = *job->data;
-    if (data.mount != SdAccessMountGeneration() || (!job->success && !data.owner_changed)) {
-        return;
-    }
     if (!job->success) {
         data.nickname.clear();
         data.has_avatar = false;
@@ -266,12 +271,13 @@ static void ApplyProfile(ScreenUiCompletion* completion) {
     if (!data.avatar.empty() || !data.has_avatar) {
         s_cached_photo = std::move(data.avatar);
     }
-    s_cached_mount = data.mount;
     s_cached_name = data.nickname;
+    s_profile_loaded = true;
     ShowCachedProfile(view);
     if (view.sync) {
         view.data = std::move(job->data);
-    } else if (job->success && (data.ack_picture || data.ack_profile)) {
+    } else if (job->success && (data.ack_picture || data.ack_profile) &&
+               (!data.has_avatar || !view.photo.empty())) {
         if (data.ack_picture) {
             lv_obj_invalidate(view.image);
         }
@@ -287,6 +293,7 @@ static void LoadProfile(bool sync) try {
     auto job = std::make_unique<SettingsProfileJob>();
     job->data = sync ? std::move(s_profile->data) : std::make_shared<DeviceProfile>();
     job->generation = s_profile_page.Generation();
+    job->reset = s_cached_reset;
     job->apply = ApplyProfile;
     if (TaskExecutor::Schedule([work = job.get(), size = UiSx(76) - 2 * UiSx(1), sync] {
             try {
@@ -310,17 +317,31 @@ static void LoadProfile(bool sync) try {
     ESP_LOGE(TAG, "operation=profile stage=schedule result=no_memory");
 }
 
-static void PollProfile() {
+static void RefreshProfile(bool entering) {
     auto& view = *s_profile;
-    if (view.mount != SdAccessMountGeneration()) {
-        view.mount = SdAccessMountGeneration();
+    const auto mount = SdAccessMountGeneration();
+    const auto reset = DeviceProfileResetGeneration();
+    if (s_cached_mount != mount || s_cached_reset != reset) {
+        s_cached_mount = mount;
+        s_cached_reset = reset;
+        s_profile_loaded = false;
+        s_cached_name.clear();
+        s_cached_photo = {};
         s_profile_page.CancelDetails();
-        SettingsClearDeviceProfile();
         view.data.reset();
-        lv_label_set_text(view.name, BOARD_NAME);
-        SetProfilePhoto(view, {});
+    } else if (!entering) {
+        return;
+    }
+    ShowCachedProfile(view);
+    // 用户信息页还需从卡上读取绑定标识和版本，用于联网同步。
+    if (!s_profile_loaded || view.sync) {
         LoadProfile(false);
     }
+}
+
+static void PollProfile() {
+    RefreshProfile(false);
+    auto& view = *s_profile;
     if (view.sync && view.data && Board::GetInstance().IsNetworkReady()) {
         view.sync = false;
         LoadProfile(true);
@@ -357,28 +378,18 @@ void SettingsCreateDeviceProfile(lv_obj_t* parent, lv_obj_t* name, int size, boo
         delete static_cast<SettingsProfileView*>(lv_event_get_user_data(event));
     }, LV_EVENT_DELETE, view.get());
     s_profile = view.release();
-    #if !CONFIG_PRODUCT_GLOBAL
     s_profile->image = image;
     s_profile->name = name;
     s_profile->sync = sync;
     s_profile->size = size - 2 * UiSx(1);
-    s_profile->mount = SdAccessMountGeneration();
     s_profile_page.Bind(frame, {PollProfile, nullptr, nullptr, 300}, true);
-    if (s_cached_mount == s_profile->mount) {
-        ShowCachedProfile(*s_profile);
-    } else {
-        SettingsClearDeviceProfile();
-    }
-    LoadProfile(false);
-    #else
-    (void)name;
-    (void)sync;
-    #endif
+    RefreshProfile(true);
 }
 
 static void BuildHardwareInfo(lv_obj_t* page, const esp_app_desc_t* app) {
     auto* section = SettingsCreateSection(page, LangString_SETTINGS_HARDWARE_INFO);
     auto* list = SettingsCreateListGroup(section);
+    SettingsCreateListRow(list, LangString_SETTINGS_ABOUT_DEVICE_MODEL, BOARD_NAME);
     esp_chip_info_t chip = {};
     esp_chip_info(&chip);
     const char* model = LangString_COMMON_UNKNOWN;

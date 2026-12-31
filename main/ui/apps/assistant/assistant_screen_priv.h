@@ -28,6 +28,7 @@ constexpr uint32_t kTouchPttLongPressMs =
 // 源值对齐 397 assistant_screen；经 UiSx/UiSy 同比例到 470
 constexpr lv_coord_t kContentPadX = UiSx(8);
 constexpr lv_coord_t kContentPadY = UiSy(8);
+constexpr lv_coord_t kTextMinInset = UiSx(16);  // 正文左右最小留白
 constexpr lv_coord_t kFooterH = UiSy(64);
 constexpr lv_coord_t kPageIndicatorH = UiSy(28);
 constexpr lv_coord_t kFooterInset = UiSx(12);
@@ -36,8 +37,6 @@ constexpr lv_coord_t kBlockGap = UiSy(8);  // 与 a2ui Column 默认 pad_row 一
 constexpr lv_coord_t kDefaultImgW = UiSx(440);
 constexpr lv_coord_t kDefaultImgH = UiSy(280);
 constexpr lv_coord_t kDefaultSpacerH = UiSy(16);
-constexpr lv_coord_t kDefaultImgMinH = UiSy(40);
-constexpr lv_coord_t kCardPad = UiSy(12);
 constexpr lv_coord_t kButtonH = UiSy(56);
 constexpr lv_coord_t kBadgeExtra = UiSy(8);
 constexpr lv_coord_t kProgressExtra = UiSy(6);
@@ -112,6 +111,8 @@ using SpirVec = std::vector<T, Assistant_SpirAlloc<T>>;
 struct SpanRun {
     SpirString text;
     bool bold = false;
+    bool line_end = false;  // 已分页正文的行末片段
+    bool justify = false;   // 容量折行，允许拉伸
 };
 
 enum class FlowKind : uint8_t {
@@ -240,9 +241,6 @@ lv_coord_t Assistant_FontLineHeight(const lv_font_t* font);
 
 /** @brief 单码点字形宽度 */
 lv_coord_t Assistant_GlyphWidth(const lv_font_t* font, uint32_t cp);
-
-/** @brief 按 variant 名返回字距 */
-lv_coord_t Assistant_VariantLetterSpace(const char* variant);
 
 /** @brief 按粗体标志选择 UI 字体 */
 const lv_font_t* Assistant_FontFor(bool bold);

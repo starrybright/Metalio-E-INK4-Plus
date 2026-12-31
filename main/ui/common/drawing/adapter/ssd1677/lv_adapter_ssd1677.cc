@@ -1294,7 +1294,10 @@ static void UpdateDisplayBufferShape(lv_event_t* event) {
     lv_ll_clear(&display->sync_areas);
 }
 static void OnLvglRefrStart(lv_event_t* e) {
-    ++s_submitted;
+    // 待机冻结期间的 flush 会被丢弃，不能计为唤醒后提交的首帧。
+    if (!s_refresh_ctx || !s_refresh_ctx->standby_frozen) {
+        ++s_submitted;
+    }
     // Gray AA rebuilds its entire mask each frame. Keep full rendering there
     // until that mask can preserve unchanged glyphs across dirty rectangles.
     static bool gray_full_mode = false;

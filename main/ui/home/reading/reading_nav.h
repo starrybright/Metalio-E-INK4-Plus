@@ -7,6 +7,8 @@
 constexpr lv_coord_t kReadingNavigationHeight = UiSy(76); // 底部导航及上下留白
 
 constexpr lv_coord_t kReadingPagerHeight = UiSy(40); // 页码和翻页按钮共用的行高
+constexpr lv_coord_t kReadingPagerSideWidth = UiSx(54); // 单行翻页栏每侧两个按钮的总宽度
+constexpr lv_coord_t kReadingPagerInset = kReadingPagerSideWidth + UiSx(11); // 单行操作和页码与翻页键间留白
 constexpr lv_coord_t kReadingListFooterHeight = kScreenListFooterH + kScreenListGap + kReadingPagerHeight;
 
 enum class ReadingTab {
@@ -19,7 +21,7 @@ enum class ReadingTab {
 /** @brief 创建阅读主题底部导航，页面布局自行预留底栏高度。 */
 void ReadingCreateNavigation(lv_obj_t* screen, ReadingTab selected);
 
-/** @brief 将页码居中放在翻页箭头之间，在上方预留独立的多选操作栏。 */
+/** @brief 将页码居中放在翻页箭头之间，传入 actions 时在上方预留独立操作栏。 */
 void ReadingSetupPager(lv_obj_t* label, lv_obj_t* actions, lv_event_cb_t on_page);
 
 /** @brief 根据当前页下标和已知页数刷新页码及四个翻页按钮。 */

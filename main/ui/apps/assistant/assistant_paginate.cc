@@ -1,10 +1,17 @@
 // assistant_paginate.cc — split from assistant_screen.cc
+#include <algorithm>
 #include <string_view>
 #include <esp_log.h>
 #include "ui/apps/assistant/assistant_paginate.h"
 #include "ui/apps/assistant/assistant_screen_priv.h"
+#include "business/conversation/chat_cloud.h"
 #include "business/reader/text_encoding.h"
+#include "business/reader/text_spacing.h"
+#include "ui/common/drawing/a2ui/a2ui.h"
 #include "ui/common/drawing/a2ui/a2ui_math.h"
+#include "ui/common/drawing/ui_layout.h"
+
+static constexpr int kCardInset = A2UI_CARD_PADDING + A2UI_CARD_BORDER;
 
 static lv_coord_t ViewportWidth() {
     const auto width = Assistant_State().layout.viewport_w;
@@ -59,87 +66,178 @@ static bool HasPageContent(const FlowList& page) {
     return false;
 }
 
+struct AssistantTextLine {
+    size_t begin;
+    size_t end;
+    bool hyphen;
+    bool justify;
+};
+
 struct AssistantPaginateYunxinPaginationCache {
     bool valid = false;
     size_t flow_index = 0;
     const lv_font_t* font = nullptr;
     lv_coord_t width = 0, height = 0, letter_space = 0, line_height = 0;
     ChatString text;
-    ChatVector<std::pair<size_t, size_t>> ranges;
+    ChatVector<AssistantTextLine> ranges;
     size_t page = 0, page_first_line = 0, page_flow_begin = 0;
     lv_coord_t page_text_y = 0;
     FlowList page_prefix;
 } yunxin_cache;
 
-static ChatVector<std::pair<size_t, size_t>> LineRanges(const ChatString& full, const ChatVector<ChatString>& lines,
-                                                        size_t offset = 0) {
-    ChatVector<std::pair<size_t, size_t>> ranges;
-    ranges.reserve(lines.size());
-    size_t scan = offset;
-    for (const auto& line : lines) {
-        const size_t begin = scan;
-        scan += line.size();
-        ranges.push_back({begin, scan});
-        if (scan < full.size() && full[scan] == '\n') {
-            ++scan;
-        }
-    }
-    return ranges;
-}
-
-// 按视口宽把 UTF-8 文本折成物理行（含 letter_space）。
-void WrapTextToLines(std::string_view text, const lv_font_t* font, lv_coord_t letter_space, lv_coord_t viewport_w,
-                     ChatVector<ChatString>& lines) {
-    lines.clear();
-    ChatString line;
-    lv_coord_t line_w = 0;
-    const uint8_t* data = reinterpret_cast<const uint8_t*>(text.data());
-    size_t i = 0;
-    while (i < text.size()) {
-        if (text[i] == '\n') {
-            lines.push_back(std::move(line));
-            line.clear();
-            line_w = 0;
-            ++i;
-            continue;
-        }
-        uint32_t cp = 0;
-        const size_t n = Utf8Next(data + i, text.size() - i, &cp);
-        if (n == 0) {
+static void TrimTrailingLines(std::string_view text, ChatVector<AssistantTextLine>& lines) {
+    while (!lines.empty()) {
+        const auto& line = lines.back();
+        if (HasVisibleText(text.substr(line.begin, line.end - line.begin))) {
             break;
         }
-        const lv_coord_t cw = Assistant_GlyphWidth(font, cp) + (line.empty() ? 0 : letter_space);
-        if (!line.empty() && line_w + cw > viewport_w) {
-            lines.push_back(std::move(line));
-            line.clear();
-            line_w = 0;
-        }
-        if (line.empty()) {
-            line_w = Assistant_GlyphWidth(font, cp);
-        } else {
-            line_w += cw;
-        }
-        line.append(text.data() + i, n);
-        i += n;
-    }
-    if (!line.empty() || lines.empty()) {
-        lines.push_back(std::move(line));
-    }
-    // 保留正文内部空行，但末尾空白不应独占续页。
-    while (!lines.empty() && !HasVisibleText(lines.back())) {
         lines.pop_back();
     }
 }
 
-ChatString JoinLines(const ChatVector<ChatString>& lines, size_t begin, size_t end) {
-    ChatString out;
-    for (size_t i = begin; i < end && i < lines.size(); ++i) {
-        if (i > begin) {
-            out.push_back('\n');
+// 云信增量缓存保留原文偏移，仅重算旧末行及其后的内容。
+static void WrapPlainText(std::string_view text, const lv_font_t* font, int gap, int available,
+                          ChatVector<AssistantTextLine>& lines, size_t begin = 0) {
+    int width = 0;
+    for (size_t i = begin; i < text.size();) {
+        if (text[i] == '\n') {
+            lines.push_back({begin, i, false, false});
+            ++i;
+            begin = i;
+            width = 0;
+            continue;
         }
-        out += lines[i];
+        uint32_t cp = 0;
+        const auto n = Utf8Next(reinterpret_cast<const uint8_t*>(text.data()) + i, text.size() - i, &cp);
+        const int advance = Assistant_GlyphWidth(font, cp);
+        if (i > begin && width + gap + advance > available) {
+            lines.push_back({begin, i, false, false});
+            begin = i;
+            width = 0;
+        }
+        width += advance + (i > begin ? gap : 0);
+        i += n;
     }
-    return out;
+    if (begin < text.size()) {
+        lines.push_back({begin, text.size(), false, false});
+    }
+    TrimTrailingLines(text, lines);
+}
+
+// 用源字节偏移匹配字体，分页与绘制均按每个片段的实际字形测量。
+struct AssistantSpanCursor {
+    const FlowItem& item;
+    size_t span = 0;
+    size_t end = 0;
+
+    bool BoldAt(size_t offset) {
+        if (item.kind == FlowKind::Text) {
+            return item.bold;
+        }
+        while (offset >= end && span < item.spans.size()) {
+            end += item.spans[span].text.size();
+            ++span;
+        }
+        return span && item.spans[span - 1].bold;
+    }
+};
+
+static ChatVector<AssistantTextLine> BreakTextLines(const FlowItem& item, std::string_view text, int available) {
+    ChatVector<AssistantTextLine> lines;
+    const int gap = a2ui_variant_letter_space(item.variant.c_str());
+    AssistantSpanCursor fonts{item};
+    size_t begin = 0;
+    size_t english_end = 0;
+    while (begin < text.size()) {
+        VerticalBreakState breaks;
+        TextSpacingState spacing;
+        int width = 0;
+        size_t split = 0;
+        size_t word_end = begin;
+        size_t i = begin;
+        auto cursor = fonts;
+        for (; i < text.size() && text[i] != '\n';) {
+            if (split && i == split) {
+                break;
+            }
+            uint32_t cp = 0;
+            const size_t n = Utf8Next(reinterpret_cast<const uint8_t*>(text.data()) + i, text.size() - i, &cp);
+            const auto* font = Assistant_FontFor(cursor.BoldAt(i));
+            if (i >= word_end && ReaderEnglishLetter(cp)) {
+                // 超长单词跨行时沿用词尾，避免每行重新扫描剩余正文。
+                if (i >= english_end) {
+                    english_end = i + 1;
+                    while (english_end < text.size()) {
+                        const char c = text[english_end];
+                        if (!ReaderEnglishLetter(c) && !(c == '\'' && english_end + 1 < text.size() &&
+                                                        ReaderEnglishLetter(text[english_end + 1]))) {
+                            break;
+                        }
+                        ++english_end;
+                    }
+                }
+                word_end = english_end;
+                auto word = cursor;
+                size_t at = i;
+                const auto plan = ReaderPlanEnglishBreak(
+                    text.substr(i, word_end - i), available - width, word_end - i + 1, i == begin,
+                    [&](uint32_t c) {
+                        if (c == '-') {
+                            return Assistant_GlyphWidth(font, c) + gap;
+                        }
+                        return Assistant_GlyphWidth(Assistant_FontFor(word.BoldAt(at++)), c) + gap;
+                    }, true);
+                if (plan.move_word && VerticalCanBreak(breaks.previous, cp)) {
+                    break;
+                }
+                split = plan.hyphen ? i + plan.prefix : 0;
+            }
+            lv_font_glyph_dsc_t glyph{};
+            const bool known = lv_font_get_glyph_dsc(font, &glyph, cp, 0);
+            ObserveTextGlyph(spacing, font, cp, glyph, known, gap);
+            width += TextAdvanceWithGap(TextGlyphAdvance(glyph), gap);
+            breaks.Observe(cp, i, i, true);
+            if (i > begin && width > available && !CanFitTrailingPunctuation(cp, width, available, spacing)) {
+                if (breaks.valid) {
+                    i = breaks.text_size;
+                }
+                break;
+            }
+            i += n;
+        }
+        size_t end = i;
+        while (end > begin && text[end - 1] == ' ') {
+            --end;
+        }
+        while (i < text.size() && text[i] == ' ') {
+            ++i;
+        }
+        const bool paragraph = i == text.size() || text[i] == '\n';
+        lines.push_back({begin, end, split != 0 && end == split, !paragraph});
+        begin = i + (i < text.size() && text[i] == '\n' ? 1 : 0);
+        fonts.BoldAt(begin);
+    }
+    TrimTrailingLines(text, lines);
+    return lines;
+}
+
+static void AppendTextLine(SpirVec<SpanRun>& out, AssistantSpanCursor& cursor, std::string_view text,
+                           const AssistantTextLine& line) {
+    size_t pos = line.begin;
+    do {
+        const bool bold = cursor.BoldAt(pos);
+        const size_t end = cursor.item.kind == FlowKind::Text ? line.end : std::min(line.end, cursor.end);
+        auto& run = out.emplace_back();
+        run.bold = bold;
+        run.text.assign(text.data() + pos, end - pos);
+        pos = end;
+    } while (pos < line.end);
+    auto& tail = out.back();
+    if (line.hyphen) {
+        tail.text.push_back('-');
+    }
+    tail.line_end = true;
+    tail.justify = line.justify;
 }
 
 // 按字节范围切片 RichText spans（UTF-8 字节偏移）。
@@ -174,29 +272,13 @@ ChatString SpansConcat(const SpirVec<SpanRun>& spans) {
     return s;
 }
 
-lv_coord_t EstimateItemHeight(const FlowItem& item, lv_coord_t viewport_w, lv_coord_t viewport_h) {
+static lv_coord_t EstimateItemHeight(const FlowItem& item, lv_coord_t viewport_w, lv_coord_t viewport_h) {
     const lv_coord_t line_h = Assistant_FontLineHeight(Assistant_UiFont());
     switch (item.kind) {
-        case FlowKind::MsgGap:
-            return kBlockGap;
         case FlowKind::Divider:
             return kDividerH;
         case FlowKind::Spacer:
             return item.spacer_h > 0 ? item.spacer_h : kDefaultSpacerH;
-        case FlowKind::CardBegin:
-            return kCardPad;  // pad_top 近似；真正高度在子项累计
-        case FlowKind::CardEnd:
-            return kCardPad;
-        case FlowKind::Image: {
-            lv_coord_t h = item.img_h > 0 ? item.img_h : kDefaultImgH;
-            if (h > viewport_h) {
-                h = viewport_h;
-            }
-            if (h < kDefaultImgMinH) {
-                h = kDefaultImgMinH;
-            }
-            return h;
-        }
         case FlowKind::Button:
             return kButtonH;
         case FlowKind::Badge:
@@ -219,19 +301,13 @@ lv_coord_t EstimateItemHeight(const FlowItem& item, lv_coord_t viewport_w, lv_co
             }
             return h;
         }
-        case FlowKind::Text: {
-            ChatVector<ChatString> lines;
-            WrapTextToLines(item.text, Assistant_FontFor(item.bold), Assistant_VariantLetterSpace(item.variant.c_str()),
-                            viewport_w, lines);
-            return static_cast<lv_coord_t>(lines.size()) * line_h;
-        }
-        case FlowKind::RichText: {
-            ChatVector<ChatString> lines;
-            // 折行宽度按 regular 估算（bold 略宽，偏保守多留一行）
-            WrapTextToLines(SpansConcat(item.spans), Assistant_UiFont(),
-                            Assistant_VariantLetterSpace(item.variant.c_str()), viewport_w, lines);
-            return static_cast<lv_coord_t>(lines.size()) * line_h;
-        }
+        case FlowKind::MsgGap:
+        case FlowKind::Image:
+        case FlowKind::CardBegin:
+        case FlowKind::CardEnd:
+        case FlowKind::Text:
+        case FlowKind::RichText:
+            return 0;  // 由 AppendOneFlowItem 单独处理
         case FlowKind::Math: {
             int32_t h = a2ui_math_measure_height(item.text.c_str(), item.math_display, viewport_w);
             if (h < line_h) {
@@ -255,7 +331,7 @@ void ReopenCards(FlowList& cur, int card_depth, lv_coord_t& y) {
         FlowItem begin;
         begin.kind = FlowKind::CardBegin;
         cur.push_back(std::move(begin));
-        y += kCardPad;
+        y += kCardInset;
     }
 }
 
@@ -302,24 +378,25 @@ int CardDepthBefore(size_t fi) {
 }
 
 // 把可折行文本块按行装进页面，保证不半行截断。first_page_out：本项首次入页的页码。
-void PaginateTextLike(const FlowItem& item, FlowList& cur, lv_coord_t& y, lv_coord_t viewport_w, lv_coord_t viewport_h,
-                      int card_depth, int* first_page_out) {
+static void PaginateTextLike(const FlowItem& item, FlowList& cur, lv_coord_t& y, lv_coord_t viewport_w,
+                             lv_coord_t viewport_h, int card_depth, int* first_page_out) {
     const lv_coord_t line_h = Assistant_FontLineHeight(Assistant_UiFont());
-    ChatVector<ChatString> lines;
-    ChatString full;
-    if (item.kind == FlowKind::RichText) {
-        full = SpansConcat(item.spans);
-        WrapTextToLines(full, Assistant_UiFont(), Assistant_VariantLetterSpace(item.variant.c_str()), viewport_w,
-                        lines);
+    // 云信语音缓存按原文前缀增量更新，保留既有的逐字折行。
+    const bool use_reader = item.wrap && !ChatCloudIsYunxin();
+    const bool rich = item.kind == FlowKind::RichText;
+    ChatString full = rich ? SpansConcat(item.spans) : ChatString{};
+    const std::string_view text = rich ? std::string_view(full) : std::string_view(item.text);
+    ChatVector<AssistantTextLine> rows;
+    if (use_reader) {
+        const int available = std::max<int>(1, viewport_w - 2 * card_depth * kCardInset);
+        rows = BreakTextLines(item, text, available);
     } else {
-        full.assign(item.text.data(), item.text.size());
-        WrapTextToLines(item.text, Assistant_FontFor(item.bold), Assistant_VariantLetterSpace(item.variant.c_str()),
-                        viewport_w, lines);
+        WrapPlainText(text, Assistant_FontFor(!rich && item.bold), a2ui_variant_letter_space(item.variant.c_str()),
+                      viewport_w, rows);
     }
-
-    const auto ranges = LineRanges(full, lines);
-
-    const bool cache_yunxin = card_depth == 0 && item.kind == FlowKind::RichText && item.spans.size() == 2 &&
+    const size_t count = rows.size();
+    AssistantSpanCursor cursor{item};
+    const bool cache_yunxin = !use_reader && card_depth == 0 && rich && item.spans.size() == 2 &&
                               item.spans[0].text == "AI：" &&
                               item.spans[1].text == Assistant_State().stream.yunxin_formatter.Text().c_str() &&
                               !Assistant_State().stream.yunxin_text.empty() &&
@@ -330,13 +407,13 @@ void PaginateTextLike(const FlowItem& item, FlowList& cur, lv_coord_t& y, lv_coo
         yunxin_cache.font = Assistant_UiFont();
         yunxin_cache.width = viewport_w;
         yunxin_cache.height = viewport_h;
-        yunxin_cache.letter_space = Assistant_VariantLetterSpace(item.variant.c_str());
+        yunxin_cache.letter_space = a2ui_variant_letter_space(item.variant.c_str());
         yunxin_cache.line_height = line_h;
-        yunxin_cache.text = full;
-        yunxin_cache.ranges = ranges;
+        yunxin_cache.text = std::move(full);
+        yunxin_cache.ranges = rows;
     }
     size_t i = 0;
-    while (i < lines.size()) {
+    while (i < count) {
         if (y + line_h > viewport_h && !cur.empty()) {
             PushPage(cur, card_depth, y);
         }
@@ -352,7 +429,7 @@ void PaginateTextLike(const FlowItem& item, FlowList& cur, lv_coord_t& y, lv_coo
         }
         size_t take = 0;
         lv_coord_t used = 0;
-        while (i + take < lines.size()) {
+        while (i + take < count) {
             if (y + used + line_h > viewport_h) {
                 break;
             }
@@ -364,15 +441,24 @@ void PaginateTextLike(const FlowItem& item, FlowList& cur, lv_coord_t& y, lv_coo
             used = line_h;
         }
 
-        FlowItem slice = item;
-        if (item.kind == FlowKind::RichText) {
-            const size_t b0 = ranges[i].first;
-            const size_t b1 = ranges[i + take - 1].second;
-            slice.spans = SliceSpans(item.spans, b0, b1);
-            slice.text.clear();
+        FlowItem slice;
+        slice.kind = use_reader ? FlowKind::RichText : item.kind;
+        slice.variant = item.variant;
+        slice.bold = item.bold;
+        slice.wrap = item.wrap;
+        if (use_reader) {
+            for (size_t j = i; j < i + take; ++j) {
+                AppendTextLine(slice.spans, cursor, text, rows[j]);
+            }
+        } else if (rich) {
+            slice.spans = SliceSpans(item.spans, rows[i].begin, rows[i + take - 1].end);
         } else {
-            const ChatString joined = JoinLines(lines, i, i + take);
-            slice.text.assign(joined.data(), joined.size());
+            for (size_t j = i; j < i + take; ++j) {
+                if (j != i) {
+                    slice.text.push_back('\n');
+                }
+                slice.text.append(text.data() + rows[j].begin, rows[j].end - rows[j].begin);
+            }
         }
         cur.push_back(std::move(slice));
         NotePageContent(Assistant_State().layout.building_flow_fi);
@@ -381,7 +467,7 @@ void PaginateTextLike(const FlowItem& item, FlowList& cur, lv_coord_t& y, lv_coo
         }
         y += used;
         i += take;
-        if (i < lines.size()) {
+        if (i < count) {
             PushPage(cur, card_depth, y);
         }
     }
@@ -411,11 +497,11 @@ void AppendOneFlowItem(size_t fi, FlowList& cur, lv_coord_t& y, int& card_depth,
         return;
     }
     if (item.kind == FlowKind::CardBegin) {
-        EnsureRoom(cur, y, card_depth, vh, kCardPad + Assistant_FontLineHeight(Assistant_UiFont()));
+        EnsureRoom(cur, y, card_depth, vh, kCardInset + Assistant_FontLineHeight(Assistant_UiFont()));
         MarkFlowFirstPage(fi);
         cur.push_back(item);
         ++card_depth;
-        y += kCardPad;
+        y += kCardInset;
         return;
     }
     if (item.kind == FlowKind::CardEnd) {
@@ -424,7 +510,7 @@ void AppendOneFlowItem(size_t fi, FlowList& cur, lv_coord_t& y, int& card_depth,
         if (card_depth > 0) {
             --card_depth;
         }
-        y += kCardPad;
+        y += kCardInset;
         return;
     }
     if (IsTextLike(item.kind)) {
@@ -435,6 +521,22 @@ void AppendOneFlowItem(size_t fi, FlowList& cur, lv_coord_t& y, int& card_depth,
         return;
     }
 
+    if (item.kind == FlowKind::Image) {
+        // 只修改分页副本，重新排版仍以消息声明的原始尺寸为准。
+        const int inset = card_depth * kCardInset;
+        const UiSize source{item.img_w > 0 ? item.img_w : kDefaultImgW, item.img_h > 0 ? item.img_h : kDefaultImgH};
+        const UiSize available{std::max<int>(1, vw - 2 * inset), std::max<int>(1, vh - 2 * inset)};
+        const UiSize box = UiLayoutFitImage(available, source, false);
+        const int height = item.text.empty() ? box.height
+                                             : std::max<int>(box.height, Assistant_FontLineHeight(Assistant_UiFont()));
+        EnsureRoom(cur, y, card_depth, vh - inset, height);
+        MarkFlowFirstPage(fi);
+        auto& image = cur.emplace_back(item);
+        image.img_w = box.width;
+        image.img_h = box.height;
+        y += height + kBlockGap;
+        return;
+    }
     const lv_coord_t h = EstimateItemHeight(item, vw, vh);
     EnsureRoom(cur, y, card_depth, vh, h);
     if (h > vh && !cur.empty()) {
@@ -458,8 +560,8 @@ int Assistant_RebuildPagesTail() try {
         return 0;
     }
     int page0 = static_cast<int>(Assistant_State().layout.pages.size()) - 1;
-    // 末页若是长文续页，须退回到该 flow 项首次入页处再排
-    if (fi0 < Assistant_State().layout.flow_first_page.size() && Assistant_State().layout.flow_first_page[fi0] >= 0 &&
+    // 末页若是长文续页，须退回到该 flow 项首次入页处再排；退到的页仍以续页开头时继续回退
+    while (fi0 < Assistant_State().layout.flow_first_page.size() && Assistant_State().layout.flow_first_page[fi0] >= 0 &&
         Assistant_State().layout.flow_first_page[fi0] < page0) {
         page0 = Assistant_State().layout.flow_first_page[fi0];
         fi0 = Assistant_State().layout.page_flow_begin[static_cast<size_t>(page0)];
@@ -527,22 +629,19 @@ int Assistant_RebuildYunxinTextTail() try {
         return 0;
     }
     const auto& item = st.layout.flow.back();
-    const ChatString full = SpansConcat(item.spans);
+    ChatString full = SpansConcat(item.spans);
     if (item.kind != FlowKind::RichText || item.spans.size() != 2 || item.spans[0].text != "AI：" ||
-        cache.letter_space != Assistant_VariantLetterSpace(item.variant.c_str()) || full.size() < cache.text.size() ||
+        cache.letter_space != a2ui_variant_letter_space(item.variant.c_str()) || full.size() < cache.text.size() ||
         full.compare(0, cache.text.size(), cache.text) != 0) {
         Assistant_RebuildPages();
         return 0;
     }
     // Only the final physical line can change on append. Previous glyph widths
     // and UTF-8 line/page boundaries stay valid.
-    const size_t restart = cache.ranges.back().first;
-    ChatVector<ChatString> tail_lines;
-    WrapTextToLines(std::string_view(full).substr(restart), cache.font, cache.letter_space, vw, tail_lines);
-    auto tail_ranges = LineRanges(full, tail_lines, restart);
+    const size_t restart = cache.ranges.back().begin;
     cache.ranges.pop_back();
-    cache.ranges.insert(cache.ranges.end(), tail_ranges.begin(), tail_ranges.end());
-    cache.text = full;
+    WrapPlainText(full, cache.font, cache.letter_space, vw, cache.ranges, restart);
+    cache.text = std::move(full);
 
     // Retain completed pages verbatim; rebuild only the old final page and any
     // newly added pages, including any earlier messages sharing that final page.
@@ -577,7 +676,7 @@ int Assistant_RebuildYunxinTextTail() try {
             used = cache.line_height;
         }
         FlowItem slice = item;
-        slice.spans = SliceSpans(item.spans, cache.ranges[i].first, cache.ranges[i + take - 1].second);
+        slice.spans = SliceSpans(item.spans, cache.ranges[i].begin, cache.ranges[i + take - 1].end);
         slice.text.clear();
         cur.push_back(std::move(slice));
         NotePageContent(cache.flow_index);

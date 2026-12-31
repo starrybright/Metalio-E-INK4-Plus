@@ -4,10 +4,10 @@
 #include "ui/common/widgets/reading_assets.h"
 
 void ReadingSetSurface(lv_obj_t* panel, ReadingSurface surface) {
-    static constexpr std::array<int, 3> ink = {4, 3, 2}; // 各区域相对于常规灰底的黑度，单位为四分之一
     const auto index = static_cast<size_t>(surface);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
     if constexpr (BOARD_DISPLAY_GRAY_LEVELS <= 2) {
+        static constexpr std::array<int, 3> ink = {4, 3, 2}; // 各区域相对于常规灰底的黑度，单位为四分之一
         alignas(4) static constexpr auto dots = [] {
             std::array<std::array<uint8_t, 16>, ink.size()> pixels{};
             for (size_t i = 0; i < ink.size(); ++i) {
@@ -36,8 +36,8 @@ void ReadingSetSurface(lv_obj_t* panel, ReadingSurface surface) {
         lv_obj_set_style_bg_image_recolor(panel, UiColorForeground(), 0);
         lv_obj_set_style_bg_image_recolor_opa(panel, LV_OPA_COVER, 0);
     } else {
-        constexpr uint8_t standard_ink = 255 - 0xad;
-        const uint8_t density = standard_ink * ink[index] / 4;
+        static constexpr std::array<uint8_t, 3> ink_levels = {3, 2, 1}; // 16 级灰阶中各区域的着墨档位，0 为无墨
+        const uint8_t density = ink_levels[index] * 17;
         const uint8_t value = UiThemeIsDark() ? density : 255 - density;
         lv_obj_set_style_bg_color(panel, lv_color_make(value, value, value), 0);
     }

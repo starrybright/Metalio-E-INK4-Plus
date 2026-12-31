@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <sys/stat.h>
+#include "sdkconfig.h"
 #include <new>
 #include <string>
 #include <utility>
@@ -12,6 +14,7 @@
 #include <esp_timer.h>
 #include <lvgl.h>
 #include "assets/lang_config.h"
+#include "business/app_store/app_store_icons.h"
 #include "business/cloud/push_resources_library.h"
 #include "infra/storage/file_size.h"
 #include "sysmgmt/power/policy/power_policy.h"
@@ -82,7 +85,22 @@ static constexpr lv_coord_t kHeaderH = UiSy(36);
 static constexpr lv_coord_t kHeaderIcon = UiSx(32);
 static constexpr lv_coord_t kHeaderGap = UiSx(8);
 static constexpr int kTabCount = 4;
-static constexpr int kFilterTabCount = 4;  // APP 推送框内：全部 / 壁纸 / 书籍 / 字体
+static constexpr struct {
+    PushResourceType type;
+    const char* const* title;
+    const char* const* empty;
+} kFilters[] = {
+    {PushResourceType::kUnknown, &LangString_CLOUD_TAB_ALL, &LangString_CLOUD_EMPTY_ALL},
+    {PushResourceType::kBadge, &LangString_CLOUD_TAB_WALLPAPER, &LangString_CLOUD_EMPTY_WALLPAPER},
+    {PushResourceType::kBook, &LangString_CLOUD_TAB_BOOK, &LangString_CLOUD_EMPTY_BOOK},
+    {PushResourceType::kFont, &LangString_CLOUD_TAB_FONT, &LangString_CLOUD_EMPTY_FONT},
+#if !CONFIG_PRODUCT_GLOBAL
+    // GLOBAL 隱藏 app 分類分頁：清單來自 Drive 代理、線上商店關閉，
+    // 不提供上游 APP 推送安裝入口。
+    {PushResourceType::kApp, &LangString_CLOUD_TAB_APPS, &LangString_CLOUD_EMPTY_APP},
+#endif
+};
+static constexpr int kFilterTabCount = std::size(kFilters);
 static constexpr lv_coord_t kFilterH = UiSy(40);
 static constexpr lv_coord_t kPanelGap = UiSy(12);
 static constexpr lv_coord_t kDownloadGap = UiSx(10);
@@ -111,6 +129,7 @@ struct CloudPageState {
     int64_t download_painted_us = 0;
     int64_t last_convert_poll_us = 0;   // 上次轉換進度輪詢時刻（5 秒節流）
     bool request_is_convert_poll = false;  // request 為輕量合併輪詢而非完整清單
+    bool request_auto_replace = false;     // 更新可用項目：衝突時自動覆寫，不跳對話框
     struct Chrome {
         lv_obj_t* screen = nullptr;
         lv_obj_t* list_body = nullptr;
@@ -122,7 +141,6 @@ struct CloudPageState {
         lv_obj_t* tab_btns[kTabCount] = {};
         lv_obj_t* tab_lbls[kTabCount] = {};
         lv_obj_t* filter_row = nullptr;  // APP 推送框内类型筛选
-        lv_obj_t* filter_btns[kFilterTabCount] = {};
         lv_obj_t* filter_lbls[kFilterTabCount] = {};
         lv_obj_t* header_row = nullptr;
         lv_obj_t* list_frame = nullptr;
@@ -143,12 +161,13 @@ struct CloudPageState {
         std::vector<CloudPushResource> items;
         std::vector<int> filtered;                // items 下标，按 Tab 筛选
         int mode = kCloudModeApp;  // CloudXferMode
-        int filter_tab = 0;       // APP 推送：0全部 1壁纸 2书籍 3字体
+        int filter_tab = 0;
         int page = 0;
         bool loading = false;
         bool waiting_net = false;
         bool fetch_done = false;
         bool refresh_pending = false; // 旧请求结束后重新获取完整列表
+        bool rejected_refreshed = false; // 任务失效后已自动刷新，避免反复刷新
         std::string error;
         bool multi = false;               // Drive 多選模式（長按進入）
         std::vector<char> selected;       // 與 items 對齊
@@ -197,7 +216,6 @@ static int SelectedCount();
 static bool LocalFileExists(const CloudPushResource& item);
 static void ApplyCloudFetchResult(CloudResourceRequest& result);
 static lv_obj_t* FindListRow(int index);
-static bool ItemMatchesTab(const CloudPushResource& item, int tab);
 static void StyleFilterBtn(lv_obj_t* lbl, bool on);
 static int CloudRowHeight();
 static lv_coord_t Cloud_ContentWidth();
@@ -240,22 +258,6 @@ static bool HasBackgroundDownload();
 static bool PageVisible();
 static void DetachForBackgroundDownload();
 static void StopBackgroundTimer();
-
-static bool ItemMatchesTab(const CloudPushResource& item, int tab) {
-    if (tab <= 0) {
-        return true;
-    }
-    if (tab == 1) {
-        return item.type == PushResourceType::kBadge;
-    }
-    if (tab == 2) {
-        return item.type == PushResourceType::kBook;
-    }
-    if (tab == 3) {
-        return item.type == PushResourceType::kFont;
-    }
-    return true;
-}
 
 static void StyleFilterBtn(lv_obj_t* lbl, bool on) {
     if (lbl == nullptr) {
@@ -312,8 +314,14 @@ static void RebuildFiltered() {
     auto& st = s_cloud;
     st.data.filtered.clear();
     st.data.filtered.reserve(st.data.items.size());
+    const auto type = kFilters[st.data.filter_tab].type;
     for (int i = 0; i < static_cast<int>(st.data.items.size()); ++i) {
-        if (ItemMatchesTab(st.data.items[static_cast<size_t>(i)], st.data.filter_tab)) {
+#if CONFIG_PRODUCT_GLOBAL
+        if (st.data.items[i].type == PushResourceType::kApp) {
+            continue; // GLOBAL 不顯示 APP 項目（含「全部」分頁），見 kFilters
+        }
+#endif
+        if (type == PushResourceType::kUnknown || st.data.items[i].type == type) {
             st.data.filtered.push_back(i);
         }
     }
@@ -581,7 +589,7 @@ static void RefreshDownloadSummary() {
 
 static lv_coord_t DownloadButtonWidth() {
     const char* labels[] = {LangString_CLOUD_DOWNLOAD, LangString_TRANSFER_WAITING,
-                          LangString_TRANSFER_CANCELLING, LangString_CLOUD_DOWNLOADED,
+                          LangString_TRANSFER_CANCELLING, LangString_CLOUD_DOWNLOADED, LangString_COMMON_COMPLETED,
                           LangString_CLOUD_PROCESSING, LangString_CLOUD_SYNCING, LangString_CLOUD_SYNC_PENDING,
                           LangString_CLOUD_CONVERTING, LangString_CLOUD_UPDATE_AVAILABLE,
                           LangString_CLOUD_CONVERT_FAILED};
@@ -633,7 +641,8 @@ static void UpdateDownloadButton(lv_obj_t* button, int index) {
             enabled = false;
             break;
         case CloudDownloadState::Downloaded:
-            text = LangString_CLOUD_DOWNLOADED;
+            text = st.data.items[index].type == PushResourceType::kApp ? LangString_COMMON_COMPLETED
+                                                                     : LangString_CLOUD_DOWNLOADED;
             enabled = false;
             break;
         case CloudDownloadState::SyncPending:
@@ -740,15 +749,21 @@ static lv_obj_t* CreateResourceRow(lv_obj_t* parent, const CloudPushResource& it
     lv_obj_align(icon_box, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_clear_flag(icon_box, LV_OBJ_FLAG_CLICKABLE);
     Cloud_DisableScroll(icon_box);
+    lv_obj_t* icon;
     if (item.type == PushResourceType::kFont) {
-        lv_obj_t* icon = lv_label_create(icon_box);
+        icon = lv_label_create(icon_box);
         lv_label_set_text(icon, "Aa");
         ScreenFitLabel(icon, kResourceIconW, icon_height, UiFont(UiFontRole::LargeEmphasis));
         lv_obj_set_style_text_color(icon, UiColorForeground(), 0);
-        lv_obj_center(icon);
-        lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
+    } else if (item.type == PushResourceType::kApp) {
+        icon = lv_image_create(icon_box);
+        const int edge = std::min<int>(kResourceIconW, std::max(1, icon_height));
+        lv_obj_set_style_text_color(icon, UiColorForeground(), 0);
+        AppStoreIconsSetSource(icon, AppStoreIconsSource(item.resource_id.c_str()), edge);
+        lv_obj_set_size(icon, edge, edge);
+        lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CONTAIN);
     } else {
-        lv_obj_t* icon = lv_image_create(icon_box);
+        icon = lv_image_create(icon_box);
         const auto app = UiGetAppInfo(item.type == PushResourceType::kBook ? UiAppId::Book : UiAppId::Wallpaper);
         if (item.type == PushResourceType::kBook && !HomeIconSetFullSource(icon, app.icon_path)) {
             ESP_LOGW(TAG, "operation=resource_icon stage=decode result=unavailable type=book");
@@ -767,9 +782,9 @@ static lv_obj_t* CreateResourceRow(lv_obj_t* parent, const CloudPushResource& it
             lv_obj_set_style_image_recolor(icon, UiColorForeground(), 0);
             lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
         }
-        lv_obj_center(icon);
-        lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
     }
+    lv_obj_center(icon);
+    lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
     const lv_coord_t text_x = kResourceIconW + kResourceIconGap;
 
     const lv_font_t* item_font = UiFont();
@@ -844,15 +859,7 @@ static void RenderListPage() {
 
     RebuildFiltered();
     if (st.data.filtered.empty()) {
-        const char* empty_msg = LangString_CLOUD_EMPTY_ALL;
-        if (st.data.filter_tab == 1) {
-            empty_msg = LangString_CLOUD_EMPTY_WALLPAPER;
-        } else if (st.data.filter_tab == 2) {
-            empty_msg = LangString_CLOUD_EMPTY_BOOK;
-        } else if (st.data.filter_tab == 3) {
-            empty_msg = LangString_CLOUD_EMPTY_FONT;
-        }
-        Cloud_ShowMessage(st.chrome.list_body, empty_msg);
+        Cloud_ShowMessage(st.chrome.list_body, *kFilters[st.data.filter_tab].empty);
         SetPageFooterText("1 / 1");
         return;
     }
@@ -888,10 +895,12 @@ static void ShowSaveConflictDialog(int cloud_index) {
     st.xfer.pending_index = cloud_index;
     const lv_coord_t card_w = LV_HOR_RES - kDialogCardMargin;
     const lv_coord_t text_w = card_w - 2 * (kDialogCardPadSmall + kRowBorderW);
-    const std::string path = st.data.items[cloud_index].LocalPath();
-    const std::string name = ScreenEllipsizeText(path.substr(path.find_last_of('/') + 1), UiFont(UiFontRole::Title), text_w);
-    char title[192];
-    std::snprintf(title, sizeof(title), LangString_CLOUD_CONFLICT_FMT, name.c_str());
+    const auto& item = st.data.items[cloud_index];
+    const bool app = item.type == PushResourceType::kApp;
+    const auto& current = st.request->conflict_version;
+    const auto path = app ? item.name : item.LocalPath();
+    const auto name = ScreenEllipsizeText(app ? path : path.substr(path.find_last_of('/') + 1),
+                                         UiFont(UiFontRole::Title), text_w);
     lv_obj_t* mask = lv_obj_create(st.chrome.screen);
     st.dialogs.dialog_mask = mask;
     s_resource_modal.Bind(mask, [](void*) { AbortDownloadJobFromUi(); });
@@ -913,7 +922,11 @@ static void ShowSaveConflictDialog(int cloud_index) {
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(card, kDialogRowGapSmall, 0);
     lv_obj_t* label = lv_label_create(card);
-    lv_label_set_text(label, title);
+    if (app) {
+        lv_label_set_text_fmt(label, LangString_CLOUD_APP_CONFLICT_FMT, name.c_str(), current.c_str(), item.version.c_str());
+    } else {
+        lv_label_set_text_fmt(label, LangString_CLOUD_CONFLICT_FMT, name.c_str());
+    }
     lv_obj_set_width(label, lv_pct(100));
     lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(label, UiFont(UiFontRole::Title), 0);
@@ -929,9 +942,14 @@ static void ShowSaveConflictDialog(int cloud_index) {
         lv_obj_set_style_min_height(button, kActionBtnH, 0);
         lv_obj_set_style_text_font(lv_obj_get_child(button, 0), UiFont(UiFontRole::Title), 0);
     };
-    option(LangString_CLOUD_KEEP_BOTH, CloudSaveChoice::kKeepBoth);
-    option(LangString_CLOUD_REPLACE_FILE, CloudSaveChoice::kReplace);
-    option(LangString_CLOUD_SKIP_FILE, CloudSaveChoice::kSkip);
+    if (app) {
+        option(LangString_CLOUD_REINSTALL, CloudSaveChoice::kReplace);
+        option(LangString_CLOUD_KEEP_CURRENT, CloudSaveChoice::kSkip);
+    } else {
+        option(LangString_CLOUD_KEEP_BOTH, CloudSaveChoice::kKeepBoth);
+        option(LangString_CLOUD_REPLACE_FILE, CloudSaveChoice::kReplace);
+        option(LangString_CLOUD_SKIP_FILE, CloudSaveChoice::kSkip);
+    }
     auto* cancel = ScreenCreateSelectableOption(card, LangString_COMMON_CANCEL,
                                                [](lv_event_t*) { AbortDownloadJobFromUi(); }, 0);
     lv_obj_set_width(cancel, text_w);
@@ -1045,11 +1063,9 @@ static void ApplyCloudFetchResult(CloudResourceRequest& result) try {
     state.data.multi = false;
     RefreshFooterMode();
     state.data.page = 0;
-    state.data.error = result.failed ? (result.error[0] ? result.error : LangString_CLOUD_SYNC_FAIL) : "";
+    state.data.error = result.error;
     state.data.fetch_done = true;
-    RebuildFiltered();
     RenderListPage();
-    StartNextCloudDownload();
 } catch (const std::bad_alloc&) {
     auto& state = s_cloud;
     state.downloads.Reset(0);
@@ -1064,7 +1080,7 @@ static void ApplyCloudFetchResult(CloudResourceRequest& result) try {
 // 靜默保留現況（下一輪再試），不打擾頁碼/多選/下載佇列。
 static void ApplyConvertPollResult(CloudResourceRequest& result) try {
     auto& state = s_cloud;
-    if (result.failed || result.gate.IsCancelled()) {
+    if (result.error[0] != '\0' || result.gate.IsCancelled()) {
         return;
     }
     const auto changes = cloud_convert::Merge(state.data.items, result.items);
@@ -1129,14 +1145,13 @@ static void StartNextCloudDownload() try {
     if (index < 0) {
         return;
     }
-    // 同步失败的文件已经落盘，只补与下载回执相同的远端删除操作。
+    // 已落盤且無新版：只補回執（Drive 項目回執為 no-op，不刪遠端檔）；
+    // 更新可用（replace_saved）：重新下載並在衝突時自動覆寫，不跳對話框。
     const auto& entry = state.downloads.Entry(index);
-    state.request = entry.saved && !entry.replace_saved
-                        ? CloudAcknowledgeResource(state.data.items[index])
-                        : CloudDownloadResource(state.data.items[index],
-                                                entry.replace_saved ? CloudSaveChoice::kReplace
-                                                                    : CloudSaveChoice::kAsk);
+    state.request_auto_replace = entry.replace_saved;
+    state.request = CloudTransferResource(state.data.items[index], entry.saved && !entry.replace_saved);
     if (!state.request) {
+        state.request_auto_replace = false;
         state.downloads.Finish(false, false, LangString_CLOUD_TASK_FAIL);
         RenderListPage();
         return;
@@ -1155,7 +1170,7 @@ static void StartNextCloudDownload() try {
 static void StartResourceDownload(int index, CloudSaveChoice choice) try {
     auto& state = s_cloud;
     if (state.request && state.request->operation == CloudResourceOperation::Download &&
-        state.request->stage.load(std::memory_order_acquire) == CloudResourceStage::Conflict) {
+        state.request->Stage() == CloudResourceStage::Conflict) {
         if (!CloudResolveSaveConflict(state.request, choice)) {
             ScreenShowToast(LangString_CLOUD_TASK_FAIL);
         }
@@ -1177,7 +1192,9 @@ static void StartResourceDownload(int index, CloudSaveChoice choice) try {
     }
     if (state.downloads.Enqueue(index)) {
         StartNextCloudDownload();
-        RefreshDownloadRows();
+        if (state.downloads.Entry(index).state == CloudDownloadState::Waiting) {
+            RefreshDownloadRows();
+        }
     }
 } catch (const std::bad_alloc&) {
     ESP_LOGE(TAG, "operation=download stage=enqueue result=no_memory");
@@ -1332,8 +1349,7 @@ static void Cloud_OnDownloadClicked(lv_event_t* e) {
         return;
     }
     if (status == CloudDownloadState::Downloading) {
-        const auto stage = state.request ? state.request->stage.load(std::memory_order_acquire)
-                                         : CloudResourceStage::Queued;
+        const auto stage = state.request ? state.request->Stage() : CloudResourceStage::Queued;
         if (stage == CloudResourceStage::Processing || stage == CloudResourceStage::Syncing ||
             (state.downloads.Entry(index).saved && !state.downloads.Entry(index).replace_saved)) {
             return;
@@ -1354,8 +1370,8 @@ static void RefreshCloudDownload() {
     if (!request || state.downloads.Current() < 0) {
         return;
     }
-    const auto stage = request->stage.load(std::memory_order_acquire);
-    const int percent = request->percent.load(std::memory_order_acquire);
+    const auto stage = request->Stage();
+    const int percent = std::max(0, request->progress.percent.load());
     const int64_t now = esp_timer_get_time();
     if (stage != state.painted_stage || state.painted_percent < 0 ||
         (percent != state.painted_percent && (percent >= 100 || now - state.download_painted_us >= kDlProgUiIntervalUs))) {
@@ -1365,27 +1381,37 @@ static void RefreshCloudDownload() {
         RefreshDownloadRows();
     }
     if (stage == CloudResourceStage::Conflict && !state.dialogs.dialog_mask) {
-        ShowSaveConflictDialog(state.downloads.Current());
+        if (state.request_auto_replace) {
+            if (CloudResolveSaveConflict(state.request, CloudSaveChoice::kReplace)) {
+                state.request_auto_replace = false;
+            }
+        } else {
+            ShowSaveConflictDialog(state.downloads.Current());
+        }
     }
 }
 
 static void ApplyCloudDownloadResult(const CloudResourceRequest& result) try {
     auto& state = s_cloud;
-    const bool saved = result.outcome == CloudResourceOutcome::Saved ||
-                       result.outcome == CloudResourceOutcome::Acknowledged;
-    const bool acknowledged = result.outcome == CloudResourceOutcome::Acknowledged;
+    const bool rejected = result.outcome == CloudResourceOutcome::Rejected;
+    const bool acknowledged = rejected || result.outcome == CloudResourceOutcome::Acknowledged;
+    const bool saved = acknowledged || result.outcome == CloudResourceOutcome::Saved;
     if (result.outcome == CloudResourceOutcome::Skipped) {
         state.downloads.Cancel(state.downloads.Current());
     }
-    const char* error = result.failed ? (result.error[0] ? result.error : LangString_CLOUD_DOWNLOAD_FAIL) : "";
-    state.downloads.Finish(saved, acknowledged, error);
+    state.request_auto_replace = false;
+    state.downloads.Finish(saved, acknowledged, result.error);
     // 桌布下載落地後背景預產縮圖 sidecar，進桌布頁免現場解碼；失敗不影響下載結果。
     if (saved && result.saved_path.rfind(std::string(SD_PATH_WALLPAPER) + "/", 0) == 0) {
         Wallpaper_PrebuildThumbnail(result.saved_path.c_str());
     }
     CloseDialog();
+    if (rejected && !state.data.rejected_refreshed && !state.data.refresh_pending) {
+        state.data.rejected_refreshed = true;
+        ScheduleUserCloudSync();
+        return;
+    }
     RenderListPage();
-    StartNextCloudDownload();
 } catch (const std::bad_alloc&) {
     CloseDialog();
     ESP_LOGE(TAG, "operation=download stage=apply_result result=no_memory");
@@ -1713,6 +1739,7 @@ static void OnSyncClicked(lv_event_t* e) {
         return;
     }
     s_last_user_sync_us = now;
+    st.data.rejected_refreshed = false;
     ScheduleUserCloudSync();
 }
 
@@ -1838,12 +1865,6 @@ static void BuildCloudMainChrome(lv_obj_t* scr, lv_coord_t status_height) {
     lv_obj_set_flex_align(filter_row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     Cloud_DisableScroll(filter_row);
     lv_obj_clear_flag(filter_row, LV_OBJ_FLAG_CLICKABLE);
-    const char* filter_names[kFilterTabCount] = {
-        LangString_CLOUD_TAB_ALL,
-        LangString_CLOUD_TAB_WALLPAPER,
-        LangString_CLOUD_TAB_BOOK,
-        LangString_CLOUD_TAB_FONT,
-    };
     for (int i = 0; i < kFilterTabCount; ++i) {
         lv_obj_t* btn = lv_obj_create(filter_row);
         lv_obj_remove_style_all(btn);
@@ -1854,11 +1875,10 @@ static void BuildCloudMainChrome(lv_obj_t* scr, lv_coord_t status_height) {
         HapticAttachClick(btn);
         lv_obj_add_event_cb(btn, OnFilterClicked, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
         lv_obj_t* lbl = lv_label_create(btn);
-        lv_label_set_text(lbl, filter_names[i]);
+        lv_label_set_text(lbl, *kFilters[i].title);
         lv_obj_set_style_text_color(lbl, UiColorForeground(), 0);
         lv_obj_center(lbl);
         lv_obj_clear_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
-        st.chrome.filter_btns[i] = btn;
         st.chrome.filter_lbls[i] = lbl;
     }
     RefreshFilterUi();
@@ -2012,7 +2032,12 @@ static void BackgroundDownloadTick(lv_timer_t* /*timer*/) {
         }
         return;
     }
-    if (state.request && state.request->completed.load(std::memory_order_acquire) &&
+    if (state.request && state.request->Stage() == CloudResourceStage::Conflict &&
+        state.request_auto_replace &&
+        CloudResolveSaveConflict(state.request, CloudSaveChoice::kReplace)) {
+        state.request_auto_replace = false;
+    }
+    if (state.request && state.request->Stage() == CloudResourceStage::Finished &&
         state.downloads.Current() >= 0) {
         const auto request = std::move(state.request);
         state.request_is_convert_poll = false;
@@ -2049,7 +2074,7 @@ static void DetachForBackgroundDownload() {
     CloseDialog();
     EnsureBackgroundTimer();
     ESP_LOGI(TAG, "operation=download stage=background index=%d percent=%d", st.downloads.Current(),
-             st.request ? st.request->percent.load(std::memory_order_acquire) : -1);
+             st.request ? st.request->progress.percent.load(std::memory_order_acquire) : -1);
 }
 
 static void CancelCloudRequest() {
@@ -2059,6 +2084,7 @@ static void CancelCloudRequest() {
     CloudCancelResourceRequest(state.request);
     state.request.reset();
     state.request_is_convert_poll = false;
+    state.request_auto_replace = false;
     state.downloads.Finish(false, false, "");
     state.data.waiting_net = false;
     state.data.loading = false;
@@ -2072,7 +2098,7 @@ static void PollCloudPage() {
         ShowStorageErrorDialog();
     }
     if (state.request) {
-        if (!state.request->completed.load(std::memory_order_acquire)) {
+        if (state.request->Stage() != CloudResourceStage::Finished) {
             RefreshCloudDownload();
             return;
         }
@@ -2089,10 +2115,8 @@ static void PollCloudPage() {
                 }
             } else if (state.downloads.Current() >= 0) {
                 ApplyCloudDownloadResult(*request);
-            } else if (request->operation == CloudResourceOperation::Fetch) {
-                if (!state.data.refresh_pending) {
-                    ApplyCloudFetchResult(*request);
-                }
+            } else if (request->operation == CloudResourceOperation::Fetch && !state.data.refresh_pending) {
+                ApplyCloudFetchResult(*request);
             }
         }
     }
@@ -2123,6 +2147,7 @@ static void InvalidateSession() {
     CloudRadioAbandon();
     CloudUsbPanelReset();
     ++st.xfer.op_generation;
+    st.data.rejected_refreshed = false;
     st.downloads.Reset(0);
     st.data.items.clear();
     st.data.filtered.clear();
@@ -2289,7 +2314,6 @@ static void Cloud_OnScreenDeleted(lv_event_t* e) {
         st.chrome.tab_lbls[i] = nullptr;
     }
     for (int i = 0; i < kFilterTabCount; ++i) {
-        st.chrome.filter_btns[i] = nullptr;
         st.chrome.filter_lbls[i] = nullptr;
     }
     st.dialogs.storage_error_mask = nullptr;
@@ -2312,7 +2336,7 @@ lv_obj_t* CloudScreen::Create() {
         StopBackgroundTimer();
         st.data.multi = false;
         std::fill(st.data.selected.begin(), st.data.selected.end(), 0);
-        st.painted_percent = st.request->percent.load(std::memory_order_acquire);
+        st.painted_percent = st.request->progress.percent.load(std::memory_order_acquire);
         st.painted_stage = st.request->stage.load(std::memory_order_acquire);
         st.download_painted_us = esp_timer_get_time();
         ESP_LOGI(TAG, "operation=download stage=reattach index=%d percent=%d", st.downloads.Current(),
@@ -2351,7 +2375,6 @@ lv_obj_t* CloudScreen::Create() {
         st.chrome.tab_lbls[i] = nullptr;
     }
     for (int i = 0; i < kFilterTabCount; ++i) {
-        st.chrome.filter_btns[i] = nullptr;
         st.chrome.filter_lbls[i] = nullptr;
     }
     st.dialogs.storage_error_mask = nullptr;

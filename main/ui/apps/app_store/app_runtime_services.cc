@@ -1109,7 +1109,7 @@ void AppRuntimeServicesBind(AppRuntimeServicesState& state, xz_app_api_t& api, l
         api.capabilities |= XZ_APP_CAP_NETWORK | XZ_APP_CAP_DNS | XZ_APP_CAP_PING;
     }
     if (state.files && state.foreground_timer) {
-        api.capabilities |= XZ_APP_CAP_FILES | XZ_APP_CAP_BOOKS;
+        api.capabilities |= XZ_APP_CAP_FILES | XZ_APP_CAP_BOOKS | XZ_APP_CAP_FONTS;
     }
     if (state.foreground_timer && !state.storage_key.empty()) {
         api.capabilities |= XZ_APP_CAP_RECORDING;

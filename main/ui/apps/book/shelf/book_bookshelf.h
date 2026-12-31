@@ -8,12 +8,10 @@
 #include "ui/common/widgets/screen_layout.h"
 
 // 源值对齐 397 book_screen；经 UiSx/UiSy 同比例到 470
-constexpr lv_coord_t kShelfCheckSize = UiSx(24);       // 封面角勾选
-constexpr lv_coord_t kShelfCoverCheckSize = UiSx(40);  // 封面右上跨边圆圈
+constexpr lv_coord_t kShelfCheckSize = UiSx(24);  // 书架封面和列表的勾选标记
 constexpr uint64_t kShelfCheckPaintDebounceUs = 280000;
 constexpr int kShelfCols = 3;
 constexpr int kShelfRows = 3;  // 每页固定 3×3
-constexpr lv_coord_t kShelfColGap = UiSx(12);
 constexpr lv_coord_t kShelfRowGap = UiSy(16);    // 上下两排间距
 constexpr lv_coord_t kShelfListRowH = UiSy(52);  // 列表行高（含底部分隔线）
 constexpr lv_coord_t kShelfListColGap = UiSx(10);
@@ -37,4 +35,4 @@ lv_coord_t ShelfContentWidth();
 /** @brief 异步打开书架 */
 void OpenBookshelfAsync(void* user_data);
 
-// 列表/删除/多选：见 book_shelf_ops.h
+// 列表/批量操作/多选：见 book_shelf_ops.h

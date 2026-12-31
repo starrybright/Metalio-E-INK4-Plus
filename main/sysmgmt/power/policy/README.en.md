@@ -45,10 +45,10 @@ Main sequence:
 ```text
 Show standby overlay, pause applications, block ordinary new SD access
 → Wait for standby content
+→ Park the standby frame, wait for physical refresh, turn off frontlight
 → Drain SD operations and handles
 → Wait for boot work, network/audio work, and hardware requests
 → Unmount and park SD
-→ Park the standby frame, wait for physical refresh, turn off frontlight
 → Sleep the panel and bus, remove P5 power, preserve P14
 → Run the light-sleep hardware sequence
 ```
@@ -72,24 +72,23 @@ The audio service is shared by multiple consumers. Audio workers stop and I²S c
 
 `UiPageHooks::power` only issues nonblocking requests; returning does not acknowledge worker exit. Before storage closes admission, owners stop producing work and retain SD reservations for accepted saves. After admission closes, UI updates pause while owners finish cleanup. `PowerLifecyclePendingStandbyWork()` reports storage, startup or activity work that still prevents standby. Owners retain SD transactions or audio/network/hardware holds until release actually completes; failures retain cleanup responsibility. Timeout or user cancellation aborts sleep and restores the overlay flow while power remains available. Storage resumes before application and view hooks; the physical wake-frame window remains a separate condition.
 
-### 2. Wait until resources are idle
+### 2. Park the display and turn off the frontlight
 
-The `standby_lp` worker first attempts the board's `TouchEnterSleep()` hook, then performs these checks:
-
-1. `WaitStandbyPaintReady()` waits for at least one classic-page LVGL flush or completed standby-wallpaper decoding. Content readiness is not physical panel-refresh completion.
-2. `DrainSdAndBootWork()` waits for `sd_access::IsIdle()`: operations, transactions, and file/directory handles must be released. SD is parked only after the startup and business checks below also complete.
-3. Waits for `SystemState::IsStartupBusy()` to clear so power removal cannot race startup hardware initialization. Startup yields hardware ownership at standby checkpoints.
-4. Waits for `AudioRuntime::HasWork()`, `HasForegroundNetworkWork()`, and `HasPendingHardwareWork()` to clear so capture, factory tests, pending audio releases, connection recovery, and shared-power operations cannot overlap rail removal.
-
-POWER and wake requests remain polled during these waits. SD cleanup and standby-content preparation have no timeout that forces power removal. An admission deadline cancels sleep and requests UI recovery; live file writes and shared-rail users are never bypassed. Failed hardware restoration retains recovery responsibility and retries with limited logs.
-
-### 3. Park the display and turn off the frontlight
+The `standby_lp` worker first calls the board's `TouchEnterSleep()` hook. `WaitStandbyPaintReady()` waits for at least one classic-page LVGL flush or completed standby-wallpaper decoding. Content readiness is not physical panel-refresh completion.
 
 `StandbyPresentation::EnterEpdSleep()` requests `ParkEpdForStandby()` through the LVGL queue. It freezes later UI submissions, submits the complete target frame, and waits for physical completion with `EpdWait()`. Only a successful refresh is followed by `Frontlight::ForceAllLow()`.
 
 A failed refresh keeps the device awake and is retried before light sleep. See [display documentation](../../../ui/README.md) for cleaning and waveform details. Physical refresh and Flash log writes are mutually excluded. The frame must be parked before the display supply and bus are parked.
 
-With light sleep enabled, initial parking sleeps the panel and bus, stops the cellular driver, and removes P5 power after the standby frame completes. Timer wakes retain that state. Standby entry and exit preserve P14 shared power without motor discharge or audio power-off/restoration notifications. Each slice confirms P5 shutdown, retrying failures while checking exit requests. Standby exit restores P5 and the display bus.
+### 3. Drain remaining work and park SD
+
+1. `DrainSdAndBootWork()` waits for `sd_access::IsIdle()`: operations, transactions, and file/directory handles must be released. SD is parked only after the startup and business checks below also complete.
+2. Waits for `SystemState::IsStartupBusy()` to clear so power removal cannot race startup hardware initialization. Startup yields hardware ownership at standby checkpoints.
+3. Waits for `AudioRuntime::HasWork()`, `HasForegroundNetworkWork()`, and `HasPendingHardwareWork()` to clear so capture, factory tests, pending audio releases, connection recovery, and shared-power operations cannot overlap rail removal.
+
+POWER and wake requests remain polled during these waits. SD cleanup and standby-content preparation have no timeout that forces power removal. An admission deadline cancels sleep and requests UI recovery; live file writes and shared-rail users are never bypassed. Failed hardware restoration retains recovery responsibility and retries with limited logs.
+
+After SD parking, the first standby iteration puts the panel and bus to sleep, stops the cellular driver, and removes P5 power. Timer wakes retain that state. Standby entry and exit preserve P14 shared power without motor discharge or audio power-off/restoration notifications. Each slice confirms P5 shutdown, retrying failures while checking exit requests. Standby exit restores P5 and the display bus.
 
 ## Entering light sleep: hardware order
 

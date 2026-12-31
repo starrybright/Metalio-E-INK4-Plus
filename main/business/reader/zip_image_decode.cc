@@ -8,6 +8,7 @@
 #include "zip_image_decode.h"
 #include "infra/diagnostics/firmware_memory.h"
 #include "infra/image/image_geometry.h"
+#include "reader_types.h"
 #include "infra/image/image_stream.h"
 #include "infra/image/jpeg_hw_plan.h"
 #include "soc/soc_caps.h"
@@ -289,11 +290,11 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
         SetError(error, MapZipError(zip.Error()));
         return false;
     }
-
     bool ok = false;
     bool used_hw = false;
     auto buffered = std::make_unique<BufferedZipInput>();
     buffered->zip = &zip;
+    const ImageDecodeInput input{buffered.get(), ReadZipImage};
     if (head[0] == 0xFF && head[1] == 0xD8) {
 #if SOC_JPEG_DECODE_SUPPORTED
         // 硬體優先（基線灰階頁）；不合資格/失敗重開條目回退軟體串流
@@ -309,7 +310,7 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
 #endif
         if (!ok && !AbortRequested(abort)) {
             const int64_t started = esp_timer_get_time();
-            ok = DecodeJpegStreamToL8({buffered.get(), ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
+            ok = DecodeJpegStreamToL8(input, max_w, max_h, out, ZipImageCancelled,
                                       const_cast<std::atomic<bool>*>(abort), error);
             ESP_LOGI(TAG, "decode=sw jpeg ok=%d cost=%lldms", ok, (esp_timer_get_time() - started) / 1000);
         }
@@ -325,7 +326,7 @@ bool DecodeZipEntryImageToL8(ZipReader& zip, const char* entry_name, int max_w, 
             }
         }
     } else if (std::memcmp(head, "\x89PNG\r\n\x1a\n", 8) == 0) {
-        ok = DecodePngStreamToL8({buffered.get(), ReadZipImage}, max_w, max_h, out, ZipImageCancelled,
+        ok = DecodePngStreamToL8(input, max_w, max_h, out, ZipImageCancelled,
                                  const_cast<std::atomic<bool>*>(abort), error);
     } else {
         ESP_LOGW(TAG, "operation=decode_zip result=unsupported");

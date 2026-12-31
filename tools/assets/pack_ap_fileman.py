@@ -1,4 +1,4 @@
-"""将文件传输页面打包为公共样式、布局和脚本，以及中英文语言入口。"""
+"""将文件传输页面打包为公共样式、布局和脚本，以及中英俄语言入口。"""
 
 import json
 import re
@@ -11,6 +11,9 @@ from gen_lang import web_strings
 def pack(source: Path, output: Path, catalog: Path) -> None:
     page = source.read_text(encoding="utf-8")
     strings = web_strings(catalog)
+    russian = json.loads(source.with_name("fileman.ru.json").read_text(encoding="utf-8"))
+    if set(russian) != {zh for zh, _, _ in strings.values()}:
+        raise ValueError("Russian translations must match the file manager catalog")
     keys = sorted(strings, key=len, reverse=True)
     pattern = re.compile("|".join(re.escape(key) for key in keys))
     indexes = {key: index for index, key in enumerate(keys)}
@@ -69,6 +72,7 @@ def pack(source: Path, output: Path, catalog: Path) -> None:
     write("ap_fileman.js.gz", common)
     for language, values, name in (
         ("zh-CN", [strings[key][0] for key in keys], "ap_fileman.html.gz"),
+        ("ru-RU", [russian[strings[key][0]] for key in keys], "ap_fileman_ru.html.gz"),
         ("en-US", [strings[key][1] for key in keys], "ap_fileman_en.html.gz"),
         ("zh-TW", [strings[key][2] for key in keys], "ap_fileman_tw.html.gz"),
     ):

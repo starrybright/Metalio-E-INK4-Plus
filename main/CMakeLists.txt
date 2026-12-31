@@ -88,7 +88,7 @@ set(BOARD_INCLUDE_DIRS
     "boards/common/storage/sdmmc"
 )
 set(BOARD_FONT_FILE "${PROJECT_DIR}/main/assets/fonts/font.fontpack")
-set(BOARD_EMBED_FILES "")
+set(_touch_firmware "")
 
 if(_board_ssd1677)
     # 397：SPI 显示、CST816S 触摸与 USB UVC 摄像头。
@@ -260,7 +260,7 @@ else()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_touch_board_config}")
     endif()
     if(_touch_upgrade_define MATCHES "^#define BOARD_TOUCH_UPGRADE_ON_BOOT 1([ \t]|$)")
-        list(APPEND BOARD_EMBED_FILES boards/common/input/touch/ft6336u/firmware/ft6336u_v04_app.bin)
+        set(_touch_firmware "${CMAKE_CURRENT_SOURCE_DIR}/boards/common/input/touch/ft6336u/firmware/ft6336u_v04_app.bin")
     endif()
     set(BOARD_REQUIRES
         esp_driver_cam
@@ -529,7 +529,6 @@ idf_component_register(
 
     EMBED_FILES
         "${PROJECT_DIR}/main/assets/factory-test/factory_test_audio.ogg"
-        ${BOARD_EMBED_FILES}
     INCLUDE_DIRS
         "${CMAKE_CURRENT_BINARY_DIR}/generated"
         "."

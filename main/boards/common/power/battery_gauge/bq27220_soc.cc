@@ -1,5 +1,4 @@
 #include <esp_log.h>
-#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "battery_gauge.h"
@@ -207,12 +206,7 @@ bool BatteryGauge::ConfigureBq27220() {
     return true;
 }
 
-bool BatteryGauge::SampleBq27220() {
-    const int64_t now = esp_timer_get_time();
-    if (last_sample_us_ && now - last_sample_us_ < kSamplePeriodUs) {
-        return battery_snapshot_.load() != 0;
-    }
-    last_sample_us_ = now;
+bool BatteryGauge::ReadBq27220() {
     sample_ = {true};
     // 连续读取至设计容量，复用原始采样，不额外轮询容量寄存器。
     uint8_t data[kRegDesignCapacity - kRegVoltage + 2];
@@ -243,14 +237,6 @@ bool BatteryGauge::SampleBq27220() {
     sample_.design_mah = word(kRegDesignCapacity);
     sample_.full_mah = word(kRegFullChargeCapacity);
     sample_.remaining_mah = word(kRegRemainingCapacity);
-    if (displayed_soc_ < 0 || soc > displayed_soc_) {
-        displayed_soc_ = soc;
-        last_soc_step_us_ = now;
-    } else if (soc < displayed_soc_ && now - last_soc_step_us_ >= kSocStepUs) {
-        --displayed_soc_;
-        last_soc_step_us_ = now;
-    }
-    PublishLevel(displayed_soc_, sample_.ma > 5 && displayed_soc_ < 100, sample_.ma < -5);
     return true;
 }
 #endif

@@ -109,7 +109,7 @@ public:
           power_button_(POWER_BUTTON_GPIO, false, kPowerLongPressMs) {
         PeripheralI2cBus_Create(&i2c_bus_);
         LiteChargeInit();
-        BluetoothAudio_Init({BT_AUDIO_UART_PORT, false, power_hw_pa_set, LitePowerOnUartData, BOARD_BT_DEVICE_NAME, true}, nullptr);
+        LiteInitBluetooth();
         auto& io = IOExpander::getInstance();
         ESP_ERROR_CHECK(io.setPinMap({
             {IOExpander::Pin::SCREEN_SOCKET_PWR, IOX_PIN_SCREEN_SOCKET_PWR},
@@ -142,7 +142,10 @@ public:
         Accelerometer_Init(PeripheralI2cBus_PowerBus(), nullptr);
         InitializeBoardRtc(PeripheralI2cBus_PowerBus());
         EpdPanel_Init(&panel_io_, &panel_);
-        LitePowerBindPanel(panel_, TouchInput_AfterWake);
+        LitePowerBindPanel(panel_, [] {
+            PowerPolicy::GetInstance().NotifyTouchRestored();
+            TouchInput_AfterWake();
+        });
         touch_ = nullptr;
         const bool touch_ok = (touch_input_init(i2c_bus_, &touch_) == ESP_OK);
         // 显示创建和资源映射前，安装固件附带的资源镜像。

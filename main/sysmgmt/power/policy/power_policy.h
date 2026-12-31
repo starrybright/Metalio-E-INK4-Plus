@@ -121,10 +121,14 @@ public:
     /** 触摸芯片是否已深睡（待机 LP）；touch_feed 须跳过 I2C 读以免刷屏报错 */
     bool IsTouchAsleep() const;
 
+    /** @brief 触摸控制器复位并验证成功后清除休眠标记。 */
+    void NotifyTouchRestored();
+
     /**
      * @brief 请求立即重算电源档位
+     * @return 待机、唤醒或关机流程已接管时返回 true
      */
-    void RequestReevaluate();
+    bool RequestReevaluate();
 
     /**
      * @brief 待机 Overlay 已关闭：清待机请求并重算
@@ -183,10 +187,8 @@ public:
     /** @brief 设置自动关机时长并异步保存，接受板级配置的档位，其他值恢复板级默认值 */
     void SetStandbyToShutdownSec(int sec);
 
-    /**
-     * @brief 电源键短按进待机：跳过断网暂留
-     */
-    void PreparePowerKeyStandby();
+    /** @brief 检查低功耗任务是否可用以及当前业务是否允许待机。 */
+    bool CanStartStandby() const;
 
 private:
     PowerPolicy() = default;

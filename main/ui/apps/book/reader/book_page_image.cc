@@ -111,14 +111,18 @@ static bool PageImageCancelled(const PageImageWorkerArg& ctx) {
     return st.reader.page_image_abort.load(std::memory_order_relaxed) || ctx.token != st.reader.page_image_token.load();
 }
 
-static bool DecodePageImage(const PageImageWorkItem& item, EpubDocument* epub, EbookDocument* ebook,
-                            CbzDocument* cbz, RasterImage& image, ImageDecodeError* error = nullptr) {
+static bool DecodePageImage(const PageImageWorkerArg& ctx, const PageImageWorkItem& item, EpubDocument* epub,
+                            EbookDocument* ebook, CbzDocument* cbz, RasterImage& image,
+                            ImageDecodeError* error = nullptr) {
     auto& abort = Book_State().reader.page_image_abort;
     if (epub) {
         return epub->DecodeItemImageToL8(item.href.c_str(), item.max_w, item.max_h, image, &abort, error);
     }
     if (cbz) {
         return cbz->DecodeItemImageToL8(item.href.c_str(), item.max_w, item.max_h, image, &abort, error);
+    }
+    if (ctx.format == BookFormat::kMobi || ctx.format == BookFormat::kFb2) {
+        return ctx.session->DecodeChapterImage(item.href.c_str(), item.max_w, item.max_h, image, &abort);
     }
     if (!ebook) {
         // Document could not be acquired (SD detached / open failed):
@@ -309,7 +313,7 @@ static void PageImageWorker(void* arg) {
                 const int64_t decode_start = esp_timer_get_time();
                 {
                     SdAccessPermit permit;
-                    ok = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, *img, &decode_error) &&
+                    ok = DecodePageImage(*ctx, item, epub_doc, ebook_doc.get(), cbz_doc, *img, &decode_error) &&
                          !img->empty();
                 }
                 if (!ok && ImageDecodeErrorRetryable(decode_error) &&
@@ -327,7 +331,7 @@ static void PageImageWorker(void* arg) {
                     if (!st.reader.page_image_abort.load(std::memory_order_relaxed) &&
                         ctx->token == st.reader.page_image_token.load()) {
                         SdAccessPermit permit;
-                        ok = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, *img, &decode_error) &&
+                        ok = DecodePageImage(*ctx, item, epub_doc, ebook_doc.get(), cbz_doc, *img, &decode_error) &&
                              !img->empty();
                     }
                 }
@@ -409,7 +413,7 @@ static void PageImageWorker(void* arg) {
                 const int64_t decode_start = esp_timer_get_time();
                 {
                     SdAccessPermit permit;
-                    decoded = DecodePageImage(item, epub_doc, ebook_doc.get(), cbz_doc, image);
+                    decoded = DecodePageImage(*ctx, item, epub_doc, ebook_doc.get(), cbz_doc, image);
                 }
                 ESP_LOGI(TAG, "operation=page_image stage=prefetch_decode side=%d ok=%d cost=%lldms",
                          side == 0 ? 1 : -1, decoded ? 1 : 0,
@@ -619,6 +623,15 @@ void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, EpdContentRole
         image,
         [](lv_event_t* ev) {
             auto* p = static_cast<RasterImage*>(lv_obj_get_user_data(static_cast<lv_obj_t*>(lv_event_get_target(ev))));
+            // 预览借用正文位图，先解除预览引用再释放像素。
+            auto& reader = Book_State().reader;
+            if (reader.illustration_tap.target == lv_event_get_target(ev)) {
+                reader.illustration_tap = {};
+            }
+            auto* preview = reader.illustration_preview;
+            if (preview && lv_obj_get_user_data(preview) == p) {
+                lv_obj_delete(preview);
+            }
             delete p;
         },
         LV_EVENT_DELETE, nullptr);
@@ -644,6 +657,10 @@ void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, EpdContentRole
             lv_obj_align(badge, LV_ALIGN_TOP_RIGHT, -8, 8);
             lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
             Book_DisableScroll(badge);
+        }
+        const auto& session = Book_State().reader.session;
+        if (session && !session->IsPageImagesMode()) {
+            AttachReadBodyInput(image);
         }
     }
 }

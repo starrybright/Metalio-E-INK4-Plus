@@ -13,11 +13,9 @@
 #include "boards/common/board/board.h"
 #include "boards/common/bluetooth/ble_page_turner.h"
 #include "boards/common/storage/sd_log_writer.h"
-#include "business/bluetooth/bluetooth_control.h"
 #include "business/network/network_settings.h"
 #include "infra/storage/sd_paths.h"
 #include "assets/lang_screen.h"
-#include "assets/lang_bluetooth.h"
 #include "assets/lang_cellular.h"
 #include "ui/apps/settings/settings_font_tab.h"
 #include "ui/apps/settings/settings_datetime_tab.h"
@@ -124,6 +122,7 @@ enum class NetworkOrigin {
 };
 
 struct SettingsShellUi {
+    lv_obj_t* bluetooth_summary = nullptr; // 设置首页的蓝牙模式
     lv_obj_t* wifi_controls = nullptr;  // 仅在 Wi-Fi 列表显示的开关与连接方式
     lv_obj_t* wifi_hint = nullptr;  // 无线网络不可用时的说明
     NetworkOrigin network_origin = NetworkOrigin::Settings; // 网络设置的返回目标
@@ -151,7 +150,9 @@ static void RefreshWifiPanel() {
     if (enabled && s_ui.wifi_shown) {
         return;
     }
-    if (enabled && NetworkScreen::BuildSettings(s_ui.content_page)) {
+    // 开关打开后先等驱动启动完成再接入面板，避免唯一一次自动扫描与启动过程冲突。
+    const bool ready = enabled && !NetworkSwitchBusy(NetworkWifiGetSwitchState());
+    if (ready && NetworkScreen::BuildSettings(s_ui.content_page)) {
         s_ui.wifi_shown = true;
         lv_obj_add_flag(s_ui.wifi_hint, LV_OBJ_FLAG_HIDDEN);
         return;
@@ -415,15 +416,9 @@ static void CreateHomeRow(lv_obj_t* parent, SettingsTab id) {
         case SettingsTab::kCellular:
             std::snprintf(summary, sizeof(summary), "%s", SettingsNetworkTab_Status(id == SettingsTab::kCellular).c_str());
             break;
-        case SettingsTab::kBluetooth: {
-            const auto mode = BluetoothCurrentMode();
-            const char* text = mode == BtMode::kMode1 ? LangString_BT_MODE1 :
-                               mode == BtMode::kMode2 ? LangString_BT_MODE2 :
-                               mode == BtMode::kMode3 ? LangString_BT_MODE3 :
-                               mode == BtMode::kMode5 ? LangString_BT_MODE5 : LangString_COMMON_UNKNOWN;
-            std::snprintf(summary, sizeof(summary), "%s", text);
+        case SettingsTab::kBluetooth:
+            std::snprintf(summary, sizeof(summary), "%s", BluetoothScreen::CurrentModeName());
             break;
-        }
         case SettingsTab::kPager: {
             const auto pager = BlePageTurnerGetSnapshot();
             std::snprintf(summary, sizeof(summary), "%s", pager.state == BlePageTurnerState::kConnected
@@ -471,6 +466,10 @@ static void CreateHomeRow(lv_obj_t* parent, SettingsTab id) {
             break;
     }
     auto* row = SettingsCreateListRow(parent, name, summary, OnHomeRowClicked, index);
+    if (id == SettingsTab::kBluetooth) {
+        s_ui.bluetooth_summary = lv_obj_get_child(row, 1);
+        lv_obj_null_on_delete(&s_ui.bluetooth_summary);
+    }
     auto* icon = lv_label_create(row);
     lv_label_set_text(icon, TabIcon(id));
     lv_obj_set_style_text_font(icon, id == SettingsTab::kFont ? UiFont() : &font_awesome_30_1, 0);
@@ -552,7 +551,6 @@ static void OnScreenDeleted(lv_event_t* e) {
     if (lv_event_get_target(e) != s_settings_scr) {
         return;
     }
-    SettingsClearDeviceProfile();
     SettingsLogUpload_Teardown();
     TearDownActiveTab();
     s_ui = {};
@@ -715,6 +713,12 @@ static lv_obj_t* CreateInternal(SettingsTab open_tab, NetworkOrigin origin = Net
     }
     ESP_LOGI(TAG, "settings ready tabs=%d open=%d haptic=%d", kTabCount, (int)open_tab, HapticIsEnabled() ? 1 : 0);
     s_page_lifecycle.Bind(scr, {[] {
+        if (auto* label = s_ui.bluetooth_summary) {
+            const char* mode = BluetoothScreen::CurrentModeName();
+            if (std::strcmp(lv_label_get_text(label), mode) != 0) {
+                lv_label_set_text(label, mode);
+            }
+        }
         RefreshWifiPanel();
         SettingsKeysRefresh();
     }, [](UiPagePowerEvent event) {

@@ -3,11 +3,11 @@
 #include <lvgl.h>
 #include "business/network/wifi_setup.h"
 
-/** @brief 绑定普通配网页或传输子页面的更新、离页与待机协作。 */
+/** @brief 绑定网络页面生命周期并发起首次扫描。 */
 void Network_BindWifiSetup(lv_obj_t* root);
 
 /** @brief 请求扫描，结果由页面生命周期更新接收。 */
-void Network_ScheduleScan();
+void Network_ScheduleScan(lv_event_t* event = nullptr);
 
 /** @brief 提交连接，不在UI线程初始化驱动或保存配置。 */
 void Network_ScheduleConnect(const std::string& ssid, const std::string& password);

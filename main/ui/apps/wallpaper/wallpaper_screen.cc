@@ -366,8 +366,9 @@ void WallpaperScreen::SetDecodePaused(bool paused) {
         if (state.preview.raster == nullptr) {
             ScheduleLoadPreview(state.preview.idx);
         }
-    } else {
-        ScheduleThumbFill();
+    } else if (state.sd_ready) {
+        // 待机时 SD 目录分页已取消，重新请求当前页后再加载缩略图。
+        CollectWallpapers();
     }
 }
 

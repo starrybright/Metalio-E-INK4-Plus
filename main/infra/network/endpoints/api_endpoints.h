@@ -10,6 +10,7 @@ inline const char* const kApiProfileRebuildUrl = cloudzao_profile_rebuild_url;
 inline const char* const kApiAppDownloadUrl = cloudzao_app_download_url;
 inline const char* const kApiHost = cloudzao_host;
 inline const char* const kApiDefaultOtaUrl = cloudzao_ota_url;
+inline const char* const kApiBtOtaUrl = cloudzao_bt_ota_url;
 inline const char* const kApiBookToolsUrl = cloudzao_book_tools_url;
 inline const char* const kApiFontPackDownloadUrl = cloudzao_font_pack_download_url;
 
@@ -97,7 +98,7 @@ inline std::string ApiVisionUploadUrl() {
     return std::string(cloudzao_vision_upload_host) + kApiVisionUpload;
 }
 
-/** @brief 设备套餐余额：GET …/plan/balance?deviceId=<mac> */
+/** @brief 构建设备套餐余额查询地址 */
 inline std::string ApiPlanBalanceUrl(const std::string& device_id) {
     if (!cloudzao_plan_balance_url[0] || device_id.empty()) {
         return {};

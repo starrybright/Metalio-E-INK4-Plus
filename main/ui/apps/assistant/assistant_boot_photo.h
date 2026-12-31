@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <lvgl.h>
 
 /**
  * @brief 百问 AI：申请拍摄一张待发送照片
@@ -9,10 +10,11 @@
  */
 bool AssistantBootPhoto_OnDoubleClick();
 
-struct _lv_obj_t;
-
 /** @brief 创建待发送照片区域，宿主为百问页面 */
-void AssistantPhoto_Create(_lv_obj_t* screen);
+void AssistantPhoto_Create(lv_obj_t* screen);
+
+/** @brief 在界面线程打开触点处的对话图片，返回是否已消费点击 */
+bool AssistantPhoto_OpenImageAt(const lv_point_t& point);
 
 /** @brief 离页清理照片及控件引用，使异步任务失效 */
 void AssistantPhoto_Reset();
@@ -20,8 +22,8 @@ void AssistantPhoto_Reset();
 /** @brief 待机时使异步任务失效并关闭大图，保留待发送照片 */
 void AssistantPhoto_Suspend();
 
-/** @brief 关闭大图；返回是否消费返回操作 */
-bool AssistantPhoto_ClosePreview();
+/** @brief 关闭大图并返回是否已关闭，清空对话时仅关闭消息图片 */
+bool AssistantPhoto_ClosePreview(bool chat_only = false);
 
 /** @brief 检查本地照片操作是否允许开始录音，并显示必要提示 */
 bool AssistantPhoto_AllowListening();

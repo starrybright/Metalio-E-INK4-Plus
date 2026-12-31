@@ -27,7 +27,6 @@
 #include "infra/storage/sd_file_commit.h"
 #include "boards/common/storage/sd_access.h"
 #include "infra/storage/sd_paths.h"
-#include "sysmgmt/tasks/task_executor.h"
 #include "sysmgmt/power/power_lifecycle.h"
 
 static constexpr const char* kRecordTag = "AppRecord";
@@ -137,26 +136,7 @@ static int AppRecordAcquire(AppAudioRecorder& r) {
     if (!BluetoothAudio_WaitModeReady(kBluetoothAudioInitWaitMs, [&r] { return AppRecordVisible(r) && !r.stop.load(); })) {
         return XZ_APP_ERR_NOT_READY;
     }
-    std::atomic<int> result{0};
-    const bool queued = TaskExecutor::Schedule(
-        [&r, &result] {
-            try {
-                result.store(AudioRuntime::GetInstance().AcquireLocalRecording(&r) ? 1 : -1);
-            } catch (...) {
-                AudioRuntime::GetInstance().ReleaseLocalPlayback(&r);
-                ESP_LOGE(kRecordTag, "operation=record stage=acquire result=exception");
-                result.store(-1);
-            }
-        },
-        TaskDomain::Audio);
-    if (!queued) {
-        return XZ_APP_ERR_BUSY;
-    }
-    // NVS 读取必须使用内部 RAM 栈；投递后等待回调完成，防止悬空引用。
-    while (!result.load()) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-    return result.load() == 1 ? XZ_APP_OK : XZ_APP_ERR_BUSY;
+    return AudioRuntime::GetInstance().AcquireLocalRecording(&r) ? XZ_APP_OK : XZ_APP_ERR_BUSY;
 }
 
 static int AppRecordTake(AppAudioRecorder& r) {
@@ -326,7 +306,7 @@ int AppRecordCaps(xz_app_audio_caps_t* result) {
         (codec->input_channels() != 1 && !(codec->input_channels() == 2 && codec->input_reference()))) {
         return XZ_APP_ERR_UNSUPPORTED;
     }
-    const xz_app_audio_caps_t caps{sizeof(caps), XZ_APP_AUDIO_WAV_PCM, XZ_APP_AUDIO_SD, 16000, 1};
+    const xz_app_audio_caps_t caps{sizeof(caps), XZ_APP_AUDIO_WAV_PCM, XZ_APP_AUDIO_SD, 16000, 1, {16000}};
     std::memcpy(result, &caps, std::min<size_t>(result->struct_size, sizeof(caps)));
     return XZ_APP_OK;
 }

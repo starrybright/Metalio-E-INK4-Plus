@@ -552,7 +552,14 @@ epdfont_t* epdfont_open(const char* path) {
         }
     }
     if (sized_ef) {
-        const lv_font_t* extension = fontpack_lv_font_sd(static_cast<uint16_t>(size), bpp);
+        // 上游：misans 25/30 先用 Flash 主字庫（其本身再回退 SD 擴展）；
+        // 其他字族維持我方 SD 擴展字庫，避免缺字換成介面字族。
+        const bool misans = std::strncmp(name, "misans_", 7) == 0;
+        const lv_font_t* extension = (misans && (size == 25 || size == 30)) ?
+            fontpack_lv_font_get(static_cast<uint16_t>(size), bpp) : nullptr;
+        if (!extension) {
+            extension = fontpack_lv_font_sd(static_cast<uint16_t>(size), bpp);
+        }
         if (extension) {
             f->fallback = *extension;
             f->fallback.line_height = f->lv.line_height;

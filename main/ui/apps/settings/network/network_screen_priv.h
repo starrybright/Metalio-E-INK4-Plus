@@ -88,13 +88,7 @@ struct SavedActionCtx {
     std::string ssid;  // 按网络名称定位，避免列表重排后下标失效
 };
 
-struct NetworkStatusMessage {
-    uint32_t generation = 0;  // 发起页面的代次
-    char text[160] = {};  // 状态文案
-};
-
 struct NetworkUiState {
-    std::atomic<uint32_t> generation{0};  // 过滤页面切换前排队的异步结果
     UiWidgets ui{};
     std::vector<ApItem> scan_results;
     bool settings_mode = false;  // 设置页复用扫描和连接逻辑，保持文件服务关闭
@@ -103,13 +97,11 @@ struct NetworkUiState {
     bool transfer_mode = false;      // 连接后提供局域网文件传输
     ApTransferInfo transfer_info{};  // 已启动服务的网址
     std::atomic<bool> screen_active{false};
-    std::atomic<bool> scan_in_progress{false};
+    bool scan_in_progress = false;  // 已请求扫描，含等待旧会话关闭的时间
     std::atomic<bool> connect_in_progress{false};
     Tab tab = Tab::kNearby;
     int nearby_page = 0;
     int saved_page = 0;
-    bool transfer_scan_pending = false;         // 扫描结果提示结束前暂不显示列表
-    std::string transfer_scan_message;          // 居中显示的扫描结果提示
     lv_timer_t* transfer_scan_timer = nullptr;  // 扫描结果提示结束后展开列表
     int nearby_page_size = kPageSizeFallback;
     int saved_page_size = kPageSizeFallback;
@@ -120,14 +112,11 @@ struct NetworkUiState {
     lv_timer_t* fail_close_timer = nullptr;
 };
 
-/** @brief 网络屏 UI 单例（先清 in-progress，再投递 UI） */
+/** @brief 获取网络页面的 UI 状态 */
 NetworkUiState& Network_State();
 
 /** @brief 重建当前列表页 */
 void Network_RebuildListPage();
-
-/** @brief 进入后自动扫一次 */
-void Network_ScheduleScan();
 
 /** @brief 调度连接指定 SSID */
 void Network_ScheduleConnect(const std::string& ssid, const std::string& password);
@@ -144,12 +133,11 @@ void Network_CloseStatusOverlay();
 /** @brief 打开状态遮罩 */
 void Network_OpenStatusOverlay(const char* msg);
 
-
 /** @brief 设置 Tab 按钮选中样式 */
 void Network_StyleTabBtn(lv_obj_t* btn, bool selected);
 
 /** @brief 设置扫描按钮可用样式 */
-void Network_StyleScanBtn(bool enabled);
+void Network_StyleScanBtn();
 
 /** @brief 网络屏 UI 字体 */
 const lv_font_t* Network_UiFont();
@@ -172,12 +160,6 @@ void Network_StyleWifiNameRow(lv_obj_t* row, lv_obj_t* name);
 /** @brief 创建统一风格按钮 */
 lv_obj_t* Network_MakeBtn(lv_obj_t* parent, const char* text, lv_coord_t w, lv_coord_t h, lv_event_cb_t cb,
                           void* user_data = nullptr);
-
-/** @brief 投递状态文案到 UI 线程 */
-void Network_PostStatus(const char* text);
-
-/** @brief 显示扫描结果提示，结束后展开 WIFI 分组列表 */
-void Network_PostScanResult(const char* text);
 
 /** @brief 投递重建列表到 UI 线程 */
 void Network_PostRebuildList();

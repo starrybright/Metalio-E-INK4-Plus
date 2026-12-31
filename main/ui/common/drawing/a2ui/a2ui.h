@@ -6,6 +6,9 @@
 #include "esp_err.h"
 #include "lvgl.h"
 
+#define A2UI_CARD_PADDING 12  // 卡片默认内边距，单位为像素
+#define A2UI_CARD_BORDER 2    // 卡片边框宽度，单位为像素
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -31,6 +34,9 @@ typedef struct {
         .on_action = NULL,    \
         .user_ctx = NULL,     \
     }
+
+/** @brief 获取文本样式的基础字距，分页与绘制共用。 */
+int32_t a2ui_variant_letter_space(const char* variant);
 
 /**
  * @brief 初始化显示、字体和动作回调；不建立网络连接。

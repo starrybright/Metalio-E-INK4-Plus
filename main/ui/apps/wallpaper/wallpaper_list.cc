@@ -153,6 +153,13 @@ static void WallpaperDirectoryTick(lv_timer_t*) {
         if (result.page != st.list.list_page) {
             return;
         }
+        if (result.ok && result.entries.empty() && result.page > 0) {
+            // 目錄計數可能尚未完成，先回退一頁，再按已知頁數限制範圍。
+            --st.list.list_page;
+            Wallpaper_ClampListPage();
+            RebuildListPage();
+            return;
+        }
         std::vector<FileEntry> candidate;
         candidate.reserve(result.entries.size());
         for (const auto& item : result.entries) {

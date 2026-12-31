@@ -10,6 +10,7 @@
 #include <esp_log.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <iot_button.h>
@@ -22,6 +23,7 @@
 #include "boards/common/input/touch/cst816s/touch_input.h"
 #include "boards/common/io/IOExpander.hpp"
 #include "boards/common/io/uart_gpio/uart_gpio.h"
+#include "boards/common/power/battery_gauge/battery_gauge.h"
 #include "boards/common/power/power_hw.h"
 #include "boards/common/storage/SdCardManager.hpp"
 #include "boards/common/storage/sd_access.h"
@@ -44,10 +46,10 @@ static bool s_sd_restore_needed = false;
 static bool s_standby_rails_prepared = false;
 static std::atomic<uint32_t> s_key_wake_latch{0};
 
-static std::atomic<bool> s_mode4_ack{false};
-static std::atomic<bool> s_bt_chip_sleeping{false};
-static bool s_wake_sent = false;
-static bool s_wake_retried = false;
+enum class BtPower { Active, Parked, Probing, AwaitingSd };
+static std::atomic<BtPower> s_bt_power{BtPower::Active};
+static int64_t s_mode4_park_us = 0; // 模式 4 应答早于实际关机，由外设锁保护
+static bool s_wake_retried = false; // 每次休眠最多补发一次唤醒脉冲
 static std::atomic<int> s_pa_level{-1}; // 模式切换后原电平失效
 
 static adc_oneshot_unit_handle_t s_charge_adc = nullptr;
@@ -58,6 +60,9 @@ static bool VolumeWakeEnabled() {
 }
 
 void LiteChargeInit() {
+    if (s_charge_adc) {
+        return;
+    }
     adc_unit_t unit;
     ESP_RETURN_VOID_ON_ERROR(adc_oneshot_io_to_channel(BOARD_CHARGE_STAT_GPIO, &unit, &s_charge_channel), TAG,
                              "charge ADC GPIO mapping");
@@ -81,12 +86,12 @@ void LiteChargeInit() {
     s_charge_adc = adc;
 }
 
-LiteChargeState LiteChargeGetStatus() {
+BatteryGauge::ChargeState BatteryGauge::ReadBoardChargeState() {
     if (!s_charge_adc) {
-        return LiteChargeState::Unavailable;
+        return ChargeState::Unavailable;
     }
     if (gpio_get_level(BOARD_CHARGE_DONE_GPIO) == 0) {
-        return LiteChargeState::Full;
+        return ChargeState::Full;
     }
     int raw = 0;
     static bool read_failed = false;
@@ -96,24 +101,11 @@ LiteChargeState LiteChargeGetStatus() {
     }
     read_failed = err != ESP_OK;
     if (read_failed) {
-        return LiteChargeState::Unavailable;
+        return ChargeState::Unavailable;
     }
     // 按 12 位 ADC 和 3.3 V 满量程估算电阻网络电压。
     const int mv = raw * 3300 / 4095;
-    return mv > BOARD_CHARGE_USB_ABSENT_MAX_MV ? LiteChargeState::Charging : LiteChargeState::Discharging;
-}
-
-void LitePowerOnUartData(const std::vector<uint8_t>& data) {
-    // 串口接收任务可能分包交付同一行。
-    static constexpr char ack[] = "SET MODE 4";
-    static size_t matched = 0;
-    for (uint8_t ch : data) {
-        matched = ch == ack[matched] ? matched + 1 : size_t(ch == ack[0]);
-        if (matched == sizeof(ack) - 1) {
-            s_mode4_ack.store(true);
-            matched = 0;
-        }
-    }
+    return mv > BOARD_CHARGE_USB_ABSENT_MAX_MV ? ChargeState::Charging : ChargeState::Discharging;
 }
 
 struct LitePeripheralPin {
@@ -165,15 +157,12 @@ static esp_err_t SleepBtChipLocked() {
     for (auto& [pin, saved] : s_comm_pins) {
         ESP_RETURN_ON_ERROR(gpio_get_io_config(pin, &saved), TAG, "save peripheral IO");
     }
-    s_mode4_ack.store(false);
-    if (!uart.sendString("AT+MODE=4\r")) {
-        ESP_LOGW(TAG, "Bluetooth chip sleep command failed");
+    const auto result = BluetoothAudio_SendMode(4);
+    if (result != ESP_OK && result != ESP_ERR_TIMEOUT) {
+        ESP_LOGW(TAG, "Bluetooth chip sleep skipped code=%d", int(result));
         return ESP_OK;
     }
-    for (int i = 0; i < 50 && !s_mode4_ack.load(); ++i) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-    if (!s_mode4_ack.load()) {
+    if (result == ESP_ERR_TIMEOUT) {
         // 兼容未实现模式 4 的固件，仍能响应时不得驱动正在输出时钟的 BCLK。
         if (IOExpander::getInstance().setLevel(IOExpander::Pin::SCREEN_SOCKET_PWR, false) == ESP_OK) {
             ESP_LOGW(TAG, "Bluetooth chip mode 4 unconfirmed, UART active");
@@ -183,26 +172,56 @@ static esp_err_t SleepBtChipLocked() {
     }
     UartGpioPause();
     BluetoothAudio_OnPowerOff();
-    s_bt_chip_sleeping.store(true);
+    s_bt_power = BtPower::Parked;
+    s_mode4_park_us = esp_timer_get_time();
+    s_wake_retried = false;
     ESP_RETURN_ON_ERROR(SetPeripheralPinsParked(true, s_comm_pins), TAG, "park Bluetooth chip");
-    ESP_LOGI(TAG, "Bluetooth chip parked mode4_ack=%d", int(s_mode4_ack.load()));
+    ESP_LOGI(TAG, "Bluetooth chip parked mode4_ack=%d", int(result == ESP_OK));
     return ESP_OK;
 }
 
-esp_err_t LitePulseBtChipWake() {
+static esp_err_t PulseBtChipWake(unsigned low_ms, int64_t parked_us = 0) {
     // BCLK 在蓝牙芯片运行时是时钟输出，检测到活动时不能拉低。
     ESP_RETURN_ON_ERROR(gpio_set_direction(BT_CHIP_WAKE_GPIO, GPIO_MODE_INPUT), TAG, "sample BCLK");
-    const int initial = gpio_get_level(BT_CHIP_WAKE_GPIO);
-    for (int i = 0; i < 512; ++i) {
-        if (gpio_get_level(BT_CHIP_WAKE_GPIO) != initial) {
-            ESP_LOGI(TAG, "Bluetooth BCLK active, skipping wake pulse");
+    // V1.14 从模式应答到停机约 510 ms，快速唤醒时需等时钟连续静止。
+    const int64_t start = esp_timer_get_time();
+    constexpr int64_t kMinParkUs = 550000;
+    constexpr int64_t kTransitionUs = 650000;
+    const bool transitioning = parked_us > 0 && start - parked_us < kTransitionUs;
+    auto clock_active = [](int initial) {
+        for (int i = 0; i < 512; ++i) {
+            if (gpio_get_level(BT_CHIP_WAKE_GPIO) != initial) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (transitioning) {
+        int quiet = 0;
+        for (;;) {
+            quiet = clock_active(gpio_get_level(BT_CHIP_WAKE_GPIO)) ? 0 : quiet + 1;
+            const int64_t now = esp_timer_get_time();
+            // 临近截止时收到唤醒请求，也要留足连续采样时间。
+            if ((now - parked_us >= kMinParkUs && quiet >= 3) ||
+                (now - parked_us >= kTransitionUs && now - start >= 60000)) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(10) + 1);
+        }
+        if (quiet < 3) {
+            ESP_LOGW(TAG, "BCLK not stable, skipping wake pulse");
             return ESP_OK;
         }
+    }
+    const int initial = gpio_get_level(BT_CHIP_WAKE_GPIO);
+    if (clock_active(initial)) {
+        ESP_LOGI(TAG, "Bluetooth BCLK active, skipping wake pulse");
+        return ESP_OK;
     }
     ESP_RETURN_ON_ERROR(gpio_set_level(BT_CHIP_WAKE_GPIO, 0), TAG, "preset Bluetooth chip wake");
     ESP_RETURN_ON_ERROR(gpio_od_enable(BT_CHIP_WAKE_GPIO), TAG, "Bluetooth chip open drain");
     ESP_RETURN_ON_ERROR(gpio_output_enable(BT_CHIP_WAKE_GPIO), TAG, "assert Bluetooth chip wake");
-    vTaskDelay(pdMS_TO_TICKS(700) + 1);
+    vTaskDelay(pdMS_TO_TICKS(low_ms) + 1);
     const int asserted = gpio_get_level(BT_CHIP_WAKE_GPIO);
     ESP_RETURN_ON_ERROR(gpio_output_disable(BT_CHIP_WAKE_GPIO), TAG, "release Bluetooth chip wake");
     ESP_RETURN_ON_ERROR(gpio_od_disable(BT_CHIP_WAKE_GPIO), TAG, "restore BCLK input");
@@ -211,55 +230,90 @@ esp_err_t LitePulseBtChipWake() {
     return ESP_OK;
 }
 
-static esp_err_t WakeBtChip(std::unique_lock<std::mutex>& lock) {
-    if (!s_bt_chip_sleeping.load()) {
+esp_err_t LitePulseBtChipWake() {
+    return PulseBtChipWake(700);
+}
+
+static void RestoreWakePins() {
+    std::lock_guard<std::mutex> lock(s_peripheral_mutex);
+    if (s_bt_power != BtPower::Active || s_supply != PeripheralSupply::On) {
+        return;
+    }
+    auto& io = IOExpander::getInstance();
+    ESP_ERROR_CHECK_WITHOUT_ABORT(io.setLevel(IOExpander::Pin::SCREEN_SOCKET_PWR, true));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(LiteSetTouchReset(s_touch_held ? 0 : 1));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(io.setLevel(IOExpander::Pin::PA, s_pa_level.load() == 1));
+}
+
+void LiteInitBluetooth() {
+    BluetoothAudio_Init({BT_AUDIO_UART_PORT, false, power_hw_pa_set, nullptr, BOARD_BT_DEVICE_NAME, true,
+                         [] {
+                             const auto wait = power_hw_callbacks()->wait_wake_frame;
+                             return wait && wait() && UartGpioRefreshInputs() == ESP_OK;
+                         },
+                         RestoreWakePins}, nullptr);
+}
+
+static esp_err_t WakeBtChip(std::unique_lock<std::mutex>& lock, bool standby = false) {
+    if (s_bt_power == BtPower::Active || s_bt_power == BtPower::AwaitingSd) {
         return ESP_OK;
     }
-    if (!s_wake_sent) {
-        ESP_RETURN_ON_ERROR(LitePulseBtChipWake(), TAG, "wake Bluetooth chip");
+    if (s_bt_power == BtPower::Parked) {
+        const unsigned wake_ms = standby ? (s_wake_retried ? 1000U : 800U) : 700U;
+        const int64_t parked_us = standby && !s_wake_retried ? s_mode4_park_us : 0;
+        ESP_RETURN_ON_ERROR(PulseBtChipWake(wake_ms, parked_us), TAG, "wake Bluetooth chip");
         ESP_RETURN_ON_ERROR(SetPeripheralPinsParked(false, s_comm_pins), TAG, "restore Bluetooth chip");
         ESP_RETURN_ON_ERROR(uart_set_pin(BT_AUDIO_UART_PORT, BT_AUDIO_TX_PIN, BT_AUDIO_RX_PIN,
                                          UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE), TAG, "restore Bluetooth UART");
-        BluetoothAudio_OnPowerRestored();
-        s_wake_sent = true;
+        s_bt_power = BtPower::Probing;
+        if (standby) {
+            vTaskDelay(pdMS_TO_TICKS(wake_ms));
+        } else {
+            BluetoothAudio_OnPowerRestored();
+        }
     }
-    // 模式切换会重配扩展引脚。等待期间保持 GPIO 协议暂停，避免与电源策略互相等待。
-    lock.unlock();
-    const bool ready = BluetoothAudio_WaitModeReady(7000);
-    lock.lock();
-    if (!s_bt_chip_sleeping.load()) {
-        return ESP_OK;
-    }
-    if (!ready) {
-        if (BluetoothAudio_GetState() == BluetoothAudioState::Initializing) {
+
+    bool ready = false;
+    if (!standby) {
+        // 关机准备沿用原有音频初始化流程，等待期间释放外设锁。
+        lock.unlock();
+        ready = BluetoothAudio_WaitModeReady(7000);
+        lock.lock();
+        if (s_bt_power != BtPower::Probing) {
+            return ESP_OK;
+        }
+        if (!ready && BluetoothAudio_GetState() == BluetoothAudioState::Initializing) {
             ESP_LOGW(TAG, "Bluetooth mode still pending, deferring GPIO restore");
             return ESP_ERR_TIMEOUT;
         }
     }
-    const esp_err_t protocol = UartGpioResume();
+    // 首次待机唤醒分两轮短探测，补发一次脉冲后恢复常规探测次数。
+    const bool quick_probe = standby && !s_wake_retried;
+    esp_err_t protocol = quick_probe ? UartGpioResume(2) : UartGpioResume();
+    if (quick_probe && protocol != ESP_OK) {
+        protocol = UartGpioResume(2);
+    }
     if (protocol != ESP_OK) {
         // 音频与 GPIO 均无应答时只补一次完整唤醒，避免反复切换模式。
         if (!ready && protocol == ESP_ERR_TIMEOUT && !s_wake_retried) {
-            s_wake_retried = true;
             ESP_LOGW(TAG, "Bluetooth wake timeout, retrying once RX=%d", gpio_get_level(BT_AUDIO_RX_PIN));
             ESP_RETURN_ON_ERROR(SetPeripheralPinsParked(true, s_comm_pins), TAG, "park Bluetooth chip for retry");
             BluetoothAudio_OnPowerOff();
-            s_wake_sent = false;
+            s_bt_power = BtPower::Parked;
+            s_wake_retried = true;
         }
         return protocol;
     }
     s_pa_level.store(-1);
     ESP_RETURN_ON_ERROR(power_hw_pa_set(false), TAG, "restore PA off");
     ESP_RETURN_ON_ERROR(IOExpander::getInstance().setLevel(IOExpander::Pin::CELL_RESET, false), TAG, "restore cellular reset");
-    s_bt_chip_sleeping.store(false);
-    s_wake_sent = false;
-    s_wake_retried = false;
+    s_bt_power = standby ? BtPower::AwaitingSd : BtPower::Active;
     ESP_LOGI(TAG, "Bluetooth chip awake, GPIO restored audio=%d", int(ready));
     return ESP_OK;
 }
 
 static esp_err_t RestoreSupplyLocked() {
-    if (s_bt_chip_sleeping.load()) {
+    if (s_bt_power == BtPower::Parked || s_bt_power == BtPower::Probing) {
         return ESP_ERR_INVALID_STATE;
     }
     if (s_supply == PeripheralSupply::On) {
@@ -486,7 +540,7 @@ esp_err_t power_hw_light_sleep_once(uint64_t max_sleep_us) {
     const bool boot_low = gpio_get_level(BOOT_BUTTON_GPIO) == 0;
     const bool power_low = gpio_get_level(POWER_BUTTON_GPIO) == 0;
     uint32_t latch = (boot_low ? 1u : 0u) | (power_low ? 2u : 0u);
-    if (!s_bt_chip_sleeping.load()) {
+    if (s_bt_power == BtPower::Active) {
         UartGpioRefreshInputs();
         auto& io = IOExpander::getInstance();
         uint8_t level = 1;
@@ -543,8 +597,7 @@ esp_err_t power_hw_sd_park(void) {
     return ESP_OK;
 }
 
-esp_err_t power_hw_sd_restore(void) {
-    std::lock_guard<std::mutex> lock(s_peripheral_mutex);
+static esp_err_t RestoreStandbySdLocked() {
     if (!s_sd_parked) {
         return ESP_OK;
     }
@@ -561,6 +614,19 @@ esp_err_t power_hw_sd_restore(void) {
     }
     s_sd_parked = false;
     return ESP_OK;
+}
+
+esp_err_t power_hw_sd_restore(void) {
+    std::unique_lock<std::mutex> lock(s_peripheral_mutex);
+    const auto err = RestoreStandbySdLocked();
+    if (s_bt_power == BtPower::AwaitingSd) {
+        // 切换模式会重置扩展引脚，挂载尝试结束后才能恢复音频。
+        s_bt_power = BtPower::Active;
+        lock.unlock();
+        BluetoothAudio_OnPowerRestored(true);
+        BluetoothAudio_RequestModeInit();
+    }
+    return err;
 }
 
 esp_err_t power_hw_standby_rails_park(void) {
@@ -609,19 +675,43 @@ esp_err_t power_hw_standby_rails_park(void) {
 }
 
 esp_err_t power_hw_standby_rails_restore(void) {
+    bool touch_restored = false;
     {
         std::unique_lock<std::mutex> lock(s_peripheral_mutex);
-        const esp_err_t wake = WakeBtChip(lock);
+        const auto* callbacks = power_hw_callbacks();
+        const bool standby = callbacks->wake_requested && callbacks->wake_requested();
+        esp_err_t wake = WakeBtChip(lock, standby);
+        if (standby && wake == ESP_ERR_TIMEOUT && s_wake_retried && s_bt_power == BtPower::Parked) {
+            lock.unlock();
+            vTaskDelay(pdMS_TO_TICKS(150));
+            lock.lock();
+            wake = WakeBtChip(lock, true);
+        }
         if (wake != ESP_OK) {
             return wake;
         }
-        ESP_RETURN_ON_ERROR(RestorePanelLocked(), TAG, "standby display");
-        if (s_touch_held) {
-            // 触摸故障不阻塞屏幕、SD 和实体键恢复，错误由触摸恢复流程记录。
-            if (RestoreTouchLocked() == ESP_OK && s_after_touch_wake) {
-                s_after_touch_wake();
+        const auto panel = RestorePanelLocked();
+        if (panel != ESP_OK) {
+            if (s_bt_power == BtPower::AwaitingSd) {
+                // 面板恢复失败时只重新确认 GPIO 与 P10，不再发送唤醒脉冲。
+                UartGpioPause();
+                s_bt_power = BtPower::Probing;
+                s_wake_retried = true;
+                s_supply = PeripheralSupply::Unknown;
             }
+            return panel;
         }
+        if (s_bt_power == BtPower::AwaitingSd && callbacks->queue_wake_frame) {
+            callbacks->queue_wake_frame();
+        }
+        if (s_touch_held) {
+            // 触摸故障不阻塞屏幕、SD 和实体键恢复。
+            touch_restored = RestoreTouchLocked() == ESP_OK;
+        }
+    }
+    // 按键处理先取策略锁再取外设锁，通知策略前必须释放外设锁。
+    if (touch_restored && s_after_touch_wake) {
+        s_after_touch_wake();
     }
     if (!s_standby_rails_prepared) {
         return ESP_OK;
@@ -647,7 +737,7 @@ void power_hw_boot_prepare(void) {
 }
 
 esp_err_t power_hw_bt_power_reset(void) {
-    // 397没有独立蓝牙复位脚，共享电源轨不可用于单独复位。
+    // Lite 没有蓝牙复位控制，设置页不提供入口。
     ESP_LOGW(TAG, "BT hardware reset unsupported on this board");
     return ESP_ERR_NOT_SUPPORTED;
 }

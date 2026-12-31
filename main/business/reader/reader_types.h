@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -8,15 +9,19 @@
 #include "lvgl.h"
 #include "book_read_error.h"
 #include "infra/image/image_decode.h"
+#include "infra/storage/sd_data_layout.h"
 #include "config.h"
 
-enum class BookFormat : uint8_t {
-    kUnknown = 0,
-    kTxt,
-    kEpub,
-    kEbook,
-    kCbz,  // append only: POS/BKM/RSI store format as uint32
-};
+/** @brief 按章节流排版并使用书内目录的格式 */
+inline bool IsChapterBookFormat(BookFormat format) {
+    return format == BookFormat::kEpub || format == BookFormat::kMobi || format == BookFormat::kFb2;
+}
+
+/** @brief 将阅读任务的取消标志传给图片解码器，未提供标志时继续解码 */
+inline bool ReaderImageCancelled(void* context) {
+    const auto* abort = static_cast<const std::atomic<bool>*>(context);
+    return abort && abort->load();
+}
 
 enum class ContentKind : uint8_t {
     kText = 0,
@@ -28,6 +33,7 @@ struct BookInfo {
     std::string title;  // 显示名（文件名或 OPF 标题）
     std::string author;
     BookFormat format = BookFormat::kUnknown;
+    bool directory = false; // 书架目录项由文件系统识别，目录名也可能带书籍扩展名
     size_t file_size = 0;
     int64_t mtime = 0;  // 文件修改时间（秒），书库列表按最新优先排序
 };
@@ -74,6 +80,7 @@ struct Page {
 struct TextStyle {
     bool inline_images = true; // 显示书籍内图片，关闭时在源位置显示插图占位文字
     bool justify = true; // 正文续行两端对齐，关闭时横排左对齐、竖排顶端对齐
+    bool hyphenation = false; // 横排时允许添加显示用连字符（預設關，避免改變既有分頁）
     int line_gap = -1;                                   // 行间首选留白像素，负数沿用相对行距
     int letter_gap = 0;                                  // 每字额外步进像素
     int indent_chars = 2;                                // 首行缩进字数
@@ -161,6 +168,10 @@ inline const char* FormatLabel(BookFormat f) {
             return "EBOOK";
         case BookFormat::kCbz:
             return "CBZ";
+        case BookFormat::kMobi:
+            return "MOBI";
+        case BookFormat::kFb2:
+            return "FB2";
         default:
             return "?";
     }

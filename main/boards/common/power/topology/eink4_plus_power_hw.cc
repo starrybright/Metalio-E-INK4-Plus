@@ -254,7 +254,7 @@ esp_err_t power_hw_bt_power_reset(void) {
         }
     }
     if (err == ESP_OK) {
-        BluetoothAudio_OnPowerRestored();
+        BluetoothAudio_OnPowerRestored(true);
         power_hw_network_restored(true);
     }
     return err;

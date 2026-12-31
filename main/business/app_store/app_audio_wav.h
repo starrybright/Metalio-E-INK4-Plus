@@ -13,9 +13,9 @@ static inline uint32_t AppWavU32(const uint8_t* p) {
     return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
 
-/** @brief 解析 16kHz 单声道 16 位 PCM WAV，校验 RIFF 块边界并跳过未知块 */
+/** @brief 按指定采样率解析单声道 16 位 PCM WAV，校验 RIFF 块边界并跳过未知块 */
 static inline int AppWavOpen(bool (*read)(void*, uint64_t, void*, size_t), void* context, uint64_t length,
-                             AppAudioWav& wav, bool sequential = false) {
+                             AppAudioWav& wav, bool sequential = false, uint32_t rate = 16000) {
     uint8_t header[16];
     wav = {};
     if (length < 12 || !read(context, 0, header, 12)) {
@@ -46,8 +46,19 @@ static inline int AppWavOpen(bool (*read)(void*, uint64_t, void*, size_t), void*
             if (format || size < 16 || !read(context, pos, header, 16)) {
                 return XZ_APP_ERR_INVALID;
             }
-            if (header[0] != 1 || header[1] || header[2] != 1 || header[3] || AppWavU32(header + 4) != 16000 ||
-                AppWavU32(header + 8) != 32000 || header[12] != 2 || header[13] || header[14] != 16 || header[15]) {
+            // 高采样率 WAV 常用 WAVE_FORMAT_EXTENSIBLE，仅接受 16 位整数 PCM 子格式。
+            if (header[0] == 0xfe && header[1] == 0xff) {
+                constexpr uint8_t pcm[] = {1, 0, 0, 0, 0, 0, 16, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71};
+                uint8_t ext[24];
+                if (size < 40 || !read(context, pos + 16, ext, sizeof(ext))) return XZ_APP_ERR_INVALID;
+                if (ext[0] != 22 || ext[1] || ext[2] != 16 || ext[3] || std::memcmp(ext + 8, pcm, sizeof(pcm))) {
+                    return XZ_APP_ERR_UNSUPPORTED;
+                }
+            } else if (header[0] != 1 || header[1]) {
+                return XZ_APP_ERR_UNSUPPORTED;
+            }
+            if (header[2] != 1 || header[3] || AppWavU32(header + 4) != rate ||
+                AppWavU32(header + 8) != rate * 2 || header[12] != 2 || header[13] || header[14] != 16 || header[15]) {
                 return XZ_APP_ERR_UNSUPPORTED;
             }
             format = true;

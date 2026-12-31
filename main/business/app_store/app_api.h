@@ -76,7 +76,8 @@ typedef enum {
     XZ_APP_CAP_ORIENTATION = 1u << 22,  // 屏幕方向与内容区布局通知
     XZ_APP_CAP_STATUS_BAR = 1u << 23,   // 应用状态栏显隐与内容区扩展
     XZ_APP_CAP_FILES = 1u << 24,       // 应用目录内的托管文件管理与下载落盘
-    XZ_APP_CAP_BOOKS = 1u << 25        // 文件操作与下载支持 books:/ 共享书库路径
+    XZ_APP_CAP_BOOKS = 1u << 25,       // 文件操作与下载支持 books:/ 共享书库路径
+    XZ_APP_CAP_FONTS = 1u << 26        // 文件操作与下载支持 fonts_ttf:/ 源字体和 fonts:/ 字库路径
 } xz_app_capability_t;
 
 typedef struct {
@@ -110,8 +111,8 @@ typedef enum {
 
 typedef enum {
     XZ_APP_AUDIO_OGG_OPUS = 1, // Ogg 封装、单声道 Opus
-    XZ_APP_AUDIO_WAV_PCM = 2, // RIFF/WAVE，16kHz 单声道 16 位 PCM
-    XZ_APP_AUDIO_MP3 = 4 // MPEG Layer III，8—48kHz 单声道或立体声，输出转换为 16kHz 单声道
+    XZ_APP_AUDIO_WAV_PCM = 2, // RIFF/WAVE，单声道 16 位 PCM，采样率须与输出一致
+    XZ_APP_AUDIO_MP3 = 4 // MPEG Layer III，8—48kHz 单声道或立体声，输出转换为指定采样率的单声道
 } xz_app_audio_format_t;
 
 typedef enum {
@@ -136,14 +137,16 @@ typedef struct {
     uint32_t offset;       // 音频在资源节中的起始字节，SD/URL 来源必须为零
     uint32_t length;       // 资源区域长度；零表示从 offset 到资源节末尾，SD/URL 来源必须为零
     uint32_t flags;        // xz_app_audio_flag_t；默认零，旧结构未提供时也按零处理
+    uint32_t sample_rate;  // 播放输出 Hz，零或未提供时使用默认采样率
 } xz_app_audio_config_t;
 
 typedef struct {
     uint32_t struct_size;  // 调用前设置容量，返回宿主结构大小
     uint32_t formats;      // 支持的 xz_app_audio_format_t 位掩码
     uint32_t sources;      // 支持的 xz_app_audio_source_t 位掩码
-    uint32_t sample_rate;  // 当前输出采样率 Hz
+    uint32_t sample_rate;  // 默认采样率 Hz
     uint32_t channels;     // 当前输出声道数
+    uint32_t sample_rates[6]; // 宿主可请求的采样率 Hz，零项忽略，实际可用性取决于编码与芯片
 } xz_app_audio_caps_t;
 
 typedef struct {
@@ -330,8 +333,8 @@ typedef enum {
 typedef struct {
     uint32_t struct_size; // 设置为本结构大小
     uint32_t operation; // xz_app_file_operation_t
-    const char* path; // 应用相对路径或 books:/ 书库路径，提交时复制
-    const char* destination; // RENAME 的新路径，其他操作为空
+    const char* path; // 应用相对路径或共享目录路径，提交时复制
+    const char* destination; // RENAME 的同根目标路径，其他操作为空
     uint64_t offset; // READ/WRITE 的字节偏移
     const void* data; // WRITE 内容，提交时复制
     uint32_t length; // READ/WRITE 每次至多 64KiB，不限制文件总大小

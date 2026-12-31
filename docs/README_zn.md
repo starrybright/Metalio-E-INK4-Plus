@@ -8,9 +8,10 @@
 
 - [设备使用](device-guide_zn.md)
 - [SD 目录与数据保护](sd-storage_zn.md)
-- [应用商店](app-store.md)
+- [应用管理与应用商店](app-store.md)
 - [按键与手势](key-bindings_zn.md)
 - [Wi-Fi 配置](wifi-config.md)
+- [书籍格式与俄语阅读](../main/business/reader/README_zn.md)
 - [书架搜索与词库](book-search_zn.md)
 - [听书与音色试听](audiobook-playback-controls.md)
 - [系统字体与扩展字库](ui-font-extension_zn.md)

@@ -7,6 +7,7 @@
 #include "src/draw/sw/blend/lv_draw_sw_blend_to_l8.h"
 #include "src/misc/lv_area_private.h"
 #include "epd_content_policy.h"
+#include "infra/image/image_tone.h"
 #include "ui/common/drawing/ui_theme.h"
 
 static EpdContentRole ContentRole(lv_obj_t* object);
@@ -160,7 +161,7 @@ static void BlendI1ImageMask(const lv_draw_sw_blend_fill_dsc_t& fill) {
     }
 }
 
-// 仅黑白 UI 和需要反色的图像逐行转换，灰度内容直接交给 LVGL 混合。
+// 图片仅在绘入图层时压暗，合成图层时保留已有灰度。
 static void Blend(lv_draw_task_t* task, const lv_draw_sw_blend_dsc_t* dsc) {
     if (dsc->opa <= LV_OPA_MIN || (dsc->mask_buf && dsc->mask_res == LV_DRAW_SW_MASK_RES_TRANSP)) {
         return;
@@ -181,8 +182,12 @@ static void Blend(lv_draw_task_t* task, const lv_draw_sw_blend_dsc_t* dsc) {
     const auto* base = static_cast<const lv_draw_dsc_base_t*>(task->draw_dsc);
     const auto role = ContentRole(base->obj);
     const bool themed = role == EpdContentRole::UiMonochrome || role == EpdContentRole::UiAntialias;
-    const bool invert = task->type == LV_DRAW_TASK_TYPE_IMAGE && themed && UiThemeIsDark();
-    const bool preserve = binary || argb || task->type == LV_DRAW_TASK_TYPE_LAYER || GrayRole(role);
+    const bool image_task = task->type == LV_DRAW_TASK_TYPE_IMAGE;
+    const bool invert = image_task && themed && UiThemeIsDark();
+    const bool gray = !binary && GrayRole(role);
+    const bool darken = image_task && gray && !themed && role != EpdContentRole::ReaderAntialias &&
+                        role != EpdContentRole::ApplicationImage;
+    const bool preserve = binary || argb || task->type == LV_DRAW_TASK_TYPE_LAYER || gray;
     lv_area_t relative = area;
     lv_area_move(&relative, -layer->buf_area.x1, -layer->buf_area.y1);
     const int width = lv_area_get_width(&area), height = lv_area_get_height(&area);
@@ -227,7 +232,7 @@ static void Blend(lv_draw_task_t* task, const lv_draw_sw_blend_dsc_t* dsc) {
             fill.color = lv_color_luminance(dsc->color) > 16 ? lv_color_white() : lv_color_black();
             fill.opa = LV_OPA_COVER;
         }
-        if (binary && task->type == LV_DRAW_TASK_TYPE_IMAGE && mask) {
+        if (binary && image_task && mask) {
             BlendI1ImageMask(fill);
         } else if (binary) {
             lv_draw_sw_blend_color_to_i1(&fill);
@@ -265,7 +270,7 @@ static void Blend(lv_draw_task_t* task, const lv_draw_sw_blend_dsc_t* dsc) {
     const int sx = area.x1 - dsc->src_area->x1;
     const int sy = area.y1 - dsc->src_area->y1;
     const auto* source = static_cast<const uint8_t*>(dsc->src_buf) + size_t(sy) * dsc->src_stride;
-    if (preserve && !invert) {
+    if (preserve && !invert && !darken) {
         image.dest_buf = dest;
         image.dest_h = height;
         if (!binary && !argb && task->type == LV_DRAW_TASK_TYPE_LAYER) {
@@ -338,7 +343,9 @@ static void Blend(lv_draw_task_t* task, const lv_draw_sw_blend_dsc_t* dsc) {
             if (invert) {
                 lum = 255 - lum;
             }
-            if (!preserve) {
+            if (darken) {
+                lum = DarkenImagePixel(lum);
+            } else if (!preserve) {
                 lum = lum > 16 ? 255 : 0;
             }
             row[x * 2] = lum;

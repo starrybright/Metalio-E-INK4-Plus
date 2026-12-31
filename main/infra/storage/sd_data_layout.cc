@@ -1,10 +1,11 @@
-#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <strings.h>
+#include <utility>
 #include <vector>
 #include <cJSON.h>
 #include <esp_random.h>
@@ -262,8 +263,12 @@ static std::string SdDataSelectStoredPath(const char* root, const std::string& k
 
 // 用户移动或改名时同步辅助文件；替换失败时保留可恢复副本。
 static bool SdDataMove(const std::string& source, const std::string& target) {
-    if (source.empty() || target.empty() || source == target) {
+    if (source.empty() || target.empty()) {
         return false;
+    }
+    // 仅更改扩展名时，按书名保存的旧封面仍在原处。
+    if (source == target) {
+        return true;
     }
     const auto backup = target + ".previous";
     bool ok = true;
@@ -310,11 +315,30 @@ fail:
     return false;
 }
 
-static bool SdDataBook(const std::string& path) {
-    auto ext = path.substr(path.find_last_of('.') == std::string::npos ? path.size() : path.find_last_of('.'));
-    std::transform(ext.begin(), ext.end(), ext.begin(),
-                   [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c; });
-    return ext == ".txt" || ext == ".epub" || ext == ".ebook" || ext == ".epu" || ext == ".ebo" || ext == ".cbz";
+// 格式识别和同名封面清理共用扩展名，包含 FAT 短文件名。
+static constexpr struct {
+    const char* suffix;
+    BookFormat format;
+} kBookExtensions[] = {
+    {".txt", BookFormat::kTxt}, {".fb2", BookFormat::kFb2},
+    {".epub", BookFormat::kEpub}, {".epu", BookFormat::kEpub},
+    {".ebook", BookFormat::kEbook}, {".ebo", BookFormat::kEbook},
+    {".mobi", BookFormat::kMobi}, {".mob", BookFormat::kMobi},
+    {".azw", BookFormat::kMobi}, {".azw3", BookFormat::kMobi}, {".prc", BookFormat::kMobi},
+    {".cbz", BookFormat::kCbz}, {".pdf", BookFormat::kCbz},
+};
+
+BookFormat DetectFormatByPath(const char* path) {
+    const char* ext = path ? std::strrchr(path, '.') : nullptr;
+    if (!ext) {
+        return BookFormat::kUnknown;
+    }
+    for (const auto& entry : kBookExtensions) {
+        if (!strcasecmp(ext, entry.suffix)) {
+            return entry.format;
+        }
+    }
+    return BookFormat::kUnknown;
 }
 
 struct SdDataCounts {
@@ -333,7 +357,10 @@ static bool SdDataRemove(const std::string& path, SdDataCounts& counts) {
 static bool SdDataWorkName(const std::string& name) {
     for (const auto* kind : {"rpages-", "rlines-", "rindex-"}) {
         const auto at = name.rfind(kind);
-        if (at == std::string::npos || (at && (name[at - 1] != '.' || !SdDataBook(name.substr(0, at - 1))))) {
+        if (at == std::string::npos) {
+            continue;
+        }
+        if (at && (name[at - 1] != '.' || DetectFormatByPath(name.substr(0, at - 1).c_str()) == BookFormat::kUnknown)) {
             continue;
         }
         size_t end = at + std::strlen(kind);
@@ -689,7 +716,7 @@ bool SdDataPreserveOrphanBookSidecar(const char* path, bool& preserved) {
                 continue;
             }
             const auto book = relative.substr(0, relative.size() - ending.size());
-            if (!SdDataBook(book)) {
+            if (DetectFormatByPath(book.c_str()) == BookFormat::kUnknown) {
                 return true;
             }
             const auto key = SdDataKey(book);
@@ -837,8 +864,8 @@ bool SdDataDeleteBookData(const char* book) {
     if (ok && have_cover) {
         const auto stem = cover.substr(0, cover.size() - 5);
         bool shared = false;
-        for (const auto* suffix : {".txt", ".epub", ".ebook", ".epu", ".ebo", ".cbz"}) {
-            shared |= SdDataExists(stem + suffix, &ok);
+        for (const auto& entry : kBookExtensions) {
+            shared |= SdDataExists(stem + entry.suffix, &ok);
         }
         if (!ok) {
             ++counts.failed;
@@ -885,30 +912,27 @@ bool SdDataDeleteWallpaperData(const char* wallpaper) {
 
 static void SdDataRelocateReadingFiles(const std::string& original, const std::string& destination,
                                       const std::string& source_key, const std::string& target_key,
-                                      bool preflight, SdDataCounts& counts) {
-    for (const auto* suffix : kReadingSuffixes) {
-        const auto old_sidecar = preflight ? std::string{} : SdDataLegacyBookPath(original.c_str(), suffix);
-        const auto new_sidecar = SdDataLegacyBookPath(destination.c_str(), suffix);
+                                      bool directory, SdDataCounts& counts) {
+    // 预检只传目标路径，正式迁移同时处理主文件和可恢复副本。
+    auto relocate = [&](const std::string& source, const std::string& target) {
         bool checked = true;
         for (const auto* tail : kRecoveryTails) {
-            for (const bool sharded : {true, false}) {
-                const auto target = SdDataStoredPath(SD_PATH_BOOK_STATE, target_key, suffix, sharded) + tail;
-                if (!preflight) {
-                    SdDataRelocateFile(SdDataStoredPath(SD_PATH_BOOK_STATE, source_key, suffix, sharded) + tail,
-                                       target, counts);
-                } else if (SdDataExists(target, &checked) || !checked) {
-                    ++counts.failed;
-                    return;
-                }
+            if (!source_key.empty()) {
+                SdDataRelocateFile(source + tail, target + tail, counts);
+            } else if (SdDataExists(target + tail, &checked) || !checked) {
+                ++counts.failed;
+                return;
             }
-            if (preflight) {
-                if (SdDataExists(new_sidecar + tail, &checked) || !checked) {
-                    ++counts.failed;
-                    return;
-                }
-            } else {
-                SdDataRelocateFile(old_sidecar + tail, new_sidecar + tail, counts);
-            }
+        }
+    };
+    for (const auto* suffix : kReadingSuffixes) {
+        for (const bool sharded : {true, false}) {
+            relocate(SdDataStoredPath(SD_PATH_BOOK_STATE, source_key, suffix, sharded),
+                     SdDataStoredPath(SD_PATH_BOOK_STATE, target_key, suffix, sharded));
+        }
+        // 整目录改名或移动时，书籍旁的旧进度和书签已经随目录迁移。
+        if (!directory) {
+            relocate(original + suffix, destination + suffix);
         }
     }
 }
@@ -921,10 +945,12 @@ bool SdDataRelocate(const char* from, const char* to, bool rollback) try {
         ESP_LOGE(SdData_TAG, "auxiliary relocation inspect failed errno=%d", errno);
         return false;
     }
+    const bool directory = S_ISDIR(st.st_mode);
     const auto destination_length = std::strlen(to);
     auto relocate = [&](const std::string& destination, bool preflight) {
         std::string relative, original_relative;
-        const bool book = SdDataBook(destination) && SdDataRelative(destination.c_str(), SD_PATH_BOOKS, relative);
+        const auto format = DetectFormatByPath(destination.c_str());
+        const bool book = format != BookFormat::kUnknown && SdDataRelative(destination.c_str(), SD_PATH_BOOKS, relative);
         if (preflight && !book) {
             return;
         }
@@ -942,7 +968,7 @@ bool SdDataRelocate(const char* from, const char* to, bool rollback) try {
             if (SdDataHasBookMetadata(SdDataRecordDirectory(relative, target_key), &checked) || !checked) {
                 ++counts.failed;
             } else {
-                SdDataRelocateReadingFiles({}, destination, {}, target_key, true, counts);
+                SdDataRelocateReadingFiles({}, destination, {}, target_key, directory, counts);
             }
             return;
         }
@@ -958,10 +984,8 @@ bool SdDataRelocate(const char* from, const char* to, bool rollback) try {
         if (book) {
             const auto source_record = SdDataRecordDirectory(original_relative, source_key);
             const auto target_record = SdDataRecordDirectory(relative, target_key);
-            const bool same_name = original_relative.substr(original_relative.find_last_of('/') + 1) ==
-                                   relative.substr(relative.find_last_of('/') + 1);
-            bool move_reading_records = same_name;
-            if (same_name && SdDataHasBookMetadata(source_record)) {
+            bool move_reading_records = DetectFormatByPath(original_relative.c_str()) == format;
+            if (move_reading_records && SdDataHasBookMetadata(source_record)) {
                 SdBookRecord record;
                 struct stat source{};
                 if (SdDataReadBookRecord(source_record, record) != SdBookRecordStatus::Ok ||
@@ -1001,15 +1025,17 @@ bool SdDataRelocate(const char* from, const char* to, bool rollback) try {
                 }
             }
             if (move_reading_records) {
-                SdDataRelocateReadingFiles(original, destination, source_key, target_key, false, counts);
+                SdDataRelocateReadingFiles(original, destination, source_key, target_key, directory, counts);
             }
             for (const auto* suffix : kSdDataCacheSuffixes) {
                 for (const bool sharded : {true, false}) {
                     SdDataRelocateFile(SdDataStoredPath(SdDataBookRoot(suffix), source_key, suffix, sharded),
                                        SdDataStoredPath(SdDataBookRoot(suffix), target_key, suffix, sharded), counts);
                 }
-                SdDataRelocateFile(SdDataLegacyBookPath(original.c_str(), suffix),
-                                   SdDataLegacyBookPath(destination.c_str(), suffix), counts);
+                if (!directory) {
+                    SdDataRelocateFile(SdDataLegacyBookPath(original.c_str(), suffix),
+                                       SdDataLegacyBookPath(destination.c_str(), suffix), counts);
+                }
             }
         } else {
             for (const bool sharded : {true, false}) {
@@ -1024,7 +1050,7 @@ bool SdDataRelocate(const char* from, const char* to, bool rollback) try {
         }
     };
     auto visit_destination = [&](bool preflight) {
-        if (S_ISDIR(st.st_mode)) {
+        if (directory) {
             SdDataWalk(to, [&](const std::string& path) { relocate(path, preflight); }, counts);
         } else {
             relocate(to, preflight);

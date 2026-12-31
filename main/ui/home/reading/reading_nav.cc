@@ -98,15 +98,15 @@ void ReadingCreateNavigation(lv_obj_t* screen, ReadingTab selected) {
 void ReadingSetupPager(lv_obj_t* label, lv_obj_t* actions, lv_event_cb_t on_page) {
     auto* footer = lv_obj_get_parent(label);
     EpdSetContentRole(footer, EpdContentRole::UiMonochrome);
-    // 管理栏独占上行，显隐时保持页码、箭头和封面的位置不变。
-    lv_obj_align(actions, LV_ALIGN_TOP_MID, 0, 0);
-    constexpr int pager_y = kReadingListFooterHeight / 2 - kReadingPagerHeight / 2;
+    if (actions) {
+        lv_obj_align(actions, LV_ALIGN_TOP_MID, 0, 0);
+    }
+    const int pager_y = actions ? kReadingListFooterHeight / 2 - kReadingPagerHeight / 2 : 0;
     lv_obj_align(label, LV_ALIGN_CENTER, 0, pager_y);
 
-    constexpr int width = UiSx(32);
-    constexpr int step = UiSx(34);
-    constexpr int right = kScreenListContentWidth - width;
-    constexpr int offsets[] = {0, step, right - step, right};
+    const int width = actions ? UiSx(32) : (kReadingPagerSideWidth - UiSx(2)) / 2;
+    const int step = actions ? UiSx(34) : kReadingPagerSideWidth - width;
+    const int offsets[] = {0, step, -step, 0};
     const lv_image_dsc_t* arrows[] = {&kReadingFirst, &kReadingPrev, &kReadingNext, &kReadingLast};
     // 前四个子控件的索引与翻页动作对应。
     for (int i = 0; i < kPageActionCount; ++i) {
@@ -116,7 +116,7 @@ void ReadingSetupPager(lv_obj_t* label, lv_obj_t* actions, lv_event_cb_t on_page
         lv_obj_set_size(button, width, kReadingPagerHeight);
         lv_obj_clear_flag(button, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_align(button, LV_ALIGN_LEFT_MID, offsets[i], pager_y);
+        lv_obj_align(button, i < kPageNext ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, offsets[i], pager_y);
         HapticAttachClick(button);
         lv_obj_add_event_cb(button, on_page, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
         lv_obj_center(ReadingImage(button, *arrows[i]));

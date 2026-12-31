@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <new>
 #include <optional>
@@ -337,8 +338,12 @@ lv_obj_t* AssistantScreen::Create() {
     // 分人記憶人員列佔狀態欄下方一列，正文高度相應扣除（不覆蓋既有元素）；非小智服務商高度為 0。
     const lv_coord_t person_strip_h = AssistantPerson_StripHeight();
     const lv_coord_t body_h = LV_VER_RES - header_h - person_strip_h - kFooterH - kPageIndicatorH;
-    const auto content_inset = ScreenPageInset(kContentPadX);
-    Assistant_State().layout.viewport_w = LV_HOR_RES - content_inset * 2;
+    // 正文寬度取整字寬的倍數，餘量均分到兩側。
+    const lv_coord_t min_inset = std::max<lv_coord_t>(ScreenPageInset(kContentPadX), kTextMinInset);
+    const lv_coord_t cell = Assistant_GlyphWidth(ui_font, 0x4E2D);
+    const lv_coord_t text_w = (LV_HOR_RES - min_inset * 2) / cell * cell;
+    const lv_coord_t content_inset = (LV_HOR_RES - text_w) / 2;
+    Assistant_State().layout.viewport_w = text_w;
     Assistant_State().layout.viewport_h = body_h - kContentPadY * 2;
     // S9＋脈絡卡改版：閱讀語音問會話時正文 viewport 頂部扣脈絡卡區
     // （卡片＋提示行，字幕在卡片下方分頁、卡片固定不捲走）、底部扣
@@ -375,7 +380,8 @@ lv_obj_t* AssistantScreen::Create() {
         lv_obj_set_style_margin_top(content, card_zone_h, 0);
     }
     lv_obj_set_style_radius(content, 0, 0);
-    lv_obj_set_style_pad_hor(content, content_inset, 0);
+    lv_obj_set_style_pad_left(content, content_inset, 0);
+    lv_obj_set_style_pad_right(content, LV_HOR_RES - content_inset - Assistant_State().layout.viewport_w, 0);
     lv_obj_set_style_pad_ver(content, kContentPadY, 0);
     lv_obj_set_style_border_width(content, 0, 0);
     lv_obj_set_style_bg_color(content, UiColorBackground(), 0);
@@ -412,7 +418,7 @@ lv_obj_t* AssistantScreen::Create() {
     // 分人記憶人員列（狀態欄正下方，點按開選人覆蓋層）。
     AssistantPerson_BuildStrip(scr, header_h);
 
-    // 正文透明层只翻页，覆盖欢迎页但不覆盖顶栏或底栏。
+    // 正文透明層處理圖片點擊和翻頁，不覆蓋頂欄或底欄。
     auto* page_hit = lv_obj_create(scr);
     lv_obj_remove_style_all(page_hit);
     lv_obj_set_size(page_hit, LV_HOR_RES, body_h);

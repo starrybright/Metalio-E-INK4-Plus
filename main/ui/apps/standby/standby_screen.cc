@@ -6,6 +6,7 @@
 #include <freertos/semphr.h>
 #include <lvgl.h>
 #include "business/conversation/conversation_presentation.h"
+#include "business/bluetooth/bluetooth_control.h"
 #include "business/reader/book_cover_sidecar.h"
 #include "ui/apps/book/book_screen.h"
 #include "sysmgmt/power/standby_cover.h"
@@ -206,6 +207,7 @@ static void TeardownHostState() {
     WallpaperFrame_Clear();
     DisplayUiSetFullScreen(false);
     PowerLifecycleSetStandby(false);
+    BluetoothResumeAfterStandby();
     s_as_overlay = false;
     s_standby_root = nullptr;
     s_overlay_root = nullptr;
@@ -250,15 +252,21 @@ void StandbyPresentation::Show() {
     if (PowerLifecycleIsStandby()) {
         return;
     }
+    lv_obj_t* under = lv_screen_active();
+    if (!under || !BluetoothPauseForStandby()) {
+        ESP_LOGW(TAG, "standby deferred, no screen or Bluetooth busy");
+        return;
+    }
+    if (!PowerPolicy::GetInstance().CanStartStandby()) {
+        BluetoothResumeAfterStandby();
+        ESP_LOGW(TAG, "standby blocked by power policy");
+        return;
+    }
     ScreenFrontlightHide();
     s_wake_request.store(0);
     PowerLifecycleSetStandbyResuming(false);
-    lv_obj_t* under = lv_screen_active();
-    if (under == nullptr) {
-        ESP_LOGW(TAG, "show: no active screen");
-        return;
-    }
-    // 轉向與底圖準備前先判定閱讀封面：快照須反映進入待機當下的閱讀狀態。
+    // 藍牙／電源閘門通過後、轉向與底圖準備前判定閱讀封面：
+    // 快照須反映進入待機當下的閱讀狀態，延後待機時不提前判定。
     s_pending_kind = DecideStandbyDisplay(s_pending_snapshot);
     s_pending_cover = IsCoverKind(s_pending_kind);
     // 預備中的封面解碼讓路給待機流程，避免與 SD 停放搶資源。
@@ -297,7 +305,40 @@ void StandbyPresentation::Show() {
         disp->BeginStandbyEnterPaint();
     }
 
-    PowerLifecyclePauseStandbyActivities();
+    if (!PowerLifecyclePauseStandbyActivities()) {
+        ESP_LOGW(TAG, "standby: LP session not armed, restoring UI");
+        Dismiss();
+    }
+}
+
+void StandbyPresentation::QueueWakeFrame() {
+    if (!HasWakeRequest() || PowerLifecycleIsPoweringOff()) {
+        return;
+    }
+    PowerLifecycleSetStandbyResuming(true);
+    const auto token = static_cast<uintptr_t>(s_paint_token.load());
+    if (!ScreenLvAsyncUrgent([](void* arg) {
+            if (reinterpret_cast<uintptr_t>(arg) != s_paint_token.load() ||
+                !IsActive() || !HasWakeRequest() || PowerLifecycleIsPoweringOff() ||
+                !s_overlay_root || !s_underlying_scr || lv_screen_active() != s_underlying_scr) {
+                return;
+            }
+            auto* disp = LVAdapterDisplay::Instance();
+            if (!disp) {
+                return;
+            }
+            // 只恢复画面，输入和 SD 访问仍由 FinishWake 统一放行。
+            ExitEpdSleep();
+            lv_obj_add_flag(s_overlay_root, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_invalidate(s_underlying_scr);
+            lv_refr_now(nullptr);
+            if (IsResuming() || EpdGetStats().last_error != ESP_OK) {
+                ESP_LOGW(TAG, "wake frame incomplete, retry on dismiss");
+                disp->RequestNextFullRefresh();
+            }
+        }, reinterpret_cast<void*>(token))) {
+        ESP_LOGW(TAG, "wake queue busy, refresh on dismiss");
+    }
 }
 
 void StandbyPresentation::Dismiss() {
@@ -338,6 +379,7 @@ void StandbyPresentation::Dismiss() {
 
     DisplayUiSetFullScreen(false);
     PowerLifecycleResumeStandbyActivities();
+    BluetoothResumeAfterStandby();
     // 勿在此 FullRefresh：会堵 LVGL 数秒，浅醒后侧键同步易把仍按下的电源当成已满长按→关机图
     // 底层下一帧落墨后再开前光（见 RequestRestoreFrontlightAfterCommit）
     if (auto* disp = LVAdapterDisplay::Instance()) {

@@ -25,8 +25,8 @@ void ChargerControl_Init(const power_i2c_t* bus, const char* settings_namespace,
 int ChargerControl_GetChargeCurrentMa(void);
 
 /**
- * @brief 设置板型支持的充电档位并请求后台保存，Lite 仅校验固定档位
- * @return 硬件设置及保存请求成功返回 true；失败返回 false
+ * @brief 设置板型支持的充电档位并请求后台保存，控制器或保存定时器不可用时仅接受当前档位
+ * @return 档位无需更改或设置及保存请求成功时返回 true，失败返回 false
  * @note 调度或写入失败保留当前档位及待保存状态，后续同档位请求可重试。
  */
 bool ChargerControl_SetChargeCurrentMa(int ma);

@@ -488,7 +488,7 @@ void RenderTocList() {
             indent = std::min<uint16_t>(ent->depth, 3) * 12;
         }
         if (title.empty() ||
-            (st.reader.session->Info().format != BookFormat::kEpub && (title == "未知" || title == "未命名"))) {
+            (!IsChapterBookFormat(st.reader.session->Info().format) && (title == "未知" || title == "未命名"))) {
             char b[48];
             std::snprintf(
                 b, sizeof(b),

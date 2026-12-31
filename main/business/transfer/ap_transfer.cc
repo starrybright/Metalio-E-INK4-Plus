@@ -180,6 +180,8 @@ extern const uint8_t kLogoStart[] asm("_binary_cloudzao_logo_png_start");
 extern const uint8_t kLogoEnd[] asm("_binary_cloudzao_logo_png_end");
 extern const uint8_t kPageStart[] asm("_binary_ap_fileman_html_gz_start");
 extern const uint8_t kPageEnd[] asm("_binary_ap_fileman_html_gz_end");
+extern const uint8_t kPageRuStart[] asm("_binary_ap_fileman_ru_html_gz_start");
+extern const uint8_t kPageRuEnd[] asm("_binary_ap_fileman_ru_html_gz_end");
 extern const uint8_t kPageEnStart[] asm("_binary_ap_fileman_en_html_gz_start");
 extern const uint8_t kPageEnEnd[] asm("_binary_ap_fileman_en_html_gz_end");
 extern const uint8_t kPageTwStart[] asm("_binary_ap_fileman_tw_html_gz_start");
@@ -368,8 +370,9 @@ static esp_err_t HandlePage(httpd_req_t* req) {
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     const bool tw = LangIsTraditional();
     const bool zh = LangIsChinese();
-    const uint8_t* start = tw ? kPageTwStart : (zh ? kPageStart : kPageEnStart);
-    const uint8_t* end = tw ? kPageTwEnd : (zh ? kPageEnd : kPageEnEnd);
+    const bool ru = std::strcmp(LangCurrent(), "ru-RU") == 0;
+    const uint8_t* start = tw ? kPageTwStart : zh ? kPageStart : ru ? kPageRuStart : kPageEnStart;
+    const uint8_t* end = tw ? kPageTwEnd : zh ? kPageEnd : ru ? kPageRuEnd : kPageEnEnd;
     httpd_resp_set_hdr(req, "Content-Language", LangCurrent());
     return httpd_resp_send(req, reinterpret_cast<const char*>(start), end - start);
 }

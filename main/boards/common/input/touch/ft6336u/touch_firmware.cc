@@ -1,4 +1,8 @@
+#include <cstring>
+#include <memory>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <zlib.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "sdkconfig.h"
@@ -10,9 +14,36 @@
 
 static constexpr const char* TAG = "touch_upgrade";
 
+using TouchFirmwareBuffer = std::unique_ptr<uint8_t, decltype(&heap_caps_free)>;
+
 #if BOARD_TOUCH_UPGRADE_ON_BOOT
-extern const uint8_t firmware_start[] asm("_binary_ft6336u_v04_app_bin_start");
-extern const uint8_t firmware_end[] asm("_binary_ft6336u_v04_app_bin_end");
+extern const uint8_t firmware_start[] asm("_binary_ft6336u_v04_app_bin_z_start");
+extern const uint8_t firmware_end[] asm("_binary_ft6336u_v04_app_bin_z_end");
+
+static TouchFirmwareBuffer LoadTouchFirmware() {
+    TouchFirmwareBuffer image(nullptr, heap_caps_free);
+    uint32_t size = 0;
+    const size_t packed = firmware_end - firmware_start;
+    if (packed >= sizeof(size)) {
+        std::memcpy(&size, firmware_start, sizeof(size));
+    }
+    if (size != kFt6336uUpgradeFileSize) {
+        ESP_LOGE(TAG, "operation=unpack stage=header size=%u; skipping upgrade", static_cast<unsigned>(size));
+        return image;
+    }
+    image.reset(static_cast<uint8_t*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+    if (!image) {
+        ESP_LOGW(TAG, "operation=unpack stage=allocate result=no_memory; skipping upgrade");
+        return image;
+    }
+    uLongf decoded = size;
+    const int result = uncompress(image.get(), &decoded, firmware_start + sizeof(size), packed - sizeof(size));
+    if (result != Z_OK || decoded != size) {
+        ESP_LOGE(TAG, "operation=unpack stage=inflate zlib=%d bytes=%lu; skipping upgrade", result, decoded);
+        image.reset();
+    }
+    return image;
+}
 #endif
 
 struct TouchFirmwareTransport {
@@ -43,11 +74,11 @@ struct TouchFirmwareTransport {
     }
 };
 
-static bool CheckController(TouchFirmwareTransport& io, bool upgrade) {
+static bool CheckController(TouchFirmwareTransport& io, const uint8_t* image) {
     #if BOARD_TOUCH_UPGRADE_ON_BOOT
-    if (upgrade) {
+    if (image) {
         int attempts = 0;
-        const auto result = Ft6336uUpgradeRun(io, firmware_start, firmware_end - firmware_start, &attempts);
+        const auto result = Ft6336uUpgradeRun(io, image, kFt6336uUpgradeFileSize, &attempts);
         if (result != Ft6336uUpgradeResult::Current && result != Ft6336uUpgradeResult::Updated) {
             ESP_LOGW(TAG, "upgrade failed result=%d attempts=%d", static_cast<int>(result), attempts);
             return false;
@@ -58,7 +89,7 @@ static bool CheckController(TouchFirmwareTransport& io, bool upgrade) {
         return true;
     }
     #else
-    (void)upgrade;
+    (void)image;
     #endif
     // 关闭升级或异常恢复时只确认应用可用，不重新刷写。ID 只读探测按升级
     // 路径相同的节奏重试（5 次、间隔 200ms），单次 I²C 瞬断或芯片启动
@@ -80,6 +111,12 @@ static bool CheckController(TouchFirmwareTransport& io, bool upgrade) {
 }
 
 bool TouchFirmware_PrepareOnBoot() {
+    // 解压在复位和取得 I2C 锁前完成，升级流程仍在擦除前验证完整镜像。
+    #if BOARD_TOUCH_UPGRADE_ON_BOOT
+    auto image = LoadTouchFirmware();
+    #else
+    TouchFirmwareBuffer image(nullptr, heap_caps_free);
+    #endif
     // 复位线与 4G 共用，所有硬件复位均在网络初始化前完成。
     // 第 1 次尝试升级（协议内含一次强制重试），其后两次只做硬件复位加
     // ID 探测恢复、不重新刷写；多一次复位覆盖瞬断后芯片未就绪的情况，
@@ -97,7 +134,7 @@ bool TouchFirmware_PrepareOnBoot() {
             continue;
         }
         TouchFirmwareTransport io;
-        bool ready = CheckController(io, attempt == 0);
+        bool ready = CheckController(io, attempt == 0 ? image.get() : nullptr);
         if (ready) {
             // 按下期间 INT 保持低电平，下降沿启动采样。
             const uint8_t mode = 0;

@@ -12,7 +12,7 @@
  * | .../文件上传前必读说明.txt | 上传前必读（中文；无则开机生成） |
  * | .../Read_Before_Upload.txt | 上传前必读（英文；无则开机生成） |
  * | .../settings/wificonfig.json | Wi-Fi 配置，与 NVS 同步保存 |
- * | .../books | 电子书 .epub/.txt/.ebook；新建辅助文件另存，兼容保留旧旁路文件 |
+ * | .../books | 电子书 .epub/.fb2/.txt/.ebook/.mobi/.azw/.azw3/.prc；新建辅助文件另存，兼容保留旧旁路文件 |
  * | .../fonts | 阅读 .ef 及扩展字库 .fontpack |
  * | .../fonts_ime/zh-CN | 中文输入法词库及许可 |
  * | .../fonts_ttf | 系统与阅读 .ttf/.otf（支持直接加载或转换为 .ef） |
@@ -103,7 +103,7 @@ static inline size_t SdUtf8PrefixLength(const char* text, size_t max_bytes) {
 
 #define SD_VENDOR_ROOT SD_MOUNT_POINT "/metalio"                        // 产品目录父级
 #define SD_PATH_OTA_FIRMWARE SD_MOUNT_POINT "/Metalio-E-Ink4-Plus.bin"  // 兼容本地升级文件
-#define SD_PATH_BT_OTA_FIRMWARE SD_MOUNT_POINT "/BH1098-dongle-ota.bin" // 蓝牙芯片 OTA 升级包
+#define SD_PATH_BT_OTA_FIRMWARE SD_MOUNT_POINT "/BH\x31\x30\x39\x38-dongle-ota.bin" // 固定升级包名，与已发布的蓝牙固件包兼容
 #define SD_PATH_WALLPAPER_BACKUP SD_PATH_WALLPAPER_TEMP "/backup"       // 覆盖保存中断后的原图
 #define SD_PATH_IMAGE_WORK SD_PATH_TEMP "/image"                        // 公共图像解码工作文件
 

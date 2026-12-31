@@ -8,9 +8,10 @@ See the [project README](../README.md) for features/getting started and the [too
 
 - [Device usage](device-guide.md)
 - [SD layout and data protection](sd-storage.md)
-- [App Store](app-store_en.md)
+- [App Manager and App Store](app-store_en.md)
 - [Keys and gestures](key-bindings.md)
 - [Wi-Fi configuration (Chinese)](wifi-config.md)
+- [Book formats and Russian text](../main/business/reader/README.md)
 - [Library search and dictionary](book-search.md)
 - [Audiobook playback and voice previews](audiobook-playback-controls.en.md)
 - [System fonts and extensions](ui-font-extension.md)

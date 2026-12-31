@@ -16,16 +16,18 @@
 #include "cbz_document.h"
 #include "ebook_document.h"
 #include "epub_document.h"
+#include "html_document.h"
 #include "reader_types.h"
 #include "txt_chapter.h"
 #include "infra/diagnostics/firmware_memory.h"
 
+class MobiDocument;
 struct BookSessionProgressBlob;
 enum class SdBookRecordStatus : uint8_t;
 
-// TXT / EPUB / EBOOK 阅读会话：先按源锚点生成一页预览，后台补齐结构缓存和当前章节分页。
+// TXT / EPUB / EBOOK / MOBI / FB2 阅读会话：先按源锚点生成一页预览，后台补齐结构缓存和当前章节分页。
 // TXT 目录按原始字节扫描；无可用目录时保留逐页流式阅读，不估算全书总页数。
-// EPUB 目录范围可细分同一个正文文件或跨正文文件；EBOOK 保留原始章节编号。
+// 章节式文档的目录范围可细分同一个正文文件或跨正文文件；EBOOK 保留原始章节编号。
 // 正文分页存于 SD，内存只保留固定窗口及当前页；独立导航游标准备成功后由 UI 发布。
 // 进度快照保存正文锚点、文件身份及阅读时长；兼容旧进度和 BKM1 书签。
 //
@@ -262,6 +264,9 @@ public:
     /** @brief 設定本書對比檔位並寫入 per-book 記錄（.pimg） */
     void SetPageContrast(int mode);
 
+    /** @brief 在章节读取锁内复用 MOBI、FB2 的图片索引 */
+    bool DecodeChapterImage(const char* href, int max_w, int max_h, RasterImage& out, const std::atomic<bool>* abort);
+
     /** @brief 按资源路径和目标框匹配页图缓存，命中后拷贝到 out，不读盘 */
     bool TryCopyCachedPageImage(const std::string& href, int max_w, int max_h, RasterImage& out) const;
 
@@ -338,6 +343,9 @@ public:
 
     /** @brief 查询是否还有待交付的阅读进度。 */
     static bool ProgressWritesPending();
+
+    /** @brief 在存储可用时清理已失效的最近阅读入口，保留逐本记录。 */
+    static void PruneMissingRecentBooks();
 
     /** @brief 移动文件及关联数据，阻止与阅读会话或进度写入冲突。 */
     static bool RelocateLibraryPath(const char* from, const char* to);
@@ -492,7 +500,7 @@ private:
 
     bool OpenImpl(const BookInfo& info);
     bool OpenTxt(const char* path, size_t known_size, const PosFileData& position);
-    bool OpenEpub(const char* path);
+    bool OpenChapterBook(const char* path);
     bool OpenEbook(const char* path);
     bool OpenCbz(const char* path);
     bool PaginateChapter(int chapter, BookPageStore& built, uint32_t generation, const LayoutAnchor* preview = nullptr,
@@ -512,8 +520,8 @@ private:
     std::unique_ptr<BookSession> pending_structure_; // 后台独占；完成后在 UI 发布
     std::vector<uint64_t> structure_scan_sizes_, structure_scan_toc_content_; // 已完成源文件的扫描结果
     int structure_scan_source_ = 0; // 仅在完整扫描一个原始正文后推进
-    bool structure_staging_ = false; // 暂存对象使用自己的目录，文档句柄借用源会话
-    bool structure_cache_checked_ = false; // 缓存只在后台首次尝试读取
+    bool staging_txt_toc_ = false; // 仅 TXT 后台扫描独立生成目录，其他游标借用源会话目录
+    bool structure_cache_checked_ = false; // 首次结构扫描前只尝试读取一次
     bool structure_pending_ = false; // 首屏不等待全书结构
     std::atomic<bool> structure_failed_{false}; // 失败后保留预览，不自动反复扫描
     int restored_progress_x10_ = 0; // 全书长度未就绪时保留的旧进度
@@ -521,13 +529,16 @@ private:
     LayoutAnchor source_preview_anchor_, source_preview_next_;
     std::vector<LayoutAnchor> source_preview_history_; // 结构未就绪时的有界回退历史
     bool BuildReadingChapters(uint32_t generation);
+    void BuildSpineChapters(const std::vector<uint64_t>& sizes, std::vector<ReadingChapter>& chapters,
+                            uint32_t source_end, size_t toc_count) const;
     bool ScanTxtChapters(uint32_t generation);
     bool StructureScanInterrupted(uint32_t generation) const;
     bool FinishStructureLayout(const LayoutAnchor& anchor, uint32_t generation);
     bool PrepareSourcePreview(const LayoutAnchor& anchor);
     bool ResolveTocPreview(int index);
     uint32_t StructureFingerprint() const;
-    bool LoadStructureCache(uint32_t generation);
+    bool TryOpenCachedMobi();
+    bool LoadStructureCache(uint32_t generation, MobiDocument* mobi = nullptr);
     bool SaveStructureCache(uint32_t generation) const;
     int ReadingChapterForPosition(const BookSourcePosition& position) const;
     bool PaginateSourceChapter(int chapter, BookPageStore& built, uint32_t generation,
@@ -582,7 +593,7 @@ private:
     lv_coord_t para_gap_ = kReaderParaGapDefault;
     TextStyle text_style_;  // 导航游标复制的排版快照
 
-    std::unique_ptr<EpubDocument> epub_;
+    std::unique_ptr<ChapterDocument> document_;
     std::unique_ptr<EpubDocument> page_image_epub_; // 图片任务独占，跨批次复用索引和文件句柄
     std::unique_ptr<EbookDocument> ebook_;
     std::unique_ptr<CbzDocument> cbz_;
@@ -637,7 +648,7 @@ private:
 
     // TXT 解析目录；EPUB 保存原生目录，首项目标页用于首页入口判断；EBOOK 保存章标题。
     std::vector<TocEntry> toc_;
-    std::vector<BookSourcePosition> epub_toc_positions_;  // 原生目录映射到稳定正文块，随导航游标发布
+    std::vector<BookSourcePosition> toc_positions_;  // 原生目录映射到稳定正文块，随导航游标发布
     std::vector<int> cbz_toc_start_pages_;  // CBZ 章節目錄各項起始頁（1-based），與 toc_ 平行；無章節為空
 
 

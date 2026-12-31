@@ -25,8 +25,11 @@
 #include "assets/lang_config.h"
 #include "boards/common/board/board.h"
 #include "boards/common/storage/sd_access.h"
+#include "business/cloud/push_resources_library.h"
 #include "infra/storage/sd_paths.h"
+#include "infra/storage/settings.h"
 #include "infra/network/http/api_http.h"
+#include "infra/network/endpoints/api_endpoints.h"
 #include "infra/network/endpoints/cloudzao_endpoints.h"
 #include "infra/network/http/http_download_file.h"
 #include "sysmgmt/power/policy/power_policy.h"
@@ -112,7 +115,7 @@ static bool AppStoreParseVersion(const std::string& s, unsigned parts[3]) {
     return pos == s.size();
 }
 
-static bool AppStoreReadRequiredText(cJSON* root, const char* key, std::string& out, size_t max) {
+static bool AppStoreReadRequiredText(const cJSON* root, const char* key, std::string& out, size_t max) {
     auto* v = cJSON_GetObjectItemCaseSensitive(root, key);
     if (!cJSON_IsString(v) || !v->valuestring || strlen(v->valuestring) > max) {
         return false;
@@ -164,36 +167,49 @@ static std::string AppStoreImagePath(const AppStoreItem& item) {
     return AppStoreInstallDirectory(item) + "/" + AppStoreInstallName(item) + ".elf";
 }
 
-static bool AppStoreParseManifestItem(cJSON* root, AppStoreItem& item) {
-    std::string target;
+static bool AppStoreReadImageSize(const cJSON* value, size_t& bytes) {
+    if (!cJSON_IsNumber(value) || !(value->valuedouble >= 1 && value->valuedouble <= kAppStoreMaxImage)) {
+        return false;
+    }
+    bytes = static_cast<size_t>(value->valuedouble);
+    return value->valuedouble == bytes;
+}
+
+// 本地清单和商店响应共用应用元数据校验，各自读取版本标识、包大小和图标。
+static bool AppStoreReadItemFields(cJSON* root, AppStoreItem& item) {
     unsigned parts[3];
-    auto* abi = cJSON_GetObjectItemCaseSensitive(root, "abiVersion");
-    auto* size = cJSON_GetObjectItemCaseSensitive(root, "size");
-    if (!AppStoreReadRequiredText(root, "id", item.id, 32) || !AppStoreIsLowercaseHex(item.id, 32) ||
-        !AppStoreReadRequiredText(root, "appId", item.app_id, 48) || !AppStoreIsValidAppId(item.app_id) ||
+    if (!AppStoreReadRequiredText(root, "appId", item.app_id, 48) || !AppStoreIsValidAppId(item.app_id) ||
         !AppStoreReadRequiredText(root, "name", item.name, 128) || item.name.empty() ||
         !AppStoreReadRequiredText(root, "nameEn", item.name_en, 192) || item.name_en.empty() ||
-        !AppStoreReadRequiredText(root, "description", item.description, 1024) ||
-        !AppStoreReadRequiredText(root, "descriptionEn", item.description_en, 1024) ||
         !AppStoreReadOptionalText(root, "installedName", item.installed_name, 72) ||
         (!item.installed_name.empty() && !AppStoreValidInstallName(item.installed_name)) ||
         !AppStoreReadOptionalText(root, "summary", item.summary, 256) ||
         !AppStoreReadOptionalText(root, "summaryEn", item.summary_en, 256) ||
         !AppStoreReadOptionalText(root, "category", item.category, 96) ||
         !AppStoreReadOptionalText(root, "categoryEn", item.category_en, 96) ||
-        !AppStoreReadOptionalText(root, "languages", item.languages, 263) ||
         !AppStoreReadOptionalText(root, "provider", item.provider, 128) ||
         !AppStoreReadOptionalText(root, "releaseNotes", item.release_notes, 1024) ||
         !AppStoreReadOptionalText(root, "releaseNotesEn", item.release_notes_en, 1024) ||
         !AppStoreReadOptionalText(root, "uploadedAt", item.uploaded_at, 64) ||
         !AppStoreReadRequiredText(root, "version", item.version, 20) || !AppStoreParseVersion(item.version, parts) ||
-        !AppStoreReadRequiredText(root, "sha256", item.sha256, 64) || !AppStoreIsLowercaseHex(item.sha256, 64) ||
-        !AppStoreReadRequiredText(root, "target", target, 32) || target != CONFIG_IDF_TARGET || !cJSON_IsNumber(abi) ||
-        abi->valuedouble != 1 || !cJSON_IsNumber(size) || size->valuedouble < 1 ||
-        size->valuedouble > kAppStoreMaxImage || size->valuedouble != static_cast<size_t>(size->valuedouble)) {
+        !AppStoreReadRequiredText(root, "sha256", item.sha256, 64) || !AppStoreIsLowercaseHex(item.sha256, 64)) {
         return false;
     }
-    item.size = static_cast<size_t>(size->valuedouble);
+    return true;
+}
+
+static bool AppStoreParseManifestItem(cJSON* root, AppStoreItem& item) {
+    std::string target;
+    auto* abi = cJSON_GetObjectItemCaseSensitive(root, "abiVersion");
+    if (!AppStoreReadRequiredText(root, "target", target, 32) || target != CONFIG_IDF_TARGET ||
+        !cJSON_IsNumber(abi) || abi->valuedouble != 1 ||
+        !AppStoreReadRequiredText(root, "id", item.id, 32) || !AppStoreIsLowercaseHex(item.id, 32) ||
+        !AppStoreReadImageSize(cJSON_GetObjectItemCaseSensitive(root, "size"), item.size) ||
+        !AppStoreReadRequiredText(root, "description", item.description, 1024) ||
+        !AppStoreReadRequiredText(root, "descriptionEn", item.description_en, 1024) ||
+        !AppStoreReadOptionalText(root, "languages", item.languages, 263) || !AppStoreReadItemFields(root, item)) {
+        return false;
+    }
     auto* icon = cJSON_GetObjectItemCaseSensitive(root, "icon");
     if (icon) {
         if (!cJSON_IsString(icon) || !icon->valuestring || strlen(icon->valuestring) != 2752) {
@@ -761,67 +777,62 @@ static bool AppStoreParsePackageByteCount(const cJSON* value, size_t& size, size
     return true;
 }
 
+static bool AppStoreReadRelease(const cJSON* obj, const char* size_key, std::string& id, size_t& bytes) {
+    const auto* size = cJSON_GetObjectItemCaseSensitive(obj, size_key);
+    return AppStoreReadRequiredText(obj, "releaseId", id, 32) && AppStoreIsLowercaseHex(id, 32) &&
+           (AppStoreReadImageSize(size, bytes) || AppStoreParsePackageByteCount(size, bytes));
+}
+
+static bool AppStoreIsPushTask(const std::string& task) {
+    return task.size() == 36 && task.starts_with("app-") &&
+           task.find_first_not_of("0123456789abcdef", 4) == std::string::npos;
+}
+
+bool AppStoreParsePush(const cJSON* obj, CloudPushResource& out) {
+    size_t bytes = 0;
+    if (!AppStoreReadRelease(obj, "fileSize", out.release_id, bytes)) {
+        return false;
+    }
+    out.file_size = bytes;
+    unsigned parts[3];
+    return AppStoreReadRequiredText(obj, "taskId", out.task_id, 36) && AppStoreIsPushTask(out.task_id) &&
+           AppStoreReadRequiredText(obj, "appId", out.resource_id, 48) && AppStoreIsValidAppId(out.resource_id) &&
+           AppStoreReadRequiredText(obj, "version", out.version, 20) && AppStoreParseVersion(out.version, parts) &&
+           AppStoreReadRequiredText(obj, "sha256", out.sha256, 64) && AppStoreIsLowercaseHex(out.sha256, 64) &&
+           ((AppStoreReadRequiredText(obj, "resourceName", out.name, 192) && !out.name.empty()) ||
+            (AppStoreReadRequiredText(obj, "name", out.name, 192) && !out.name.empty()));
+}
+
 static bool AppStoreParseCatalogItem(cJSON* value, AppStoreItem& item) {
-    if (!cJSON_IsObject(value)) {
+    if (!cJSON_IsObject(value) || !AppStoreReadRelease(value, "size", item.id, item.size) ||
+        !AppStoreReadOptionalText(value, "description", item.description, 1024) ||
+        !AppStoreReadOptionalText(value, "descriptionEn", item.description_en, 1024) ||
+        !AppStoreReadItemFields(value, item)) {
         return false;
     }
-    size_t package_size = 0;
-    if (!AppStoreParsePackageByteCount(cJSON_GetObjectItemCaseSensitive(value, "size"), package_size)) {
-        return false;
-    }
-    // 网络字符串长度转换为本地安装清单使用的数值格式。
-    cJSON_DeleteItemFromObjectCaseSensitive(value, "size");
-    if (!cJSON_AddNumberToObject(value, "size", package_size)) {
-        return false;
-    }
-    // 本地清单的兼容字段由当前请求条件补齐。
-    for (const char* key : {"description", "descriptionEn"}) {
-        if (!cJSON_GetObjectItemCaseSensitive(value, key) && !cJSON_AddStringToObject(value, key, "")) {
-            return false;
-        }
-    }
-    cJSON_DeleteItemFromObjectCaseSensitive(value, "target");
-    cJSON_DeleteItemFromObjectCaseSensitive(value, "abiVersion");
-    cJSON_DeleteItemFromObjectCaseSensitive(value, "id");
-    if (!cJSON_GetObjectItemCaseSensitive(value, "target") &&
-        !cJSON_AddStringToObject(value, "target", CONFIG_IDF_TARGET)) {
-        return false;
-    }
-    if (!cJSON_GetObjectItemCaseSensitive(value, "abiVersion") && !cJSON_AddNumberToObject(value, "abiVersion", 1)) {
-        return false;
-    }
+    item.installed_name.clear();
     auto* languages = cJSON_GetObjectItemCaseSensitive(value, "languages");
     if (cJSON_IsArray(languages)) {
-        if (cJSON_GetArraySize(languages) < 1 || cJSON_GetArraySize(languages) > 8) {
+        const int count = cJSON_GetArraySize(languages);
+        if (count < 1 || count > 8) {
             return false;
         }
-        std::string joined;
+        item.languages.clear();
         cJSON* language = nullptr;
         cJSON_ArrayForEach(language, languages) {
             if (!cJSON_IsString(language) || !language->valuestring || strlen(language->valuestring) > 32) {
                 return false;
             }
-            if (!joined.empty()) {
-                joined += ',';
+            if (!item.languages.empty()) {
+                item.languages += ',';
             }
-            joined += language->valuestring;
+            item.languages += language->valuestring;
         }
-        cJSON_DeleteItemFromObjectCaseSensitive(value, "languages");
-        if (!cJSON_AddStringToObject(value, "languages", joined.c_str())) {
-            return false;
-        }
-    }
-    auto* release = cJSON_GetObjectItemCaseSensitive(value, "releaseId");
-    if (!cJSON_IsString(release) || !cJSON_AddStringToObject(value, "id", release->valuestring)) {
+    } else if (!AppStoreReadOptionalText(value, "languages", item.languages, 263)) {
         return false;
     }
-    auto* icon = cJSON_DetachItemFromObjectCaseSensitive(value, "icon");
-    AppStoreJson icon_owner(icon, cJSON_Delete);
-    // 图标单独校验，异常时使用默认图标，不使整个目录失效。
-    if (!AppStoreParseManifestItem(value, item)) {
-        return false;
-    }
-    item.installed_name.clear();
+    // 商店图标异常时使用默认图标，不使整个目录失效。
+    auto* icon = cJSON_GetObjectItemCaseSensitive(value, "icon");
     if (icon) {
         std::string data, format;
         auto* bytes = cJSON_GetObjectItemCaseSensitive(icon, "size");
@@ -859,17 +870,17 @@ static bool AppStoreValidateImage(FILE* file, size_t length) {
     return esp_elf_validate_source(&source) == 0;
 }
 
-static bool AppStoreVerifyBlockDigest(FILE* file, size_t length, const std::string& expected,
-                                      const std::atomic<bool>& cancelled) {
+static bool AppStoreVerifyBlockDigest(FILE* file, size_t length, const std::string& expected, char* buffer,
+                                      size_t capacity, const std::atomic<bool>& cancelled) {
     psa_hash_operation_t op = PSA_HASH_OPERATION_INIT;
     if (psa_hash_setup(&op, PSA_ALG_SHA_256) != PSA_SUCCESS) {
         return false;
     }
-    unsigned char buffer[4096];
     bool ok = true;
     while (length && !cancelled.load()) {
-        size_t n = std::min(length, sizeof(buffer));
-        if (fread(buffer, 1, n, file) != n || psa_hash_update(&op, buffer, n) != PSA_SUCCESS) {
+        size_t n = std::min(length, capacity);
+        if (fread(buffer, 1, n, file) != n ||
+            psa_hash_update(&op, reinterpret_cast<const unsigned char*>(buffer), n) != PSA_SUCCESS) {
             ok = false;
             break;
         }
@@ -1035,11 +1046,9 @@ static bool AppStoreRecoverCheckpoint(const std::string& checkpoint) {
 }
 
 static bool AppStoreDownload(const std::string& server, const AppStoreItem& item, const std::string& tmp,
-                             std::string& error, const std::atomic<bool>& cancelled, AppStoreProgress* progress,
+                             std::string& error, const std::atomic<bool>& cancelled, AppStoreProgress& progress,
                              AppStoreFailure& failure) {
-    if (progress) {
-        progress->bytes.store(0);
-    }
+    progress.percent.store(0);
     auto request = AppStoreRequest(&item);
     auto manifest =
         AppStoreSendJsonRequest(server, "apps/download-manifest", request.get(), error, cancelled, false, &failure);
@@ -1089,6 +1098,14 @@ static bool AppStoreDownload(const std::string& server, const AppStoreItem& item
         return false;
     }
     const size_t prefix = AppStoreResumePrefix(checkpoint, item, etag);
+    // 下载期间还要执行 TLS 握手，读写缓冲放在堆上，避免占满任务栈。
+    constexpr size_t kBufferBytes = 4096;
+    std::unique_ptr<char[]> buffer(new (std::nothrow) char[kBufferBytes]);
+    if (!buffer) {
+        ESP_LOGE(TAG, "operation=install stage=buffer result=no_memory");
+        error = LangString_STORE_MEMORY_ERROR;
+        return false;
+    }
     FILE* file = fopen(tmp.c_str(), "r+b");
     if (!file) {
         file = fopen(tmp.c_str(), "w+b");
@@ -1100,7 +1117,6 @@ static bool AppStoreDownload(const std::string& server, const AppStoreItem& item
     }
     size_t total = 0;
     bool ok = true;
-    char buffer[4096];
     cJSON* block = nullptr;
     cJSON_ArrayForEach(block, list) {
         const size_t length = std::min<size_t>(262144, item.size - total);
@@ -1119,7 +1135,7 @@ static bool AppStoreDownload(const std::string& server, const AppStoreItem& item
             break;
         }
         bool complete = total + length <= prefix && fseek(file, total, SEEK_SET) == 0 &&
-                        AppStoreVerifyBlockDigest(file, length, digest, cancelled);
+                        AppStoreVerifyBlockDigest(file, length, digest, buffer.get(), kBufferBytes, cancelled);
         unsigned retry_after = 0;
         for (unsigned attempt = 0; !complete && attempt < 4 && !cancelled.load(); ++attempt) {
             if (attempt && !AppStoreWaitRetry(attempt - 1, retry_after, cancelled)) {
@@ -1162,7 +1178,7 @@ static bool AppStoreDownload(const std::string& server, const AppStoreItem& item
             size_t received = 0;
             bool storage = false;
             while (valid && !cancelled.load()) {
-                int n = http->Read(buffer, sizeof(buffer));
+                int n = http->Read(buffer.get(), kBufferBytes);
                 if (n < 0) {
                     valid = false;
                     break;
@@ -1174,11 +1190,11 @@ static bool AppStoreDownload(const std::string& server, const AppStoreItem& item
                     valid = false;
                     break;
                 }
-                if (fwrite(buffer, 1, n, file) != static_cast<size_t>(n)) {
+                if (fwrite(buffer.get(), 1, n, file) != static_cast<size_t>(n)) {
                     storage = true;
                     break;
                 }
-                if (psa_hash_update(&hash_op, reinterpret_cast<const unsigned char*>(buffer), n) != PSA_SUCCESS) {
+                if (psa_hash_update(&hash_op, reinterpret_cast<const unsigned char*>(buffer.get()), n) != PSA_SUCCESS) {
                     ESP_LOGE(TAG, "operation=install stage=hash_update result=failed");
                     valid = false;
                     break;
@@ -1250,9 +1266,7 @@ static bool AppStoreDownload(const std::string& server, const AppStoreItem& item
             break;
         }
         total += length;
-        if (progress) {
-            progress->bytes.store(total);
-        }
+        progress.percent.store(static_cast<int>(uint64_t{total} * 100 / item.size));
     }
     if (ok && (fflush(file) != 0 || ftruncate(fileno(file), item.size) != 0)) {
         ESP_LOGE(TAG, "operation=install stage=final_flush result=failed errno=%d", errno);
@@ -1320,7 +1334,20 @@ uint32_t AppStoreInstalledAppsChangeCount() {
     return app_store_s_change_count.load() + SdAccessMountGeneration();
 }
 
-bool AppStoreScan(std::vector<AppStoreItem>& items, std::string& error) {
+static void AppStoreReadInstalledIcon(AppStoreItem& item) {
+    FILE* image = fopen(AppStoreImagePath(item).c_str(), "rb");
+    if (image) {
+        item.icon = AppStoreIconsReadElf(image, item.size);
+        fclose(image);
+    }
+}
+
+static void AppStoreSortItems(std::vector<AppStoreItem>& items) {
+    std::sort(items.begin(), items.end(),
+              [](const AppStoreItem& a, const AppStoreItem& b) { return a.app_id < b.app_id; });
+}
+
+bool AppStoreScan(std::vector<AppStoreItem>& items, std::string& error, AppStoreItem* target) {
     std::lock_guard<std::mutex> lock(app_store_s_storage);
     items.clear();
     SdAccessTransaction transaction;
@@ -1333,6 +1360,19 @@ bool AppStoreScan(std::vector<AppStoreItem>& items, std::string& error) {
         ESP_LOGE(TAG, "operation=scan stage=storage_layout result=failed errno=%d", errno);
         error = LangString_STORE_SD_ERROR;
         return false;
+    }
+    // 弹窗返回后先复核原目录。应用被移动或清单需要恢复时再重新查找。
+    if (target && !target->installed_name.empty()) {
+        AppStoreItem current;
+        int code = 0;
+        if (AppStoreValidInstallName(target->installed_name) &&
+            AppStoreReadManifest(AppStoreInstallDirectory(*target) + "/manifest.json", current, code) ==
+                AppStoreManifestStatus::Ready &&
+            current.app_id == target->app_id && AppStoreImageMatches(current, target->installed_name)) {
+            items.push_back(std::move(current));
+            return true;
+        }
+        target->installed_name.clear();
     }
     std::unique_ptr<DIR, decltype(&closedir)> entries(opendir(kAppStoreRoot.c_str()), closedir);
     if (!entries) {
@@ -1399,17 +1439,23 @@ bool AppStoreScan(std::vector<AppStoreItem>& items, std::string& error) {
         } else if (unlink((path + ".cloud-backup").c_str()) != 0 && errno != ENOENT) {
             ESP_LOGW(TAG, "operation=scan stage=backup_cleanup result=failed errno=%d", errno);
         }
-        item.installed_name = AppStoreInstallName(item);
-        AppStoreCleanVersions(AppStoreInstallDirectory(item), item.installed_name + ".elf");
-        FILE* image = fopen(AppStoreImagePath(item).c_str(), "rb");
-        if (image) {
-            item.icon = AppStoreIconsReadElf(image, item.size);
-            fclose(image);
+        item.installed_name = id;
+        if (target) {
+            if (item.app_id == target->app_id) {
+                target->installed_name = id;
+                items.clear();
+                items.push_back(std::move(item));
+                return true;
+            }
+        } else {
+            AppStoreCleanVersions(AppStoreInstallDirectory(item), item.installed_name + ".elf");
+            AppStoreReadInstalledIcon(item);
         }
         items.push_back(std::move(item));
     }
-    std::sort(items.begin(), items.end(),
-              [](const AppStoreItem& a, const AppStoreItem& b) { return a.app_id < b.app_id; });
+    if (!target) {
+        AppStoreSortItems(items);
+    }
     ESP_LOGD(TAG, "operation=scan result=success count=%zu", items.size());
     return true;
 }
@@ -1542,6 +1588,17 @@ bool AppStoreSendFeedback(const AppStoreItem& item, const std::string& message,
         error = LangString_STORE_INVALID;
         return false;
     }
+    std::string url = cloudzao_app_store_bug_reports_url;
+    if (url.empty()) {
+        error = LangString_COMMON_SERVICE_UNCONFIGURED;
+        return false;
+    }
+    const auto placeholder = url.find("%s");
+    if (placeholder == std::string::npos) {
+        ESP_LOGE(TAG, "operation=feedback stage=config result=invalid");
+        error = LangString_STORE_SERVER_ERROR;
+        return false;
+    }
     AppStoreJson request(cJSON_CreateObject(), cJSON_Delete);
     if (!request || !cJSON_AddStringToObject(request.get(), "releaseId", item.id.c_str()) ||
         !cJSON_AddStringToObject(request.get(), "content", message.c_str())) {
@@ -1549,8 +1606,7 @@ bool AppStoreSendFeedback(const AppStoreItem& item, const std::string& message,
         error = LangString_STORE_MEMORY_ERROR;
         return false;
     }
-    std::string url = cloudzao_app_store_bug_reports_url;
-    url.replace(url.find("%s"), 2, item.app_id);
+    url.replace(placeholder, 2, item.app_id);
     return AppStoreSendJsonRequest(url, "", request.get(), error, cancelled) != nullptr;
 }
 
@@ -1574,9 +1630,13 @@ bool AppStoreDetail(const std::string& server, AppStoreItem& item, std::string& 
     return true;
 }
 
-bool AppStoreInstall(const std::string& server, const AppStoreItem& requested, std::string& error,
-                     const std::atomic<bool>& cancelled, AppStoreProgress* progress) {
-    AppStoreItem item = requested;
+bool AppStoreInstall(const std::string& server, AppStoreItem& item, std::vector<AppStoreItem>& installed,
+                     std::string& error, const std::atomic<bool>& cancelled, AppStoreProgress& progress,
+                     std::string* replace_version) {
+    std::string confirmed;
+    if (replace_version) {
+        confirmed.swap(*replace_version);
+    }
     if (cancelled.load()) {
         ESP_LOGI(TAG, "operation=install result=cancelled");
         error = LangString_STORE_CANCELLED;
@@ -1585,28 +1645,30 @@ bool AppStoreInstall(const std::string& server, const AppStoreItem& requested, s
     const int64_t started = esp_timer_get_time();
     ESP_LOGI(TAG, "operation=install result=start app=%s bytes=%zu",
              AppStoreIsValidAppId(item.app_id) ? item.app_id.c_str() : "invalid", item.size);
-    if (progress) {
-        progress->total.store(item.size);
+    auto old = std::find_if(installed.begin(), installed.end(),
+                            [&](const AppStoreItem& app) { return app.app_id == item.app_id; });
+    const bool exists = old != installed.end();
+    if (exists && !AppStoreNewer(item.version, old->version)) {
+        if (!replace_version) {
+            ESP_LOGI(TAG, "operation=install result=already_current");
+            error = LangString_STORE_CURRENT;
+            return false;
+        }
+        // 用户确认的版本必须与本次扫描一致，避免等待期间应用更新后被直接覆盖。
+        if (confirmed != old->version) {
+            *replace_version = old->version;
+            return false;
+        }
     }
-    if (!AppStoreNetworkReady(error, cancelled)) {
+    if (server.empty()) {
+        error = LangString_STORE_SERVER_ERROR;
         return false;
     }
     if (!AppStoreDetail(server, item, error, cancelled)) {
         return false;
     }
-    std::vector<AppStoreItem> installed;
-    if (!AppStoreScan(installed, error)) {
-        return false;
-    }
-    auto old = std::find_if(installed.begin(), installed.end(),
-                            [&](const AppStoreItem& v) { return v.app_id == item.app_id; });
-    if (old != installed.end() && !AppStoreNewer(item.version, old->version)) {
-        ESP_LOGI(TAG, "operation=install result=already_current");
-        error = LangString_STORE_CURRENT;
-        return false;
-    }
     SdAccessTransaction transaction;
-    item.installed_name = old == installed.end() ? AppStoreInstallName(item) : AppStoreInstallName(*old);
+    item.installed_name = AppStoreInstallName(exists ? *old : item);
     if (std::any_of(installed.begin(), installed.end(), [&](const AppStoreItem& other) {
             return other.app_id != item.app_id &&
                    strcasecmp(AppStoreInstallName(other).c_str(), item.installed_name.c_str()) == 0;
@@ -1652,9 +1714,7 @@ bool AppStoreInstall(const std::string& server, const AppStoreItem& requested, s
     }
     FILE* f = nullptr;
     bool ok = false;
-    if (progress) {
-        progress->verifying.store(true);
-    }
+    progress.verifying.store(true);
     f = fopen(tmp.c_str(), "rb");
     ok = f && AppStoreVerifyFileDigest(f, item.size, item.sha256, &cancelled) && AppStoreValidateImage(f, item.size);
     if (f) {
@@ -1673,8 +1733,8 @@ bool AppStoreInstall(const std::string& server, const AppStoreItem& requested, s
     }
     ESP_LOGD(TAG, "operation=install stage=verify result=success bytes=%zu", item.size);
     std::lock_guard<std::mutex> lock(app_store_s_storage);
-    const bool changed_image = old == installed.end() || old->sha256 != item.sha256;
-    const std::string previous = old == installed.end() ? std::string{} : dir + "/" + old->sha256 + ".elf";
+    const bool changed_image = !exists || old->sha256 != item.sha256;
+    const std::string previous = exists ? dir + "/" + old->sha256 + ".elf" : std::string{};
     bool saved_previous = false;
     auto rollback_image = [&]() {
         if (!changed_image) {
@@ -1712,7 +1772,7 @@ bool AppStoreInstall(const std::string& server, const AppStoreItem& requested, s
     } else {
         struct stat st{};
         if (stat(image.c_str(), &st) == 0) {
-            if (old == installed.end() || stat(previous.c_str(), &st) == 0 || errno != ENOENT ||
+            if (!exists || stat(previous.c_str(), &st) == 0 || errno != ENOENT ||
                 rename(image.c_str(), previous.c_str()) != 0) {
                 ESP_LOGE(TAG, "operation=install stage=image_backup result=failed errno=%d", errno);
                 error = LangString_STORE_SD_ERROR;
@@ -1775,6 +1835,24 @@ bool AppStoreInstall(const std::string& server, const AppStoreItem& requested, s
     ++app_store_s_change_count;
     AppStoreClearWork(work);
     AppStoreCleanVersions(dir, item.installed_name + ".elf");
+    // 只回读本次提交的清单并检查镜像，复用安装前的本机列表。
+    AppStoreItem saved;
+    int code = 0;
+    if (AppStoreReadManifest(manifest, saved, code) != AppStoreManifestStatus::Ready ||
+        saved.app_id != item.app_id || saved.id != item.id || !AppStoreImageMatches(saved, item.installed_name)) {
+        ESP_LOGE(TAG, "operation=install stage=readback result=failed errno=%d", code);
+        error = LangString_STORE_VERIFY_ERROR;
+        return false;
+    }
+    if (!replace_version) {
+        AppStoreReadInstalledIcon(saved);
+        if (exists) {
+            *old = std::move(saved);
+        } else {
+            installed.push_back(std::move(saved));
+            AppStoreSortItems(installed);
+        }
+    }
     ESP_LOGI(TAG, "operation=install result=success bytes=%zu elapsed_ms=%lld", item.size,
              (long long)((esp_timer_get_time() - started) / 1000));
     return true;
@@ -1957,7 +2035,7 @@ bool AppStoreNewer(const std::string& candidate, const std::string& current) {
     return false;
 }
 
-bool AppStoreNormalizeServer(std::string& server) {
+static bool AppStoreNormalizeServer(std::string& server) {
     while (!server.empty() && server.back() == '/') {
         server.pop_back();
     }
@@ -1983,4 +2061,46 @@ bool AppStoreNormalizeServer(std::string& server) {
 
 const char* AppStoreName(const AppStoreItem& item) {
     return LangIsChinese() ? item.name.c_str() : item.name_en.c_str();
+}
+
+std::string AppStoreConfiguredServer() {
+    Settings settings("app_store", false);
+    auto server = settings.GetString("server");
+    if (server.empty()) {
+        if (!kApiDefaultAppStoreUrl[0]) {
+            return {};
+        }
+        server = kApiDefaultAppStoreUrl;
+    }
+    if (!AppStoreNormalizeServer(server)) {
+        ESP_LOGW(TAG, "operation=configure stage=server result=invalid");
+        return {};
+    }
+    return server;
+}
+
+void AppStoreReportInstalled(const std::string& server, const AppStoreItem& item) try {
+    if (server.empty() || !cloudzao_path_app_store_install_report[0]) {
+        return;
+    }
+    AppStoreJson request(cJSON_CreateObject(), cJSON_Delete);
+    if (!request || !cJSON_AddNumberToObject(request.get(), "schemaVersion", 1) ||
+        !cJSON_AddStringToObject(request.get(), "appId", item.app_id.c_str()) ||
+        !cJSON_AddStringToObject(request.get(), "releaseId", item.id.c_str()) ||
+        !cJSON_AddBoolToObject(request.get(), "success", true)) {
+        ESP_LOGE(TAG, "operation=install_report stage=request result=no_memory");
+        return;
+    }
+    // 安装已提交，离开页面不撤销这次确认。发送失败不影响本机安装结果。
+    const std::atomic<bool> cancelled{false};
+    std::string error;
+    AppStoreFailure failure;
+    auto root = AppStoreSendJsonRequestOnce(server, cloudzao_path_app_store_install_report, request.get(), error,
+                                            cancelled, false, failure);
+    const auto* state = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root.get(), "status"));
+    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root.get(), "accepted")) || !state || strcmp(state, "INSTALLED")) {
+        ESP_LOGW(TAG, "operation=install_report stage=response result=unconfirmed status=%d", failure.status);
+    }
+} catch (const std::bad_alloc&) {
+    ESP_LOGE(TAG, "operation=install_report result=no_memory");
 }

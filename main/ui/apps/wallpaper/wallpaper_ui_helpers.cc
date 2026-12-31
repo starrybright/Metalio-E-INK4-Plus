@@ -99,15 +99,13 @@ void StyleActionBtn(lv_obj_t* btn, lv_obj_t* lbl, bool filled, bool enabled) {
     lv_obj_set_style_border_color(btn, UiColorForeground(), 0);
     lv_obj_set_style_border_width(btn, kBorderW, 0);
     lv_obj_set_style_radius(btn, kBtnRadius, 0);
-    if (enabled) {
-        lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_state(btn, LV_STATE_DISABLED);
-    } else {
-        lv_obj_clear_flag(btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_state(btn, LV_STATE_DISABLED);
-    }
+    lv_obj_set_flag(btn, LV_OBJ_FLAG_CLICKABLE, enabled);
+    lv_obj_set_state(btn, LV_STATE_DISABLED, !enabled);
     if (lbl != nullptr) {
+        lv_obj_set_style_pad_hor(btn, UiSx(8), 0);
         lv_obj_set_style_text_color(lbl, filled ? UiColorBackground() : UiColorForeground(), 0);
+        // 布局前恢复完整文案，避免按上次省略后的文字测量。
+        lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
         lv_obj_update_layout(btn);
         ScreenFitLabel(lbl, lv_obj_get_content_width(btn), lv_obj_get_content_height(btn), Wallpaper_UiFont());
     }

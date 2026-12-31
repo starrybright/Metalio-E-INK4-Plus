@@ -287,14 +287,20 @@ static void RefreshAutoInfo(lv_timer_t*) {
 #if BOARD_HAS_VCOM
     if (s_vcom_value != nullptr && s_vcom_query != nullptr) {
         const auto state = PanelVcomGetState();
-        char value[32];
+        // 无有效校准值时隐藏整行，后台读取成功后由定时刷新恢复显示。
+        lv_obj_t* row = lv_obj_get_parent(s_vcom_value);
+        const bool hidden = lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN);
         if (state.vcom_mv) {
+            char value[32];
             std::snprintf(value, sizeof(value), "%d mV", state.vcom_mv);
-        } else {
-            std::snprintf(value, sizeof(value), "%s", LangString_SETTINGS_VCOM_UNKNOWN);
-        }
-        if (std::strcmp(lv_label_get_text(s_vcom_value), value) != 0) {
-            lv_label_set_text(s_vcom_value, value);
+            if (std::strcmp(lv_label_get_text(s_vcom_value), value) != 0) {
+                lv_label_set_text(s_vcom_value, value);
+            }
+            if (hidden) {
+                lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
+            }
+        } else if (!hidden) {
+            lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
         }
         if (state.busy) {
             lv_obj_add_state(s_vcom_query, LV_STATE_DISABLED);
@@ -398,11 +404,7 @@ lv_obj_t* SettingsTestAutoScreen::Create() {
         bool charging = false;
         bool discharging = false;
         auto& gauge = BatteryGauge::GetInstance();
-        #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
-        const bool ok = gauge.GetCachedBatteryLevel(level, charging, discharging);
-        #else
-        const bool ok = gauge.GetBatteryLevel(level, charging, discharging);
-        #endif
+        const bool ok = gauge.GetDiagnosticLevel(level, charging, discharging);
         char d[32];
         if (ok) {
             std::snprintf(d, sizeof(d), "%d%%", level);

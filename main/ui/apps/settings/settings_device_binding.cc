@@ -70,18 +70,17 @@ static const char* StatusText(BindingState state) {
     }
 }
 
-static lv_obj_t* CreateBindingQr(lv_obj_t* parent, const char* caption, bool divider) {
-    auto* step = UiCreateQrStep(parent, divider);
-    lv_obj_set_flex_align(step, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    SettingsCreateText(step, caption, UiFont(UiFontRole::Caption));
-    return UiCreateAutoQrCode(step);
+static lv_obj_t* AddQrCaption(lv_obj_t* step, const char* text) {
+    auto* label = SettingsCreateText(step, text, UiFont(UiFontRole::Caption));
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    return label;
 }
 
 static void PaintBindingQr(lv_obj_t* qr, const char* content) {
     if (!UiPaintQrCode(qr, content)) {
         auto* frame = lv_obj_get_parent(qr);
         lv_obj_add_flag(frame, LV_OBJ_FLAG_HIDDEN);
-        SettingsCreateText(lv_obj_get_parent(frame), LangString_COMMON_QR_DISPLAY_FAILED, UiFont(UiFontRole::Caption));
+        AddQrCaption(lv_obj_get_parent(frame), LangString_COMMON_QR_DISPLAY_FAILED);
         s_binding.retry_qr = true;
         s_binding.failed_at = lv_tick_get();
     }
@@ -93,26 +92,35 @@ static void BuildDetails(BindingState state) {
     s_binding.retry_qr = false;
     lv_obj_clean(body);
     const bool scan = YunxinBinding::Enabled();
-    if (state == BindingState::Retry) {
-        SettingsCreateText(body, LangString_YUNXIN_BINDING_RETRY, UiFont(UiFontRole::Caption));
-    } else {
-        const bool offline = state == BindingState::Offline;
-        const char* title = offline ? LangString_DEVICE_BIND_TITLE : LangString_DEVICE_BIND_STATUS;
-        auto* group = SettingsCreateListGroup(body);
-        SettingsCreateListRow(group, title, StatusText(state), offline ? s_binding.connect : nullptr, 0, offline);
-        if (state == BindingState::Unlinked && !scan && !s_binding.code.empty()) {
-            auto* row = SettingsCreateListRow(group, LangString_DEVICE_CODE, s_binding.code.c_str(), nullptr, 0, false);
-            s_binding.credential = lv_obj_get_child(row, 1);
-            SettingsCreateText(body, LangString_DEVICE_CODE_HINT, UiFont(UiFontRole::Caption));
-        }
+    const bool offline = state == BindingState::Offline;
+    const char* title = offline ? LangString_DEVICE_BIND_TITLE : LangString_DEVICE_BIND_STATUS;
+    auto* group = SettingsCreateListGroup(body);
+    SettingsCreateListRow(group, title, StatusText(state), offline ? s_binding.connect : nullptr, 0, offline);
+    if (state == BindingState::Unlinked && !scan && !s_binding.code.empty()) {
+        auto* row = SettingsCreateListRow(group, LangString_DEVICE_CODE, s_binding.code.c_str(), nullptr, 0, false);
+        s_binding.credential = lv_obj_get_child(row, 1);
+        SettingsCreateText(body, LangString_DEVICE_CODE_HINT, UiFont(UiFontRole::Caption));
     }
 
-    const bool dual = scan && state == BindingState::Unlinked;
-    const char* caption = scan ? LangString_DEVICE_DOWNLOAD_APP : LangString_DEVICE_DOWNLOAD_CLOUDZAO;
-    auto* download = CreateBindingQr(body, dual ? LangString_DEVICE_DOWNLOAD_APP_STEP : caption, false);
-    auto* link = dual ? CreateBindingQr(body, LangString_DEVICE_SCAN_LINK, true) : nullptr;
-    UiFitQrSteps(lv_obj_get_parent(body), download, link);
+    // 按双码说明的实际换行高度定尺寸，只有拿到有效绑定码时才分配第二块画布。
+    auto* first = UiCreateQrStep(body, false);
+    auto* download = UiCreateAutoQrCode(first);
+    auto* caption = AddQrCaption(first, scan ? LangString_DEVICE_DOWNLOAD_APP_STEP : LangString_DEVICE_DOWNLOAD_CLOUDZAO);
+    auto* second = scan ? UiCreateQrStep(body, true) : nullptr;
+    auto* link = scan && state == BindingState::Unlinked ? UiCreateAutoQrCode(second) : nullptr;
+    if (second) {
+        AddQrCaption(second, LangString_DEVICE_SCAN_LINK);
+    }
+    UiFitQrSteps(lv_obj_get_parent(body), download, link, scan);
+    if (second && !link) {
+        lv_obj_add_flag(second, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(caption, LangString_DEVICE_DOWNLOAD_APP);
+    }
     PaintBindingQr(download, kApiAppDownloadUrl);
+    if (state == BindingState::Retry) {
+        lv_obj_add_flag(group, LV_OBJ_FLAG_HIDDEN);
+        AddQrCaption(body, LangString_YUNXIN_BINDING_RETRY);
+    }
     if (link) {
         s_binding.credential = link;
         PaintBindingQr(link, s_binding.snapshot.qr_content.c_str());

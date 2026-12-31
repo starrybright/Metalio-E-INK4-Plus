@@ -26,7 +26,7 @@ int AppFilesData(const std::shared_ptr<AppFiles>& state, uint32_t id, void* buff
 /** @brief 复制已完成的属性或目录结果项 */
 int AppFilesEntry(const std::shared_ptr<AppFiles>& state, uint32_t id, uint32_t index, xz_app_file_entry_t* result);
 
-/** @brief 将应用或书库路径转换为产品 SD 根相对路径，不执行文件 I/O */
+/** @brief 将应用或共享目录路径转换为产品 SD 根相对路径，不执行文件 I/O */
 int AppFilesSdPath(const std::shared_ptr<AppFiles>& state, const char* path, char* buffer, uint32_t capacity);
 
 /** @brief 取消并撤销文件任务句柄 */
@@ -37,7 +37,7 @@ bool AppFilesBusy();
 
 class AppFileDownload {
 public:
-    /** @brief 预留本应用文件写入，复制并校验应用或书库路径，不执行 SD 操作 */
+    /** @brief 预留本应用文件写入，复制并校验应用或共享目录路径，不执行 SD 操作 */
     static int Create(const std::shared_ptr<AppFiles>& state, const char* path, bool overwrite,
                       std::shared_ptr<AppFileDownload>& result);
 

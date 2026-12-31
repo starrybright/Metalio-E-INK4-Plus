@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <mutex>
 #include <new>
 #include <string>
@@ -13,13 +14,15 @@
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <sys/stat.h>
+#include "boards/common/storage/sd_access.h"
 #include "book_home_snapshot.h"
-#include "book_library.h"
+#include "book_session.h"
+#include "infra/storage/sd_data_layout.h"
 #include "infra/storage/settings.h"
 #include "sysmgmt/tasks/task_executor.h"
 
 static constexpr const char* TAG = "BookHomeSnap";
+static constexpr char kBookPrefix[] = SD_PATH_BOOKS "/";
 static constexpr const char* kNvsNs = "reader";  // 与 book_reader_prefs 同 ns，键名 ≤15 字符（ESP-IDF NVS 限制）
 static constexpr const char* kKeyRec[kBookHomeSnapshotRecentMax] = {"rec0", "rec1", "rec2", "rec3"};
 static constexpr const char* kKeyHsSec = "hs_sec";
@@ -33,7 +36,7 @@ struct BookHomeSnapshotDayRecord {
 
 static std::mutex s_mu;
 static bool s_hydrated = false;
-static bool s_recent_dirty = false;  // 内存中的最近阅读记录已修改，首次加载不得用旧 NVS 数据覆盖
+static unsigned s_recent_mount = 0;  // 最近一次修改所属的挂载代次，防止延迟导入覆盖新记录
 static std::string s_recent_rel[kBookHomeSnapshotRecentMax];
 static BookHomeSnapshotAggregateStats s_agg;
 
@@ -69,57 +72,33 @@ static void AddDayLocked(uint32_t date, uint32_t seconds) {
     slot->seconds = AddSeconds(slot->seconds, seconds);
 }
 
-static const char* BooksRoot() {
-    return kDefaultBooksDir;
-}
-
 static const char* AbsToRel(const char* abs) {
-    if (abs == nullptr || abs[0] == '\0') {
+    constexpr size_t prefix_length = sizeof(kBookPrefix) - 1;
+    if (!abs || std::strncmp(abs, kBookPrefix, prefix_length) != 0) {
         return nullptr;
     }
-    const char* root = BooksRoot();
-    const size_t root_len = std::strlen(root);
-    if (root_len == 0) {
-        return nullptr;
-    }
-    if (std::strncmp(abs, root, root_len) != 0) {
-        return nullptr;
-    }
-    if (abs[root_len] == '\0' || abs[root_len] != '/') {
-        return nullptr;
-    }
-    const char* rel = abs + root_len + 1;
-    if (!SdIsValidRelativePath(rel, kBookHomeSnapshotRecentPathMaxBytes)) {
-        return nullptr;
-    }
-    return rel;
+    const char* rel = abs + prefix_length;
+    return SdIsValidRelativePath(rel, kBookHomeSnapshotRecentPathMaxBytes) ? rel : nullptr;
 }
 
-static std::string RelToAbs(const std::string& rel) {
-    if (!SdIsValidRelativePath(rel.c_str(), kBookHomeSnapshotRecentPathMaxBytes)) {
-        return {};
-    }
-    std::string abs = BooksRoot();
-    abs.push_back('/');
-    abs += rel;
-    return abs;
-}
-
-static void CompactRecentLocked() {
-    size_t w = 0;
-    for (size_t i = 0; i < kBookHomeSnapshotRecentMax; ++i) {
-        if (s_recent_rel[i].empty()) {
+static bool CompactRecentLocked() {
+    auto* end = s_recent_rel;
+    bool duplicate = false;
+    for (auto& path : s_recent_rel) {
+        if (path.empty()) {
             continue;
         }
-        if (w != i) {
-            s_recent_rel[w] = std::move(s_recent_rel[i]);
-            s_recent_rel[i].clear();
+        if (std::find(s_recent_rel, end, path) != end) {
+            duplicate = true;
+            continue;
         }
-        ++w;
+        if (end != &path) {
+            *end = std::move(path);
+        }
+        ++end;
     }
-    for (size_t i = w; i < kBookHomeSnapshotRecentMax; ++i) {
-        s_recent_rel[i].clear();
-    }
+    std::fill(end, std::end(s_recent_rel), std::string{});
+    return duplicate;
 }
 
 static bool PersistRecentNow() {
@@ -173,7 +152,7 @@ static void PersistSnapshot() {
         bool allocation_failed = false;
         const char* stage = "hydrate";
         try {
-            // 合并持久化日期记录后再保存启动期间的增量；不在持 s_mu 时打开 NVS。
+            // 合并持久化日期记录后再保存启动期间的增量。
             hydration_failed = !BookHomeSnapshotHydrateFromNvs();
             recent = s_persist_recent_pending.exchange(false, std::memory_order_acq_rel);
             stats = s_persist_stats_pending.exchange(false, std::memory_order_acq_rel);
@@ -244,11 +223,30 @@ static void SchedulePersist(bool recent, bool stats) {
     }
 }
 
-static bool HydrateLocked() {
-    if (s_hydrated) {
-        return false;
-    }
+static bool HydrateLocked(bool& recent_changed, bool& repaired) {
     Settings settings(kNvsNs, false);
+    if (s_recent_mount && s_recent_mount == SdAccessMountGeneration()) {
+        recent_changed = s_hydrated;
+    } else {
+        std::string recent[kBookHomeSnapshotRecentMax];
+        for (size_t i = 0; i < kBookHomeSnapshotRecentMax; ++i) {
+            auto path = settings.GetString(kKeyRec[i]);
+            if (SdIsValidRelativePath(path.c_str(), kBookHomeSnapshotRecentPathMaxBytes) &&
+                DetectFormatByPath(path.c_str()) != BookFormat::kUnknown) {
+                recent[i] = std::move(path);
+            } else if (!path.empty()) {
+                recent_changed = true;
+            }
+        }
+        if (settings.ReadFailed()) {
+            return false;
+        }
+        std::swap(s_recent_rel, recent);
+        recent_changed |= CompactRecentLocked();
+    }
+    if (s_hydrated) {
+        return true;
+    }
     const std::string sec = settings.GetString(kKeyHsSec, "0");
     const std::string days = settings.GetString(kKeyHsDays);
     const bool stored_valid = settings.GetInt(kKeyHsOk, 0) != 0;
@@ -263,19 +261,6 @@ static bool HydrateLocked() {
         return false;
     }
     const uint32_t stored_total = static_cast<uint32_t>(value);
-    if (!s_recent_dirty) {
-        for (size_t i = 0; i < kBookHomeSnapshotRecentMax; ++i) {
-            s_recent_rel[i].clear();
-            const std::string v = settings.GetString(kKeyRec[i], "");
-            if (SdIsValidRelativePath(v.c_str(), kBookHomeSnapshotRecentPathMaxBytes)) {
-                s_recent_rel[i] = v;
-            }
-        }
-        CompactRecentLocked();
-    }
-    if (settings.ReadFailed()) {
-        return false;
-    }
     uint32_t stored_day_seconds = 0;
     if (days.compare(0, 2, "1;") == 0) {
         size_t offset = 2;
@@ -297,7 +282,7 @@ static bool HydrateLocked() {
         }
     }
     // 旧版本分别写入总时长和每日记录，以仍保留的阅读记录补齐总时长下限。
-    const bool repaired = stored_total < stored_day_seconds;
+    repaired = stored_total < stored_day_seconds;
     s_agg.total_seconds = AddSeconds(s_agg.total_seconds, std::max(stored_total, stored_day_seconds));
     s_agg.finished_count = static_cast<int>(
         std::clamp<int64_t>(static_cast<int64_t>(stored_finished) + s_agg.finished_count, 0, INT32_MAX));
@@ -307,15 +292,11 @@ static bool HydrateLocked() {
                  static_cast<unsigned>(stored_total), static_cast<unsigned>(stored_day_seconds));
     }
     s_hydrated = true;
-    size_t recent_n = 0;
-    for (size_t i = 0; i < kBookHomeSnapshotRecentMax; ++i) {
-        if (!s_recent_rel[i].empty()) {
-            ++recent_n;
-        }
-    }
+    const auto recent_n = std::count_if(s_recent_rel, std::end(s_recent_rel),
+                                        [](const auto& path) { return !path.empty(); });
     ESP_LOGI(TAG, "hydrated recent_n=%u agg_valid=%d sec=%u fin=%d", static_cast<unsigned>(recent_n),
              s_agg.valid ? 1 : 0, static_cast<unsigned>(s_agg.total_seconds), s_agg.finished_count);
-    return repaired;
+    return true;
 }
 
 void BookHomeSnapshotAddReadingSeconds(uint32_t date, uint32_t seconds) {
@@ -380,18 +361,29 @@ BookHomeSnapshotWeekStats BookHomeSnapshotLoadWeekStats(time_t now) {
     return result;
 }
 
-bool BookHomeSnapshotHydrateFromNvs() {
-    bool repaired;
+bool BookHomeSnapshotHydrateFromNvs(bool reload_recent) {
+    bool recent_changed = false;
+    bool repaired = false;
     bool hydrated;
     {
         std::lock_guard<std::mutex> lock(s_mu);
-        repaired = HydrateLocked();
-        hydrated = s_hydrated;
+        if (s_hydrated && !reload_recent) {
+            return true;
+        }
+        hydrated = HydrateLocked(recent_changed, repaired);
     }
-    if (repaired || !hydrated) {
-        SchedulePersist(false, repaired);
+    if (!hydrated) {
+        // 首次加载由保存任务重试，重挂载由配置同步任务重试。
+        if (!reload_recent) {
+            SchedulePersist(false, false);
+        }
+        return false;
     }
-    return hydrated;
+    BookSession::PruneMissingRecentBooks();
+    if (recent_changed || repaired) {
+        SchedulePersist(recent_changed, repaired);
+    }
+    return true;
 }
 
 void BookHomeSnapshotNoteOpenedBook(const char* book_abs_path) {
@@ -404,27 +396,16 @@ void BookHomeSnapshotNoteOpenedBook(const char* book_abs_path) {
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(s_mu);
-        // 未 hydrate 时也允许改内存（启动竞态）；不在此读 Flash
-        if (s_recent_rel[0].empty() || s_recent_rel[0] != rel) {
-            std::string next[kBookHomeSnapshotRecentMax];
-            next[0] = rel;
-            size_t w = 1;
-            for (size_t i = 0; i < kBookHomeSnapshotRecentMax && w < kBookHomeSnapshotRecentMax; ++i) {
-                if (s_recent_rel[i].empty() || s_recent_rel[i] == rel) {
-                    continue;
-                }
-                next[w++] = std::move(s_recent_rel[i]);
+        if (s_recent_rel[0] != rel) {
+            auto* item = std::find(s_recent_rel, std::end(s_recent_rel), rel);
+            if (item == std::end(s_recent_rel)) {
+                item = &s_recent_rel[kBookHomeSnapshotRecentMax - 1];
+                *item = rel;
             }
-            for (size_t i = 0; i < kBookHomeSnapshotRecentMax; ++i) {
-                if (i < w) {
-                    s_recent_rel[i] = std::move(next[i]);
-                } else {
-                    s_recent_rel[i].clear();
-                }
-            }
-            s_recent_dirty = true;
+            std::rotate(s_recent_rel, item, item + 1);
+            s_recent_mount = SdAccessMountGeneration();
             changed = true;
-            ESP_LOGI(TAG, "recent records updated count=%u", static_cast<unsigned>(w));
+            ESP_LOGI(TAG, "operation=update_recent result=promoted");
         }
     }
     if (changed || s_persist_recent_pending.load(std::memory_order_acquire) ||
@@ -433,24 +414,38 @@ void BookHomeSnapshotNoteOpenedBook(const char* book_abs_path) {
     }
 }
 
-void BookHomeSnapshotRemoveBook(const char* book_abs_path) {
-    const char* rel = AbsToRel(book_abs_path);
-    if (!rel) {
+void BookHomeSnapshotUpdatePath(const char* from, const char* to) {
+    const char* source = AbsToRel(from);
+    if (!source) {
         return;
     }
+    const size_t length = std::strlen(source);
+    const char* target = AbsToRel(to);
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(s_mu);
-        for (size_t i = 0; i < kBookHomeSnapshotRecentMax; ++i) {
-            if (s_recent_rel[i] == rel) {
-                s_recent_rel[i].clear();
-                changed = true;
+        for (auto& path : s_recent_rel) {
+            const bool child = to && path.size() > length && path[length] == '/' &&
+                               path.compare(0, length, source) == 0;
+            if (!child && path != source) {
+                continue;
             }
+            changed = true;
+            try {
+                if (target && path.size() - length + std::strlen(target) <= kBookHomeSnapshotRecentPathMaxBytes &&
+                    (child || DetectFormatByPath(target) != BookFormat::kUnknown)) {
+                    path.replace(0, length, target);
+                    continue;
+                }
+            } catch (const std::bad_alloc&) {
+                ESP_LOGW(TAG, "operation=update_recent result=no_memory action=remove_stale");
+            }
+            path.clear();
         }
         if (changed) {
             CompactRecentLocked();
-            s_recent_dirty = true;
-            ESP_LOGI(TAG, "recent record removed");
+            s_recent_mount = SdAccessMountGeneration();
+            ESP_LOGI(TAG, "operation=update_recent result=updated");
         }
     }
     if (changed) {
@@ -462,12 +457,8 @@ size_t BookHomeSnapshotLoadRecentAbsPaths(std::vector<std::string>& out) {
     out.clear();
     std::lock_guard<std::mutex> lock(s_mu);
     for (const auto& relative : s_recent_rel) {
-        if (relative.empty()) {
-            continue;
-        }
-        const std::string absolute = RelToAbs(relative);
-        if (!absolute.empty()) {
-            out.push_back(absolute);
+        if (!relative.empty()) {
+            out.push_back(kBookPrefix + relative);
         }
     }
     return out.size();
@@ -475,12 +466,7 @@ size_t BookHomeSnapshotLoadRecentAbsPaths(std::vector<std::string>& out) {
 
 std::string BookHomeSnapshotLoadLatestAbsPath() {
     std::lock_guard<std::mutex> lock(s_mu);
-    for (const auto& rel : s_recent_rel) {
-        if (!rel.empty()) {
-            return RelToAbs(rel);
-        }
-    }
-    return {};
+    return s_recent_rel[0].empty() ? std::string{} : kBookPrefix + s_recent_rel[0];
 }
 
 BookHomeSnapshotAggregateStats BookHomeSnapshotLoadAggregateStats() {

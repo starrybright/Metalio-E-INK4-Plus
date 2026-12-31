@@ -8,7 +8,7 @@
 #include "ui/apps/book/book_screen_priv.h"
 #include "ui/apps/book/reader/book_page_image.h"
 #include "business/reader/book_reader_prefs.h"
-#include "business/audiobook/audiobook_prefs.h"
+#include "ui/apps/book/settings/book_audiobook_ctrl.h"
 #include "ui/common/widgets/screen_frontlight.h"
 #include "ui/apps/standby/standby_screen.h"
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
@@ -27,8 +27,8 @@ static bool AutoTurnReadingVisible() {
     };
     return st.reader.read_scr && lv_obj_is_valid(st.reader.read_scr) && lv_screen_active() == st.reader.read_scr &&
            !StandbyPresentation::IsActive() && st.reader.read_chrome == BookUiState::ReadChrome::kReading &&
-           !visible(st.settings.settings_sheet) && !ScreenFrontlightIsVisible() && st.reader.session &&
-           st.reader.session->IsOpen() && !st.reader.opening.load() && !st.reader.standby_paused &&
+           !st.reader.illustration_preview && !visible(st.settings.settings_sheet) && !ScreenFrontlightIsVisible() &&
+           st.reader.session && st.reader.session->IsOpen() && !st.reader.opening.load() && !st.reader.standby_paused &&
            !st.reader.deferred_cleanup && !st.reader.prefs_reopen_pending && !st.reader.layout_again;
 }
 
@@ -38,7 +38,7 @@ void PollReaderAutoTurn() {
         return;
     }
     // 菜单、触摸和前台翻页完成后重新计时，后台编排不推迟当前可读页。
-    if (AudiobookPrefsEnabled() || !AutoTurnReadingVisible() || TouchUiFingerIsDown() || TouchUiHasPendingEdges() ||
+    if (!AutoTurnReadingVisible() || BookAudiobookEnabled() || TouchUiFingerIsDown() || TouchUiHasPendingEdges() ||
         s_auto_turn_pending.load() || ReaderPageWorkPending() ||
         s_reader_paint.seq.load() != s_reader_paint.done.load() || !st.reader.session->HasNextPage()) {
         s_auto_turn_ready = false;
@@ -106,7 +106,7 @@ static void ExecuteReaderAutoTurn(void*) {
     if (!s_auto_turn_pending.exchange(false)) {
         return;
     }
-    if (!s_auto_turn_enabled.load() || AudiobookPrefsEnabled() || !AutoTurnReadingVisible() ||
+    if (!s_auto_turn_enabled.load() || !AutoTurnReadingVisible() || BookAudiobookEnabled() ||
         ReaderPageWorkPending() || TouchUiFingerIsDown() || TouchUiHasPendingEdges()) {
         ResetReaderAutoTurnDeadline();
         return;

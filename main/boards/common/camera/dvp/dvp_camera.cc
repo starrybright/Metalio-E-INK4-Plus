@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <span>
 #include <utility>
 #include <driver/gpio.h>
 #include <driver/jpeg_encode.h>
@@ -41,6 +43,19 @@ static constexpr uint8_t Rgb565BeLuma(uint8_t high, uint8_t low) {
 }
 
 static std::mutex s_operation;
+
+// 画面测光的曝光总量：曝光行数 × 前级增益 × 后级增益。
+static constexpr int kFlickerLines = 250; // 50Hz 灯光闪烁周期对应的行数
+static constexpr int kMeterMaxLines = 750;
+static constexpr int kMeterMinPre = 32, kMeterMaxPre = 128, kMeterMinPost = 40, kMeterMaxPost = 64;
+static constexpr float kMeterMin = 4.0f * kMeterMinPre * kMeterMinPost;
+static constexpr float kMeterMax = float(kMeterMaxLines) * kMeterMaxPre * kMeterMaxPost;
+static constexpr int kMeterAttempts = 7;
+static constexpr float kMeterTarget = 105.0f;      // 测光目标亮度
+static constexpr float kMeterStillBand = 8.0f;     // 静拍允许偏差；较窄，避免沿用上一场景的曝光
+static constexpr float kMeterPreviewBand = 20.0f;  // 连续预览允许偏差；较宽，避免画面闪动
+static constexpr unsigned kMeterSettleFrames = 8; // 改写曝光后等待新参数生效
+static float s_metered = kMeterMaxLines * 90.0f * kMeterMinPost; // 最近一次成功采集的曝光量，由 s_operation 保护
 static const power_i2c_t kBus{I2C_NUM_1, shared_i2c_bus_lock, shared_i2c_bus_unlock, shared_i2c_bus_device_locked};
 
 static esp_err_t LogStep(const char* step, esp_err_t err) {
@@ -170,22 +185,58 @@ public:
         return Check();
     }
 
-    esp_err_t ConfigureCapture() {
-        // Official VGA table starts with the GC2145 software reset + 16ms delay.
-        // Mark output for cleanup before applying a partially successful table.
-        stream_on_ = true;
-        for (const auto& entry : kGc2145Vga) {
-            esp_err_t err = Check();
-            if (err != ESP_OK) {
-                return err;
-            }
+    esp_err_t WriteAll(std::span<const Gc2145Reg> entries) {
+        for (const auto& entry : entries) {
             if (entry.reg == 0xff) {
                 vTaskDelay(pdMS_TO_TICKS(entry.value));
-            } else if ((err = Write(entry.reg, entry.value)) != ESP_OK) {
+                continue;
+            }
+            const esp_err_t err = Write(entry.reg, entry.value);
+            if (err != ESP_OK) {
+                if (err != ESP_ERR_INVALID_STATE) {
+                    ESP_LOGE(kTag, "operation=capture stage=write_reg reg=0x%02x code=%d", entry.reg, int(err));
+                }
                 return err;
             }
         }
-        esp_err_t err = Write(0xfe, 0);
+        return ESP_OK;
+    }
+
+    // 优先按完整的灯光闪烁周期曝光，剩余部分用增益补足。
+    esp_err_t ApplyExposure(float exposure) {
+        int lines = std::clamp(int(exposure / (kMeterMinPre * kMeterMinPost)), 4, kMeterMaxLines);
+        if (lines >= kFlickerLines) {
+            lines -= lines % kFlickerLines;
+        }
+        const int pre = std::clamp(int(std::lround(exposure / (lines * kMeterMinPost))), kMeterMinPre, kMeterMaxPre);
+        const int post = std::clamp(int(std::lround(exposure / (lines * pre))), kMeterMinPost, kMeterMaxPost);
+        const Gc2145Reg entries[] = {
+            {0x03, uint8_t(lines >> 8)}, {0x04, uint8_t(lines)},
+            {0xb1, uint8_t(pre)}, {0xb2, uint8_t(post)},
+        };
+        return WriteAll(entries);
+    }
+
+    esp_err_t ConfigureCapture() {
+        // 初始化表会复位传感器，固定参数只在写表后配置一次，后续采集保持在页 0。
+        static constexpr Gc2145Reg kSettings[] = {
+            {0xfe, 0x02},
+            {0xd1, 42}, {0xd2, 42}, // 饱和度
+            {0xd3, 74},             // 对比度
+            {0xd5, 0xff},           // 亮度偏移 -1
+            {0xfe, 0x00},
+            {0xad, 128}, {0xae, 128}, {0xaf, 128}, // 红、绿、蓝比例
+            {0xb6, 0x00}, // 先关闭自动曝光，再固定列增益和全局增益
+            {0x25, 0x01}, {0xb0, 64},
+        };
+        stream_on_ = true;
+        esp_err_t err = WriteAll(kGc2145Vga);
+        if (err == ESP_OK) {
+            err = WriteAll(kSettings);
+        }
+        if (err == ESP_OK) {
+            err = ApplyExposure(s_metered);
+        }
         if (err == ESP_OK) {
             err = Write(0xf2, 0);
         }
@@ -209,7 +260,78 @@ public:
         return ESP_OK;
     }
 
+    float Meter(float band) const {
+        unsigned total = 0, sum = 0, clipped = 0, center_total = 0, center_sum = 0;
+        for (int y = 0; y < kHeight; y += 4) {
+            for (int x = 0; x < kWidth; x += 4) {
+                const size_t offset = (size_t(y) * kWidth + x) * 2;
+                const unsigned luma = Rgb565BeLuma(frame_[offset], frame_[offset + 1]);
+                ++total;
+                sum += luma;
+                clipped += luma >= 245;
+                if (x >= kWidth / 4 && x < kWidth * 3 / 4 && y >= kHeight / 4 && y < kHeight * 3 / 4) {
+                    ++center_total;
+                    center_sum += luma;
+                }
+            }
+        }
+        // 大片高光降低目标亮度，局部高光只限制增亮步幅，避免暗部停止测光。
+        const float level = (float(sum) / total + float(center_sum) / center_total) * 0.5f;
+        const float target = clipped * 100 >= total * 4 ? 70.0f : kMeterTarget;
+        if (std::fabs(level - target) <= band) {
+            return s_metered;
+        }
+        float ratio = std::pow(target / std::max(level, 1.0f), 1.3f);
+        if (clipped * 100 >= total * 2) {
+            ratio = std::min(ratio, 1.25f);
+        }
+        // 全黑或全白时加大步幅，允许在有限轮次内跨越整个曝光范围。
+        ratio = std::clamp(ratio, level == 255 ? 0.25f : 0.35f, level == 0 ? 4.0f : 2.5f);
+        return std::clamp(s_metered * ratio, kMeterMin, kMeterMax);
+    }
+
     esp_err_t Grab() {
+        // 只有后续预览帧重新计时，首次采集的准备和多轮测光共用请求时限。
+        const bool continuous = frame_ != nullptr;
+        if (continuous) {
+            deadline_ = esp_timer_get_time() + int64_t(request_.timeout_ms) * 1000;
+        }
+        float next = continuous ? Meter(kMeterPreviewBand) : s_metered;
+        float low = 0, high = 0;
+        for (int attempt = 1; attempt <= kMeterAttempts; ++attempt) {
+            if (next != s_metered) {
+                const esp_err_t err = ApplyExposure(next);
+                if (err != ESP_OK) {
+                    return err;
+                }
+                warmup_ = kMeterSettleFrames;
+            }
+            const esp_err_t err = GrabFrame();
+            if (err != ESP_OK) {
+                return err;
+            }
+            s_metered = next;
+            if (continuous) {
+                return ESP_OK;
+            }
+            next = Meter(kMeterStillBand);
+            if (next == s_metered) {
+                return Check();
+            }
+            // 同一场景出现过亮和过暗时，在两次曝光之间收敛。
+            (next > s_metered ? low : high) = s_metered;
+            if (low > 0 && high > low) {
+                next = std::sqrt(low * high);
+            }
+            if (std::fabs(next - s_metered) < s_metered * 0.02f) {
+                return Check();
+            }
+        }
+        ESP_LOGD(kTag, "metering limit reached, using frame %d", kMeterAttempts);
+        return Check();
+    }
+
+    esp_err_t GrabFrame() {
         struct StopOnExit {
             DvpCameraSession& session;
             ~StopOnExit() {
@@ -223,7 +345,6 @@ public:
                 }
             }
         } stop{*this};
-        deadline_ = esp_timer_get_time() + int64_t(request_.timeout_ms) * 1000;
         esp_err_t err = Check();
         if (err == ESP_OK && !frame_) {
             err = ConfigureCapture();

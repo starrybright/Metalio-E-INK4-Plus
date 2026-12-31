@@ -63,6 +63,26 @@ struct TextLineSpacing {
     }
 };
 
+/** @brief 根据已测量的字形和行宽计算收紧与两端对齐的位移。 */
+inline TextLineSpacing FinishTextLineSpacing(const TextSpacingState& state, int width, uint32_t last_cp,
+                                              int available, bool justify) {
+    TextLineSpacing spacing;
+    spacing.width = width;
+    spacing.gaps = state.slots;
+    spacing.capacity = state.capacity;
+    const int need = std::max(0, spacing.width - available);
+    if (CanFitTrailingPunctuation(last_cp, spacing.width, available, state)) {
+        spacing.trim = std::min(need, state.tail_blank);
+        spacing.shrink = need - spacing.trim;
+    }
+    spacing.width -= spacing.trim + spacing.shrink;
+    if (justify && spacing.gaps > 0) {
+        spacing.extra = std::max(0, available - spacing.width);
+    }
+    spacing.width += spacing.extra;
+    return spacing;
+}
+
 /** @brief 生成分页、位图及标签共用的字距；仅收紧真实空白，不缩放字形。 */
 inline TextLineSpacing MakeTextLineSpacing(const lv_font_t* font, const std::string& text, int available, bool justify,
                                            bool vertical = false, int letter_gap = 0) {
@@ -94,17 +114,8 @@ inline TextLineSpacing MakeTextLineSpacing(const lv_font_t* font, const std::str
         last_cp = cp;
         i += n;
     }
-    spacing.gaps = vertical ? std::max(0, glyphs - 1) : state.slots;
-    spacing.capacity = vertical ? 0 : state.capacity;
-    const int need = std::max(0, spacing.width - available);
-    if (!vertical && CanFitTrailingPunctuation(last_cp, spacing.width, available, state)) {
-        spacing.trim = std::min(need, state.tail_blank);
-        spacing.shrink = need - spacing.trim;
+    if (vertical) {
+        state.slots = std::max(0, glyphs - 1);
     }
-    spacing.width -= spacing.trim + spacing.shrink;
-    if (justify && spacing.gaps > 0) {
-        spacing.extra = std::max(0, available - spacing.width);
-    }
-    spacing.width += spacing.extra;
-    return spacing;
+    return FinishTextLineSpacing(state, spacing.width, last_cp, available, justify);
 }

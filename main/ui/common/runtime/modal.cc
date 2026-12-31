@@ -118,7 +118,9 @@ bool UiModal::HandleInput(UiModalInput input, int direction) {
         top->Close(true);
         return false;
     }
-    if (input == UiModalInput::Back && top->policy_ != UiModalPolicy::Locked) {
+    const bool dismiss_page = top->policy_ == UiModalPolicy::DismissibleOnPage &&
+                              (direction != 0 || input == UiModalInput::Next);
+    if (dismiss_page || (input == UiModalInput::Back && top->policy_ != UiModalPolicy::Locked)) {
         top->Close();
     }
     return true;

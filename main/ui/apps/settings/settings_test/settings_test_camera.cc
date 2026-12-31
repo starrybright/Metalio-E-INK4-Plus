@@ -79,7 +79,7 @@ static void LayoutPhoto() {
     const int width = image_size.width, height = image_size.height;
     lv_obj_set_size(s_image, width, height);
     lv_image_set_inner_align(s_image, LV_IMAGE_ALIGN_CONTAIN);
-    lv_obj_set_pos(s_image, (LV_HOR_RES - width) / 2, top + (available_h - height) / 2);
+    lv_obj_align(s_image, LV_ALIGN_TOP_MID, 0, top + (available_h - height) / 2);
     lv_obj_align(s_photo_status, LV_ALIGN_TOP_MID, 0, top + available_h / 2);
     lv_obj_align(s_shot, LV_ALIGN_BOTTOM_MID, -LV_HOR_RES / 4, -pad);
     lv_obj_align(s_close, LV_ALIGN_BOTTOM_MID, LV_HOR_RES / 4, -pad);
@@ -117,7 +117,6 @@ static void ShowOverlay(CameraDiagnosticRequest job) {
         lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, UiSy(14));
         s_image = lv_image_create(s_mask);
         lv_obj_set_style_image_opa(s_image, LV_OPA_COVER, 0);
-        lv_obj_align(s_image, LV_ALIGN_CENTER, 0, -UiSy(24));
         s_photo_status = lv_label_create(s_mask);
         lv_obj_set_style_text_font(s_photo_status, UiFont(), 0);
         lv_obj_set_width(s_photo_status, LV_HOR_RES - UiSx(40));

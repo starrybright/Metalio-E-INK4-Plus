@@ -118,7 +118,7 @@ static const uint8_t kSheetAudiobookPixels[] = {
     63,0,15,192,63,0,15,192,63,0,15,192,30,0,7,128,12,0,3,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
 };
-static const lv_image_dsc_t* SheetAudiobookIcon() {
+static inline const lv_image_dsc_t* SheetAudiobookIcon() {
     static const lv_image_dsc_t icon = [] {
         lv_image_dsc_t d{};
         d.header.magic = LV_IMAGE_HEADER_MAGIC;

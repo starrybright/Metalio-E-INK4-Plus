@@ -47,3 +47,7 @@ extern const char* LangString_BT_MODE1_HELP;
 extern const char* LangString_BT_MODE2_HELP;
 extern const char* LangString_BT_MODE3_HELP;
 extern const char* LangString_BT_MODE5_HELP;
+extern const char* LangString_BT_UPGRADE;
+extern const char* LangString_BT_UPGRADE_DESC;
+extern const char* LangString_BT_UPGRADE_TIMEOUT;
+extern const char* LangString_BT_UPGRADE_HELP;

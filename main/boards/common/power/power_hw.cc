@@ -12,6 +12,11 @@ void power_hw_configure(const PowerHardwareCallbacks* callbacks) {
         s_callbacks = *callbacks;
     }
 }
+
+const PowerHardwareCallbacks* power_hw_callbacks() {
+    return &s_callbacks;
+}
+
 void power_hw_network_prepare_off() {
     if (s_callbacks.prepare_network_power_off) {
         s_callbacks.prepare_network_power_off();

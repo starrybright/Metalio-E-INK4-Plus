@@ -8,6 +8,10 @@ struct ImageDecodeInput {
     size_t (*read)(void* context, uint8_t* bytes, size_t size) = nullptr;  // 返回已消费字节数，bytes 为空时跳过数据
 };
 
+/** @brief 流式解码器不支持时，按可用内存读取完整输入并回退到软件解码 */
+bool DecodeBufferedImageToL8(const ImageDecodeInput& input, size_t size, int max_w, int max_h, RasterImage& out,
+                             ImageDecodeCancelled cancelled, void* context);
+
 /** @brief 从借用字节流解码普通 JPEG，取消及错误结果由调用方接收。 */
 bool DecodeJpegStreamToL8(const ImageDecodeInput& input, int max_w, int max_h, RasterImage& out,
                           ImageDecodeCancelled cancelled = nullptr, void* context = nullptr,

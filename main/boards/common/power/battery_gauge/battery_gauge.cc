@@ -7,7 +7,7 @@
 #include "boards/common/power/cx25601n/cx25601n.h"
 #include "infra/storage/settings.h"
 #include "infra/tasks/task_create.h"
-#if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
+#if BOARD_BATTERY_USE_BT_VOLTAGE
 #include "boards/common/audio/bluetooth/bluetooth_audio.h"
 #endif
 
@@ -188,6 +188,12 @@ bool BatteryGauge::InitializeGauge() {
         return false;
     }
     #if BOARD_BATTERY_USE_CHIP_SOC
+    #ifdef BOARD_CX2271_SENSE_MILLIOHM
+    if (cx2271) {
+        // 首次估算从芯片就绪开始等待，不能用系统启动时间代替。
+        sample_ready_at_us_ = esp_timer_get_time() + kStartupDelayUs;
+    }
+    #endif
     // 欠压时让保护任务尽快读取电压和电流，充电恢复后再配置。
     deferred_config_ = addr_ == 0x55 && mv <= CX25601N_UV_SHUTDOWN_MV;
     if (addr_ == 0x55 && !deferred_config_) {
@@ -283,17 +289,18 @@ bool BatteryGauge::ReadVoltageAndCurrentLocked(uint16_t& mv, int16_t& ma, int32_
     return true;
 }
 
-void BatteryGauge::PublishLevel(int level, bool charging, bool discharging) {
+void BatteryGauge::PublishLevel(bool charging, bool discharging) {
+    const bool show_charging = charging && displayed_soc_ < 100;
     battery_snapshot_.store(
-        0x100u | static_cast<uint32_t>(level) | (charging ? 0x200u : 0) | (discharging ? 0x400u : 0),
+        0x100u | static_cast<uint32_t>(displayed_soc_) | (show_charging ? 0x200u : 0) | (discharging ? 0x400u : 0),
         std::memory_order_release);
 }
 
 bool BatteryGauge::GetBatteryLevel(int& level, bool& charging, bool& discharging, Sample* sample) {
-    #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
+    #if BOARD_BATTERY_USE_BT_VOLTAGE
     std::lock_guard<std::mutex> lock(mutex_);
     const bool valid = SampleLevel();
-    const bool have_sample = true;
+    const bool have_sample = valid;
     #else
     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
     if (!lock) {
@@ -314,25 +321,55 @@ bool BatteryGauge::GetBatteryLevel(int& level, bool& charging, bool& discharging
     return GetCachedBatteryLevel(level, charging, discharging);
 }
 
+#if BOARD_BATTERY_USE_CHIP_SOC
+void BatteryGauge::PublishChipSoc(int64_t now) {
+    const int soc = sample_.percent;
+    if (displayed_soc_ < 0 || soc > displayed_soc_) {
+        displayed_soc_ = soc;
+        last_soc_step_us_ = now;
+    } else if (soc < displayed_soc_ && now - last_soc_step_us_ >= kSocStepUs) {
+        --displayed_soc_;
+        last_soc_step_us_ = now;
+    }
+    PublishLevel(sample_.ma > 5, sample_.ma < -5);
+}
+#endif
+
 bool BatteryGauge::SampleLevel(int32_t initial_mv) {
+    const int64_t now = esp_timer_get_time();
     #if BOARD_BATTERY_USE_CHIP_SOC
-    if (sample_.chip_soc) {
-        return SampleBq27220();
+    const bool cx2271 = addr_ == 0x18;
+    if ((sample_.chip_soc || cx2271) && last_sample_us_ && now - last_sample_us_ < kSamplePeriodUs) {
+        return battery_snapshot_.load() != 0;
+    }
+    if (!cx2271 && sample_.chip_soc) {
+        last_sample_us_ = now;
+        if (!ReadBq27220()) {
+            return false;
+        }
+        PublishChipSoc(now);
+        return true;
     }
     #endif
-    #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
+    const bool continuous = last_sample_us_ && now - last_sample_us_ <= 2 * kSamplePeriodUs;
+    #if BOARD_BATTERY_USE_BT_VOLTAGE
     (void)initial_mv;
     voltage_valid_until_us_ = BluetoothAudio_PollBattery(sample_.percent, sample_.mv);
-    sample_.charge = LiteChargeGetStatus();
-    if (!sample_.mv || sample_.charge == LiteChargeState::Unavailable) {
+    sample_.charge = ReadBoardChargeState();
+    if (sample_.mv < 2500 || sample_.mv > 5000 || sample_.charge == ChargeState::Unavailable) {
         full_above_since_us_ = 0;
         return false;
     }
-    const bool full_signal = sample_.charge == LiteChargeState::Full;
-    const bool exit_full = !full_signal;
-    const int charge_dir = sample_.charge == LiteChargeState::Discharging ? -1 : 1;
-    const bool charging = sample_.charge == LiteChargeState::Charging;
+    const bool charging = sample_.charge == ChargeState::Charging;
+    const bool exit_full = sample_.charge == ChargeState::Discharging;
+    const int charge_dir = exit_full ? -1 : 1;
+    // DONE 短暂释放时保留已确认的满电状态，直到外部供电断开。
+    const bool full_signal = sample_.charge == ChargeState::Full ||
+                             (charging && sample_.percent == 100 && sample_.mv >= kFullConfirmMv);
     #else
+    #if BOARD_BATTERY_USE_CHIP_SOC && defined(BOARD_CX2271_SENSE_MILLIOHM)
+    const bool previous_low = continuous && sample_.mv && sample_.mv <= kBatteryEmptyMv;
+    #endif
     sample_.mv = 0;
     if (!ReadVoltageAndCurrentLocked(sample_.mv, sample_.ma, initial_mv)) {
         full_above_since_us_ = 0;
@@ -349,14 +386,40 @@ bool BatteryGauge::SampleLevel(int32_t initial_mv) {
     const bool charging = sample_.ma > 5;
     const int charge_dir = charging ? 1 : (sample_.ma < -5 ? -1 : 0);
     #endif
-    const int64_t now = esp_timer_get_time();
     if (now < sample_ready_at_us_) {
         return false;
     }
-    if (last_sample_us_ != 0 && now - last_sample_us_ > 2 * kSamplePeriodUs) {
+    if (!continuous) {
         full_above_since_us_ = 0;
     }
     last_sample_us_ = now;
+    int min_level = 0;
+    #if BOARD_BATTERY_USE_CHIP_SOC && defined(BOARD_CX2271_SENSE_MILLIOHM)
+    if (cx2271) {
+        const bool low = sample_.mv <= kBatteryEmptyMv;
+        // 上电默认值和关机保留值均可能为 0，须由连续两次低电压采样佐证。
+        uint8_t soc = 0;
+        bool valid = TransferRegister(0x04, &soc, 1);
+        if (valid && (soc > 100 || (soc == 0 && !low))) {
+            valid = ReportError("soc_invalid", soc, 0x04);
+        }
+        if ((!valid || soc == 0) && low && !previous_low) {
+            return false;
+        }
+        if (valid != sample_.chip_soc) {
+            ResetDisplay(now);
+            full_confirmed_ = false;
+            sample_.chip_soc = valid;
+        }
+        sample_.percent = valid ? soc : 0;
+        if (valid) {
+            PublishChipSoc(now);
+            return true;
+        }
+        // 备用曲线取整或电压回升时，空电电压以上至少保留一档。
+        min_level = low ? 0 : kSocStepPct;
+    }
+    #endif
     // 切换充放电方向时重新计时，切换曲线时清空旧滤波值。
     if (charge_dir != last_charge_dir_) {
         if ((charge_dir > 0) != (last_charge_dir_ > 0)) {
@@ -367,7 +430,7 @@ bool BatteryGauge::SampleLevel(int32_t initial_mv) {
     }
     float smoothed;
     if (!filter_primed_ || now - last_filter_us_ >= kSamplePeriodUs) {
-        // Lite 无电流测量，始终按放电曲线换算。
+        // 无电流测量时始终按放电曲线换算。
         smoothed = FilterPush(VoltageToPercent(sample_.mv, sample_.ma > 5));
         last_filter_us_ = now;
     } else {
@@ -398,17 +461,25 @@ bool BatteryGauge::SampleLevel(int32_t initial_mv) {
             last_soc_step_us_ = now;
         }
     }
-    PublishLevel(displayed_soc_, charging && displayed_soc_ < 100, charge_dir < 0);
+    displayed_soc_ = std::max(displayed_soc_, min_level);
+    PublishLevel(charging, charge_dir < 0);
     return true;
 }
 
-#if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
-BatteryGauge::Sample BatteryGauge::GetCachedSample() {
+bool BatteryGauge::GetDiagnosticLevel(int& level, bool& charging, bool& discharging, Sample* sample) {
+    #if BOARD_BATTERY_USE_BT_VOLTAGE
     std::lock_guard<std::mutex> lock(mutex_);
-    // 串口应答过期不影响独立采集的供电状态。
-    return esp_timer_get_time() <= voltage_valid_until_us_ ? sample_ : Sample{.charge = sample_.charge};
+    const bool valid = esp_timer_get_time() <= voltage_valid_until_us_ &&
+                       GetCachedBatteryLevel(level, charging, discharging);
+    if (sample) {
+        // 串口应答过期不影响独立采集的供电状态。
+        *sample = valid ? sample_ : Sample{.charge = sample_.charge};
+    }
+    return valid;
+    #else
+    return (!sample || IsReady()) && GetBatteryLevel(level, charging, discharging, sample);
+    #endif
 }
-#endif
 
 bool BatteryGauge::GetCachedBatteryLevel(int& level, bool& charging, bool& discharging) const {
     const auto snapshot = battery_snapshot_.load(std::memory_order_acquire);
@@ -421,10 +492,10 @@ bool BatteryGauge::GetCachedBatteryLevel(int& level, bool& charging, bool& disch
     return true;
 }
 
-void BatteryGauge::ResetDisplay() {
+void BatteryGauge::ResetDisplay(int64_t sample_us) {
     battery_snapshot_.store(0, std::memory_order_release);
     displayed_soc_ = -1;
-    last_sample_us_ = 0;
+    last_sample_us_ = sample_us;
     filter_primed_ = false;
     full_above_since_us_ = 0;
 }
@@ -436,12 +507,12 @@ void BatteryGauge::ResumeFromStandby() {
     }
     std::lock_guard<std::mutex> lock(mutex_);
     ResetDisplay();
-    #if CONFIG_BOARD_TYPE_METALIO_E_INK4_LITE
+    #if BOARD_BATTERY_USE_BT_VOLTAGE
     sample_ = {};
     #endif
     #if BOARD_BATTERY_USE_CHIP_SOC
-    if (ready_ && sample_.chip_soc) {
-        SampleBq27220();
+    if (ready_ && addr_ == 0x55 && sample_.chip_soc) {
+        SampleLevel();
         return;
     }
     #endif

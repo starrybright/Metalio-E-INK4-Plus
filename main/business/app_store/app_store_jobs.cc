@@ -2,7 +2,7 @@
 #include <new>
 #include <utility>
 #include <esp_log.h>
-#include "sdkconfig.h"
+#include "config.h"
 #include "app_store.h"
 #include "assets/lang_app_store.h"
 #include "assets/lang_config.h"
@@ -24,37 +24,29 @@ static std::weak_ptr<AppStoreResult> s_request;
 static void Worker(const std::shared_ptr<AppStoreWork>& work) {
     auto& result = *work->result;
     try {
+        #if BOARD_SUPPORTS_APP_STORE
         PowerNeedHold hold(work->operation == AppStoreOperation::Install ||
                                    work->operation == AppStoreOperation::Update
                                ? PowerNeed::OtaDownload
                                : PowerNeed::ForegroundNetwork);
+        #endif
         switch (work->operation) {
             case AppStoreOperation::Scan:
                 result.scanned = AppStoreScan(result.installed, result.error);
                 result.ok = result.scanned;
                 break;
-            #if CONFIG_PRODUCT_GLOBAL
-            // 國際版排除商店連線：目錄/詳情/更新/下載安裝不執行，
-            // 本地掃描與解除安裝保留給 ELF 執行環境。
-            case AppStoreOperation::Refresh:
-            case AppStoreOperation::PageFetch:
-            case AppStoreOperation::Install:
-            case AppStoreOperation::Detail:
-            case AppStoreOperation::CheckUpdate:
-            case AppStoreOperation::Update:
-                result.ok = false;
-                result.error = LangString_STORE_SERVER_ERROR;
+            // 線上商店關閉（BOARD_SUPPORTS_APP_STORE=0）時只保留本機掃描與
+            // 解除安裝（App Manager）；目錄/詳情/更新/安裝/回報不執行。
+            case AppStoreOperation::Remove:
+                result.ok = AppStoreRemove(work->item, result.error);
                 break;
-            #else
+            #if BOARD_SUPPORTS_APP_STORE
             case AppStoreOperation::Refresh:
             case AppStoreOperation::PageFetch:
                 result.pagination = work->pagination;
                 result.ok =
                     AppStoreFetch(work->server, result.catalog, result.error, result.cancelled, &result.pagination);
                 result.fetched = result.ok;
-                break;
-            case AppStoreOperation::Install:
-                result.ok = AppStoreInstall(work->server, work->item, result.error, result.cancelled, &result.progress);
                 break;
             case AppStoreOperation::Detail:
                 result.candidate = work->item;
@@ -67,23 +59,29 @@ static void Worker(const std::shared_ptr<AppStoreWork>& work) {
                 result.latest = !available;
                 break;
             }
+            case AppStoreOperation::Install:
             case AppStoreOperation::Update:
-                result.ok = AppStoreInstall(work->server, work->item, result.error, result.cancelled, &result.progress);
-                break;
-            #endif
-            case AppStoreOperation::Remove:
-                result.ok = AppStoreRemove(work->item, result.error);
+                result.scanned = AppStoreScan(result.installed, result.error);
+                result.ok = result.scanned && AppStoreInstall(work->server, work->item, result.installed, result.error,
+                                                               result.cancelled, result.progress);
+                if (result.ok) {
+                    AppStoreReportInstalled(work->server, work->item);
+                }
                 break;
             case AppStoreOperation::Feedback:
                 result.ok = AppStoreSendFeedback(work->item, work->message, result.error, result.cancelled);
                 break;
+            #else
+            default:
+                result.error = LangString_STORE_UNAVAILABLE;
+                break;
+            #endif
         }
-        if (result.cancelled.load() && result.progress.total.load() == 0) {
+        if (result.cancelled.load() && result.progress.percent.load() < 0) {
             result.ok = false;
             result.error = LangString_STORE_CANCELLED;
         }
-        if (work->operation == AppStoreOperation::Install || work->operation == AppStoreOperation::Update ||
-            work->operation == AppStoreOperation::Remove) {
+        if (work->operation == AppStoreOperation::Remove) {
             std::string scan_error;
             result.scanned = AppStoreScan(result.installed, scan_error);
             if (!result.scanned && result.error.empty()) {

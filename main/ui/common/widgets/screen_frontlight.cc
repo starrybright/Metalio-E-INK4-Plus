@@ -58,6 +58,11 @@ enum class ScreenFrontlightWifiState {
     Disconnected,  // 已开启但未连接
 };
 
+static constexpr const char* const* kWifiStatusTexts[] = {
+    &LangString_QUICK_SWITCHING, &LangString_QUICK_FAILED, &LangString_QUICK_DISABLED, &LangString_QUICK_ENABLED,
+    &LangString_QUICK_CONNECTED, &LangString_QUICK_CONNECTING, &LangString_QUICK_DISCONNECTED,
+};
+
 struct ScreenFrontlightPanelUi {
     lv_obj_t* root = nullptr;                                                   // 全屏触摸遮罩
     EpdStatusBar previous_status;                                               // 原页面状态栏绑定
@@ -285,14 +290,7 @@ static void RefreshWifi(lv_timer_t*) {
         lv_label_set_text(s_ui.balance_percent, "--%");
     }
     s_ui.wifi_state = state;
-    const char* status[] = {LangString_QUICK_SWITCHING,   LangString_QUICK_FAILED,    LangString_QUICK_DISABLED,
-                            LangString_QUICK_ENABLED,     LangString_QUICK_CONNECTED, LangString_QUICK_CONNECTING,
-                            LangString_QUICK_DISCONNECTED};
-    lv_label_set_text(s_ui.wifi_status, status[static_cast<int>(state)]);
-    lv_obj_update_layout(s_ui.wifi);
-    ScreenFitLabel(s_ui.wifi_status, lv_obj_get_width(s_ui.wifi_status), lv_obj_get_height(s_ui.wifi) * 2 / 5 - 4,
-                   UiFont(UiFontRole::Caption));
-    lv_obj_set_style_text_align(s_ui.wifi_status, LV_TEXT_ALIGN_LEFT, 0);
+    lv_label_set_text(s_ui.wifi_status, *kWifiStatusTexts[static_cast<int>(state)]);
     const auto foreground = enabled ? UiColorBackground() : UiColorForeground();
     lv_obj_set_style_bg_color(s_ui.wifi, enabled ? UiColorForeground() : UiColorBackground(), 0);
     for (auto* label : {s_ui.wifi_icon, s_ui.wifi_title, s_ui.wifi_status}) {
@@ -609,11 +607,10 @@ void ScreenFrontlightShow() {
     const int choice_w = BOARD_HAS_FRONTLIGHT ? switch_w : (width - 2 * switch_x - inset) / 2;
     const int interval_x = width - switch_x - choice_w;
     const int text_x = width * 100 / kDesignWidth;
-    const int paw_edge = width * 80 / kDesignWidth;
-    const int text_w = switch_w - text_x - paw_edge - inset;
+    const int border = 2;
     s_ui.wifi = Box(panel, switch_x, top, switch_w, wifi_h);
     lv_obj_set_style_bg_opa(s_ui.wifi, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_ui.wifi, 2, 0);
+    lv_obj_set_style_border_width(s_ui.wifi, border, 0);
     lv_obj_set_style_border_color(s_ui.wifi, UiColorForeground(), 0);
     lv_obj_set_style_radius(s_ui.wifi, wifi_h * 2 / 5, 0);
     HapticAttachClick(s_ui.wifi);
@@ -623,20 +620,34 @@ void ScreenFrontlightShow() {
     lv_obj_set_style_transform_scale(s_ui.wifi_icon, width * 384 / kDesignWidth, 0);
     lv_obj_align(s_ui.wifi_icon, LV_ALIGN_LEFT_MID, width * 25 / kDesignWidth, -width * 8 / kDesignWidth);
     s_ui.wifi_title = Label(s_ui.wifi, WifiNetworkSelected() ? LangString_COMMON_WIFI : LangString_COMMON_CELLULAR_4G);
-    lv_obj_set_style_text_font(s_ui.wifi_title, status_font, 0);
-    lv_obj_set_pos(s_ui.wifi_title, text_x, wifi_h / 5);
-    lv_obj_set_width(s_ui.wifi_title, text_w);
-    lv_label_set_long_mode(s_ui.wifi_title, LV_LABEL_LONG_DOT);
     s_ui.wifi_status = Label(s_ui.wifi, "");
+    // 按最长状态一次性分配宽度，切换网络状态时保持布局不变。
+    int longest = ScreenMeasureTextWidth(status_font, lv_label_get_text(s_ui.wifi_title));
+    for (const auto* text : kWifiStatusTexts) {
+        longest = std::max<int>(longest, ScreenMeasureTextWidth(status_font, *text));
+    }
+    const int available_w = switch_w - 2 * border - text_x - UiSx(4);
+    const int text_w = std::min(longest, available_w);
+    for (auto* label : {s_ui.wifi_title, s_ui.wifi_status}) {
+        lv_obj_set_style_text_font(label, status_font, 0);
+        lv_obj_set_size(label, text_w, status_font->line_height);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    }
+    lv_obj_set_pos(s_ui.wifi_title, text_x, wifi_h / 5);
     lv_obj_set_pos(s_ui.wifi_status, text_x, wifi_h * 3 / 5);
-    lv_obj_set_width(s_ui.wifi_status, text_w);
-    lv_obj_set_style_text_font(s_ui.wifi_status, status_font, 0);
-    lv_obj_set_height(s_ui.wifi_status, status_font->line_height);
-    lv_label_set_long_mode(s_ui.wifi_status, LV_LABEL_LONG_DOT);
+
+    // 猫爪左侧约 20% 透明，按可见轮廓预留文字间距。
+    const int paw_shift = width * 6 / kDesignWidth;
+    const int paw_space = available_w + paw_shift - longest;
+    const int paw_edge = std::min(width * 80 / kDesignWidth, paw_space * 5 / 4);
     s_ui.wifi_paw = NativeIcon(s_ui.wifi, &kQuickCatPawImage);
-    lv_obj_set_size(s_ui.wifi_paw, paw_edge, paw_edge);
-    lv_image_set_inner_align(s_ui.wifi_paw, LV_IMAGE_ALIGN_CONTAIN);
-    lv_obj_align(s_ui.wifi_paw, LV_ALIGN_RIGHT_MID, -width * 4 / kDesignWidth, 0);
+    if (paw_edge >= width * 36 / kDesignWidth) {
+        lv_obj_set_size(s_ui.wifi_paw, paw_edge, paw_edge);
+        lv_image_set_inner_align(s_ui.wifi_paw, LV_IMAGE_ALIGN_CONTAIN);
+        lv_obj_align(s_ui.wifi_paw, LV_ALIGN_RIGHT_MID, paw_shift, 0);
+    } else {
+        lv_obj_add_flag(s_ui.wifi_paw, LV_OBJ_FLAG_HIDDEN);
+    }
     if (BOARD_HAS_FRONTLIGHT) {
         s_ui.light_switch = Box(panel, switch_x, top + slider_h - wifi_h, switch_w, wifi_h);
         lv_obj_set_style_bg_opa(s_ui.light_switch, LV_OPA_COVER, 0);

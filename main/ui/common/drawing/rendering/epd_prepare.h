@@ -1,9 +1,6 @@
 #pragma once
-#include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include "config.h"
 
 struct EpdChangeAnalysis {
     int changed;              // 变化像素数
@@ -226,19 +223,9 @@ static inline __attribute__((always_inline)) uint8_t EpdRevealPixel(unsigned old
     }
 }
 
-static_assert(BOARD_DISPLAY_GRAY_GAMMA > 0);
-inline constexpr auto kEpdOutputL8 = [] {
-    std::array<uint8_t, 256> table{};
-    for (size_t i = 0; i < table.size(); ++i) {
-        table[i] = static_cast<uint8_t>(std::pow(i / 255.0, BOARD_DISPLAY_GRAY_GAMMA) * 255.0 + 0.5);
-    }
-    return table;
-}();
-
-static inline __attribute__((always_inline)) unsigned EpdL8Gray(uint8_t pixel, unsigned opacity = 255,
+static inline __attribute__((always_inline)) unsigned EpdL8Gray(unsigned value, unsigned opacity = 255,
                                                                unsigned background = 0) {
-    unsigned value = kEpdOutputL8[pixel];
-    // 透明壁纸的底图已是校正后的 4 位面板灰度，只对新像素应用输出曲线。
+    // 透明壁纸先将底图的 4 位灰阶还原为 L8，再混合和量化。
     if (opacity != 255) {
         value = (value * opacity + background * 17 * (255 - opacity) + 127) / 255;
     }

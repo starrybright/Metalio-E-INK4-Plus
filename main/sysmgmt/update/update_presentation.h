@@ -23,6 +23,9 @@ public:
 
     using ChoiceCallback = std::function<void(Choice)>;
 
+    /** @brief 在頂部顯示提示，允許從背景工作呼叫；text 須為靜態文案。 */
+    static void ShowNotice(const char* text);
+
     /** @brief 在頂部提示未找到藍牙升級包，允許從背景工作呼叫。 */
     static void ShowMissingPackageNotice();
 
@@ -65,6 +68,9 @@ public:
 
     /** @brief 更新升级进度，线程安全且允许高频调用。 */
     static void SetProgress(int percent);
+
+    /** @brief 在 LVGL 线程同步当前页面的升级进度，负值仅关闭页面发起的弹窗。 */
+    static void SetPageProgress(int percent, const char* title = nullptr, const char* version = nullptr);
 
     /** @brief 更新底部提示文案。 */
     static void SetHint(const char* hint);

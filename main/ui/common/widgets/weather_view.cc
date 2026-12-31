@@ -121,7 +121,10 @@ const char* WeatherView_LocalizedPhenomText(const WeatherSnap& snap) {
     if (LangIsTraditional()) {
         return p->tw;
     }
-    return LangIsChinese() ? p->zh : p->en_day;
+    if (LangIsChinese()) {
+        return p->zh;
+    }
+    return std::strcmp(LangCode, "ru-RU") == 0 ? p->ru : p->en_day;
 }
 
 void WeatherView_Refresh() {
@@ -241,6 +244,9 @@ WeatherDateRow WeatherView_CreateDateRow(lv_obj_t* parent, const lv_font_t* font
 
     widgets.weather_text = lv_label_create(meta);
     lv_label_set_text(widgets.weather_text, "");
+    // 日期和两侧图标占用固定宽度，长天气描述在剩余区域换行。
+    lv_obj_set_style_max_width(widgets.weather_text, UiSx(150), 0);
+    lv_label_set_long_mode(widgets.weather_text, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(widgets.weather_text, font, 0);
     lv_obj_set_style_text_color(widgets.weather_text, UiColorForeground(), 0);
     lv_obj_clear_flag(widgets.weather_text, LV_OBJ_FLAG_CLICKABLE);

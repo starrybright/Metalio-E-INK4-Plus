@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <zlib.h>
@@ -394,7 +396,14 @@ bool ZipReader::FindEntry(const char* name, Entry* out) {
     }
     auto it = entries_.find(name);
     if (it == entries_.end()) {
-        return false;
+        // 部分 EPUB 的资源引用与归档路径大小写不一致，仅在精确查找失败时遍历已有目录。
+        const size_t length = std::strlen(name);
+        it = std::find_if(entries_.begin(), entries_.end(), [name, length](const auto& item) {
+            return item.first.size() == length && strcasecmp(item.first.c_str(), name) == 0;
+        });
+        if (it == entries_.end()) {
+            return false;
+        }
     }
     *out = it->second;
     return true;

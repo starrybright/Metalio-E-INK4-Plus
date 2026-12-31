@@ -1,6 +1,5 @@
-#include "bt_chip_ota.h"
-
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -13,21 +12,16 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/stream_buffer.h>
 #include <freertos/task.h>
+#include "bt_chip_ota.h"
 #include "simple_uart.hpp"
 
 static constexpr const char* TAG = "BtChipOta";
-static constexpr const char* TAG_LINK = "OtaLink";  // 每条收发消息一行，便于对照协议
+static constexpr const char* TAG_LINK = "OtaLink";  // 升级各阶段日志
 
 static constexpr size_t kHeaderSize = 32;          // OTA 包头长度
 static constexpr size_t kPartitionNameSize = 16;   // 0x03 载荷开头的目标分区名字段
-static constexpr size_t kRequestPayloadMax = kPartitionNameSize + kHeaderSize;
+static constexpr size_t kRequestPayloadSize = kPartitionNameSize + kHeaderSize;  // V1.11 只接受此长度的 0x03
 static constexpr const char* kAppPartition = "app_a";  // 芯片按当前运行分区改写另一个 app 分区
-// true：按 Wiki 发 0x03（Length=0x20，载荷为 32 字节包头）
-// false：按 V1.11 串口拼帧逻辑发（Length=0x30，16 字节分区名 + 32 字节包头）
-// 实测 V1.11 静默丢弃 Length=0x20 的 0x03，只接受 0x30
-static constexpr bool kRequestWikiFormat = false;
-static constexpr bool kTrace = false;              // true 时逐帧打印收发字节，仅联调用
-static constexpr size_t kTraceHexMax = 56;         // 单行最多打印的字节数
 static constexpr size_t kMaxData = 512;            // V1.11 串口拼帧允许的 0x05 数据上限
 static constexpr size_t kMaxReplyPayload = 32;     // 芯片应答载荷上限，超出视为失步
 static constexpr size_t kRxBufferSize = 2048;      // 原始接收缓冲
@@ -64,12 +58,15 @@ struct Frame {
     uint8_t payload[kMaxReplyPayload] = {};
 };
 
+struct CaptureScope {
+    ~CaptureScope() {
+        SimpleUart::getInstance().setRawSink(nullptr);
+    }
+};
+
 static StreamBufferHandle_t s_rx = nullptr;   // 原始接收字节，创建后不释放，避免与接收任务竞争
 static uint8_t s_tx[4 + 4 + kMaxData];        // 发送帧缓冲，同一时间只有一次升级
-static uint8_t s_data[4 + kMaxData];          // 0x05 载荷：Addr + Data
 static uint32_t s_discarded = 0;              // 重新对齐时丢弃的字节数，用于诊断
-static uint8_t s_discard_log[64];             // 最早丢弃的字节，失败时打印
-static size_t s_discard_log_len = 0;
 
 static uint16_t Get16(const uint8_t* p) {
     return uint16_t(p[0] | (p[1] << 8));
@@ -131,14 +128,8 @@ const char* BtChipOta_ErrorName(BtChipOtaError error) {
     return "unknown";
 }
 
-using FilePtr = std::unique_ptr<FILE, int (*)(FILE*)>;
-
-static FilePtr OpenFile(const char* path) {
-    return FilePtr(path != nullptr ? fopen(path, "rb") : nullptr, fclose);
-}
-
-/** @brief 读取头部并检查长度，不计算 CRC */
-static bool ReadHeader(FILE* file, const char* path, uint8_t* raw, BtChipOtaHeader* header) {
+/** @brief 读取头部，检查长度并输出整包字节数 */
+static bool ReadHeader(FILE* file, const char* path, uint8_t* raw, uint32_t& file_size) {
     struct stat st{};
     if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
         return false;
@@ -146,25 +137,28 @@ static bool ReadHeader(FILE* file, const char* path, uint8_t* raw, BtChipOtaHead
     if (fread(raw, 1, kHeaderSize, file) != kHeaderSize) {
         return false;
     }
-    ParseHeader(raw, header);
-    if (header->len == 0 || uint64_t(header->len) + kHeaderSize != uint64_t(st.st_size)) {
-        ESP_LOGW(TAG, "operation=validate result=length_mismatch len=%lu size=%ld", (unsigned long)header->len,
+    const uint32_t len = Get32(raw + 12);  // 头之后数据的长度
+    if (len == 0 || uint64_t(len) + kHeaderSize != uint64_t(st.st_size)) {
+        ESP_LOGW(TAG, "operation=read_header result=length_mismatch len=%lu size=%ld", (unsigned long)len,
                  (long)st.st_size);
         return false;
     }
+    file_size = len + kHeaderSize;
     return true;
 }
 
 bool BtChipOta_ValidateFile(const char* path, BtChipOtaHeader* header) {
-    FilePtr file = OpenFile(path);
+    std::unique_ptr<FILE, decltype(&fclose)> file(path != nullptr ? fopen(path, "rb") : nullptr, fclose);
     if (!file) {
         return false;
     }
     uint8_t raw[kHeaderSize];
-    BtChipOtaHeader parsed;
-    if (!ReadHeader(file.get(), path, raw, &parsed)) {
+    uint32_t file_size = 0;
+    if (!ReadHeader(file.get(), path, raw, file_size)) {
         return false;
     }
+    BtChipOtaHeader parsed;
+    ParseHeader(raw, &parsed);
     std::unique_ptr<uint8_t[]> chunk(new (std::nothrow) uint8_t[kValidateChunk]);
     if (!chunk) {
         ESP_LOGE(TAG, "operation=validate result=no_memory");
@@ -193,71 +187,6 @@ bool BtChipOta_ValidateFile(const char* path, BtChipOtaHeader* header) {
     return true;
 }
 
-static const char* CmdName(uint8_t cmd) {
-    switch (cmd) {
-        case kCmdQuery: return "查询设备信息";
-        case kCmdInfo: return "上报设备信息";
-        case kCmdRequest: return "升级请求    ";
-        case kCmdAccept: return "升级应答    ";
-        case kCmdData: return "升级数据    ";
-        case kCmdEnd: return "数据发送完成";
-        case kCmdResult: return "整包校验结果";
-        case kCmdReboot: return "通知重启    ";
-        case kCmdPageCrc: return "分段CRC     ";
-        case kCmdPageAck: return "分段CRC确认 ";
-    }
-    return "未知指令    ";
-}
-
-static void FormatHex(char* out, size_t capacity, const uint8_t* data, size_t size) {
-    size_t pos = 0;
-    out[0] = '\0';
-    for (size_t i = 0; i < size && pos + 4 < capacity; ++i) {
-        pos += snprintf(out + pos, capacity - pos, i == 0 ? "%02x" : " %02x", data[i]);
-    }
-}
-
-/** @brief 一帧一行：方向、指令、seq、长度、原始字节；0x05 只打印帧头和地址 */
-static void TraceFrame(bool tx, const uint8_t* frame, size_t total) {
-    if (!kTrace || total < 4) {
-        return;
-    }
-    const char* direction = tx ? "ESP32 --> 芯片" : "芯片 --> ESP32";
-    const uint8_t cmd = frame[0];
-    const unsigned len = Get16(frame + 2);
-    char hex[kTraceHexMax * 3 + 1];
-    if (cmd == kCmdData && total >= 8) {
-        FormatHex(hex, sizeof(hex), frame, 8);
-        ESP_LOGI(TAG_LINK, "%s | 0x%02x %s | seq=%3u len=%3u | addr=0x%06lx | %s ...", direction, cmd,
-                 CmdName(cmd), frame[1], len, (unsigned long)Get32(frame + 4), hex);
-        return;
-    }
-    FormatHex(hex, sizeof(hex), frame, total < kTraceHexMax ? total : kTraceHexMax);
-    ESP_LOGI(TAG_LINK, "%s | 0x%02x %s | seq=%3u len=%3u | %s", direction, cmd, CmdName(cmd), frame[1], len, hex);
-}
-
-/** @brief 文本消息一行，回车换行显示为转义字符 */
-static void TraceText(bool tx, const char* text, size_t size) {
-    if (!kTrace) {
-        return;
-    }
-    char shown[96];
-    size_t pos = 0;
-    for (size_t i = 0; i < size && pos + 3 < sizeof(shown); ++i) {
-        const char c = text[i];
-        if (c == '\r' || c == '\n') {
-            shown[pos++] = '\\';
-            shown[pos++] = c == '\r' ? 'r' : 'n';
-        } else if (c >= 32 && c < 127) {
-            shown[pos++] = c;
-        } else {
-            shown[pos++] = '.';
-        }
-    }
-    shown[pos] = '\0';
-    ESP_LOGI(TAG_LINK, "%s | 文本 | \"%s\"", tx ? "ESP32 --> 芯片" : "芯片 --> ESP32", shown);
-}
-
 /** @brief 按毫秒延时并向上取整到系统节拍，至少一个节拍 */
 static void DelayAtLeastMs(int ms) {
     TickType_t ticks = (TickType_t(ms) + portTICK_PERIOD_MS - 1) / portTICK_PERIOD_MS;
@@ -273,7 +202,6 @@ static bool StartCapture() {
     }
     xStreamBufferReset(s_rx);
     s_discarded = 0;
-    s_discard_log_len = 0;
     SimpleUart::getInstance().setRawSink([](const uint8_t* data, size_t size) {
         if (xStreamBufferSend(s_rx, data, size, 0) != size) {
             ESP_LOGW(TAG, "operation=receive result=overflow bytes=%u", unsigned(size));
@@ -319,26 +247,14 @@ static bool ReadFrame(Frame& frame, int timeout_ms) {
             frame.len = len;
             break;
         }
-        if (s_discard_log_len == 0) {
+        if (s_discarded == 0) {
             ESP_LOGW(TAG_LINK, "收到无法识别的数据，重新对齐帧头");
-        }
-        if (s_discard_log_len < sizeof(s_discard_log)) {
-            s_discard_log[s_discard_log_len++] = head[0];
         }
         memmove(head, head + 1, sizeof(head) - 1);
         have = sizeof(head) - 1;
         ++s_discarded;
     }
-    if (!ReadBytes(frame.payload, frame.len, deadline)) {
-        return false;
-    }
-    if (kTrace) {
-        uint8_t raw[4 + kMaxReplyPayload];
-        memcpy(raw, head, sizeof(head));
-        memcpy(raw + sizeof(head), frame.payload, frame.len);
-        TraceFrame(false, raw, sizeof(head) + frame.len);
-    }
-    return true;
+    return ReadBytes(frame.payload, frame.len, deadline);
 }
 
 static bool WaitReply(uint8_t cmd, Frame& frame, int timeout_ms) {
@@ -362,17 +278,15 @@ static bool SendFrame(uint8_t cmd, uint8_t seq, const uint8_t* payload, size_t s
     s_tx[0] = cmd;
     s_tx[1] = seq;
     Put16(s_tx + 2, uint16_t(size));
-    if (size > 0) {
+    if (size > 0 && payload != s_tx + 4) {
         memcpy(s_tx + 4, payload, size);
     }
-    TraceFrame(true, s_tx, size + 4);
     return SimpleUart::getInstance().sendData(s_tx, size + 4);
 }
 
 /** @brief 发送 AT+OTA=1，等待芯片原样回显；回 AT ERROR 或超时即失败 */
 static bool EnterOtaMode() {
     static constexpr char kEnterCommand[] = "AT+OTA=1\r\n";
-    TraceText(true, kEnterCommand, sizeof(kEnterCommand) - 1);
     if (!SimpleUart::getInstance().sendString(kEnterCommand)) {
         return false;
     }
@@ -386,21 +300,16 @@ static bool EnterOtaMode() {
         }
         text.append(reinterpret_cast<const char*>(chunk), n);
         if (text.find("AT+OTA=1") != std::string::npos) {
-            TraceText(false, text.data(), text.size());
             ESP_LOGI(TAG_LINK, "已进入 OTA 模式");
             return true;
         }
         if (text.find("AT ERROR") != std::string::npos) {
-            TraceText(false, text.data(), text.size());
             ESP_LOGW(TAG, "operation=enter result=at_error");
             return false;
         }
         if (text.size() > 256) {
             text.erase(0, text.size() - 16);
         }
-    }
-    if (!text.empty()) {
-        TraceText(false, text.data(), text.size());
     }
     ESP_LOGW(TAG, "operation=enter result=timeout");
     return false;
@@ -410,14 +319,6 @@ static bool EnterOtaMode() {
 static void DumpFailure(uint8_t& seq) {
     if (s_discarded > 0) {
         ESP_LOGW(TAG_LINK, "期间丢弃无法识别的数据 %u 字节", unsigned(s_discarded));
-    }
-    if (kTrace) {
-        char hex[64 * 3 + 1];
-        if (s_discard_log_len > 0) {
-            FormatHex(hex, sizeof(hex), s_discard_log, s_discard_log_len);
-            ESP_LOGW(TAG_LINK, "丢弃的前 %u 字节: %s", unsigned(s_discard_log_len), hex);
-            TraceText(false, reinterpret_cast<const char*>(s_discard_log), s_discard_log_len);
-        }
     }
     uint8_t pending[64];
     const size_t pending_len = xStreamBufferReceive(s_rx, pending, sizeof(pending), 0);
@@ -456,19 +357,13 @@ struct AcceptInfo {
 };
 
 static BtChipOtaError RequestUpgrade(const uint8_t* raw_header, uint8_t& seq, AcceptInfo& info) {
-    uint8_t request[kRequestPayloadMax] = {};
-    size_t request_size = kHeaderSize;
-    if (kRequestWikiFormat) {
-        memcpy(request, raw_header, kHeaderSize);
-    } else {
-        memcpy(request, kAppPartition, strlen(kAppPartition));
-        memcpy(request + kPartitionNameSize, raw_header, kHeaderSize);
-        request_size = kRequestPayloadMax;
-    }
+    uint8_t request[kRequestPayloadSize] = {};
+    memcpy(request, kAppPartition, strlen(kAppPartition));
+    memcpy(request + kPartitionNameSize, raw_header, kHeaderSize);
     Frame frame;
     bool replied = false;
     for (int attempt = 0; attempt < kRequestAttempts && !replied; ++attempt) {
-        if (!SendFrame(kCmdRequest, seq++, request, request_size)) {
+        if (!SendFrame(kCmdRequest, seq++, request, sizeof(request))) {
             return BtChipOtaError::Request;
         }
         replied = WaitReply(kCmdAccept, frame, kRequestTimeoutMs) && frame.len >= 15;
@@ -502,18 +397,19 @@ static BtChipOtaError SendData(FILE* file, uint32_t file_size, const AcceptInfo&
     int page_retries = 0;
     int last_percent = -1;
     Frame frame;
+    auto* payload = s_tx + 4;  // 直接在发送帧内填写地址和数据
     while (addr < file_size) {
         const uint32_t n = (file_size - addr) < size ? (file_size - addr) : size;
-        if (fseek(file, long(addr), SEEK_SET) != 0 || fread(s_data + 4, 1, n, file) != n) {
+        if (fseek(file, long(addr), SEEK_SET) != 0 || fread(payload + 4, 1, n, file) != n) {
             return BtChipOtaError::File;
         }
-        Put32(s_data, addr);
+        Put32(payload, addr);
         // 芯片逐字节读取且接收缓冲小于一帧，须整帧发完并留出 Delay 间隔再发下一帧
-        if (!SendFrame(kCmdData, seq++, s_data, n + 4) || !SimpleUart::getInstance().waitTxDone(kTxDoneTimeoutMs)) {
+        if (!SendFrame(kCmdData, seq++, payload, n + 4) || !SimpleUart::getInstance().waitTxDone(kTxDoneTimeoutMs)) {
             return BtChipOtaError::Data;
         }
         DelayAtLeastMs(info.delay_ms);
-        page_crc = Crc16(s_data + 4, n, page_crc);
+        page_crc = Crc16(payload + 4, n, page_crc);
         ++frames;
         addr += n;
         const int percent = int(uint64_t(addr) * 100 / file_size);
@@ -600,13 +496,12 @@ static BtChipOtaError RunSteps(FILE* file, const uint8_t* raw_header, uint32_t f
 }
 
 BtChipOtaError BtChipOta_Run(const char* path, const std::function<void(int)>& progress) {
-    FilePtr file = OpenFile(path);
+    std::unique_ptr<FILE, decltype(&fclose)> file(path ? fopen(path, "rb") : nullptr, fclose);
     uint8_t raw[kHeaderSize];
-    BtChipOtaHeader header;
-    if (!file || !ReadHeader(file.get(), path, raw, &header)) {
+    uint32_t file_size = 0;
+    if (!file || !ReadHeader(file.get(), path, raw, file_size)) {
         return BtChipOtaError::File;
     }
-    const uint32_t file_size = header.len + kHeaderSize;
 
     auto& uart = SimpleUart::getInstance();
     std::unique_lock<std::recursive_timed_mutex> transaction(uart.commandMutex(), std::defer_lock);
@@ -617,20 +512,13 @@ BtChipOtaError BtChipOta_Run(const char* path, const std::function<void(int)>& p
     if (!StartCapture()) {
         return BtChipOtaError::Enter;
     }
-    struct CaptureScope {
-        ~CaptureScope() {
-            SimpleUart::getInstance().setRawSink(nullptr);
-        }
-    } capture;
+    CaptureScope capture;
 
     uint8_t seq = 0;
     const BtChipOtaError error = RunSteps(file.get(), raw, file_size, progress, seq);
-    if (error == BtChipOtaError::None) {
-        ESP_LOGI(TAG_LINK, "================ 蓝牙芯片 OTA 成功 ================");
-        return error;
+    if (error != BtChipOtaError::None) {
+        DumpFailure(seq);
     }
-    DumpFailure(seq);
-    ESP_LOGE(TAG_LINK, "================ 蓝牙芯片 OTA 失败：阶段=%s ================", BtChipOta_ErrorName(error));
     return error;
 }
 
@@ -643,11 +531,6 @@ static std::string ReceiveFor(int window_ms) {
         const size_t n = xStreamBufferReceive(s_rx, chunk, sizeof(chunk), pdMS_TO_TICKS(RemainingMs(deadline)));
         if (n == 0) {
             continue;
-        }
-        if (kTrace) {
-            char hex[sizeof(chunk) * 3 + 1];
-            FormatHex(hex, sizeof(hex), chunk, n);
-            ESP_LOGI(TAG_LINK, "芯片 --> ESP32 | %u 字节 | %s", unsigned(n), hex);
         }
         if (received.size() < 256) {
             received.append(reinterpret_cast<const char*>(chunk), n);
@@ -675,11 +558,7 @@ bool BtChipOta_SendAbortReboot() {
     if (!StartCapture()) {
         return false;
     }
-    struct CaptureScope {
-        ~CaptureScope() {
-            SimpleUart::getInstance().setRawSink(nullptr);
-        }
-    } capture;
+    CaptureScope capture;
 
     // ESP 若在发送 0x05 途中复位，芯片会一直等这一帧剩余字节（无超时）。补满一帧长度的 0x00：
     // 先填完半帧，多余的 0 是非法帧头，芯片逐字节丢弃，后续的 0x01/0x0B 能重新对齐。

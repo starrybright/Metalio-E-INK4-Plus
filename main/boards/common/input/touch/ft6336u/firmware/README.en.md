@@ -15,6 +15,7 @@ Set it to `0` to disable version checks and upgrades and exclude the touch image
 The setting must be a single-line literal `0` or `1`. At startup, before touch sampling, LVGL and background
 tasks, the updater exclusively uses I2C1 to update any version other than `0x04` to V04.
 Valid V04 applications are skipped. Invalid application information, including `0xFF`, triggers bootloader identification.
+The build compresses the original image losslessly. At boot, the updater decompresses it into temporary PSRAM and verifies the original size, version, application XOR and file CRC32 before erasing. If allocation or decompression fails, startup skips the update and probes the controller.
 Keep power connected throughout the update. Do not use this image for other panels.
 
 Touch, 4G and the camera share a reset line. Normal startup pulses it once before 4G initialization.

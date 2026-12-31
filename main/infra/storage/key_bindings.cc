@@ -449,6 +449,10 @@ bool KeyBindingsPollStorage() {
                 }
                 valid &= found;
             }
+            // 旧配置中的拒接动作不应使同键的待机、唤醒及其他自定义绑定失效。
+            if (!KeyBindingsActionSupported(BindingAction::RejectCall)) {
+                config.values[key][gesture] &= ~Bit(BindingAction::RejectCall);
+            }
         }
     }
     if (valid && !reject_call && KeyBindingsActionSupported(BindingAction::RejectCall)) {

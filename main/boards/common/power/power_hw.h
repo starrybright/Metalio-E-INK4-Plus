@@ -17,10 +17,16 @@ typedef struct {
     void (*network_power_restored)(bool recover);  // 恢复设备状态，可选异步联网
     void (*resume_network)(void);                  // 不改变供电状态，仅恢复联网
     bool (*sleep_cancelled)(void);                 // 业务尚未归还资源或存在唤醒请求
+    bool (*wake_requested)(void);                  // 待机退出请求，区别于关机准备
+    void (*queue_wake_frame)(void);                // 面板就绪后请求提前刷新
+    bool (*wait_wake_frame)(void);                 // 在后台等待唤醒首帧
 } PowerHardwareCallbacks;
 
 /** @brief 启动时绑定系统协作回调，须早于板级构造及后台任务启动。 */
 void power_hw_configure(const PowerHardwareCallbacks* callbacks);
+
+/** @brief 获取启动时绑定的只读协作回调，未绑定的成员为空。 */
+const PowerHardwareCallbacks* power_hw_callbacks(void);
 
 /** @brief 通知系统在共享电源仍有效时停止联网设备。 */
 void power_hw_network_prepare_off(void);

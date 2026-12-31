@@ -223,7 +223,10 @@ bool SdCardManager::Mount() {
     } else if (!SdEnsureAppLayout()) {
         ESP_LOGW(TAG, "app layout incomplete");
     }
-    SdLogWriter_OnSdMounted();
+    // 待机重挂载时由存储恢复流程在开放访问后启动日志写入。
+    if (!SdAccessIsQuiescing()) {
+        SdLogWriter_OnSdMounted();
+    }
     ESP_LOGI(TAG, "SD mounted init_khz=%lu", static_cast<unsigned long>(init_freq_khz_));
     return true;
 }

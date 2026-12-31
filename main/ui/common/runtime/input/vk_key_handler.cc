@@ -268,7 +268,8 @@ void VkKey_Dispatch(const char* key_name) {
         return;
     }
     const bool back = std::strcmp(key_name, "vk_prev") == 0 || std::strcmp(key_name, "vk_home") == 0;
-    if (UiModal::HandleInput(back ? UiModalInput::Back : UiModalInput::Other)) {
+    const bool next = std::strcmp(key_name, "vk_next") == 0;
+    if (UiModal::HandleInput(back ? UiModalInput::Back : next ? UiModalInput::Next : UiModalInput::Other)) {
         return;
     }
     if (std::strcmp(key_name, "vk_home") == 0) {

@@ -3,9 +3,12 @@
 #include <mutex>
 #include <new>
 #include <string>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <zlib.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include "config.h"
 #include "sysmgmt/storage/user_config.h"
 #include "sysmgmt/tasks/task_executor.h"
 #include "assets/lang_app_store.h"
@@ -23,12 +26,60 @@
 #include "assets/lang_workbuddy.h"
 #include "infra/storage/settings.h"
 #include "business/weather/weather_cache.h"
+#include "ui_language_data.h"
 
 #define TAG "Lang"
 
 static std::mutex s_language_persist_mutex;       // 保护最新保存请求与工作任务归属
 static const char* s_pending_language = nullptr;  // 仅借用规范化后的静态语言代码
 static bool s_language_writer = false;            // 同时只运行一个语言保存任务
+
+// 语言目录为四栏 X(name, zh, en, tw)；建置期由 pack_ui_languages.py 打包
+// zh/en/tw 三语（zlib），运行时解压至 PSRAM。俄文不打包：GLOBAL 不启用
+// ru 选项且字型包无西里尔字母，ru-RU 一律回退 en-US（见 LangIndex）。
+#define LANG_ONLINE_STORE_STRINGS(X) \
+    X(STORE_FETCHING, "正在获取商店应用…", "Fetching store apps…", "正在取得商店應用程式…") \
+    X(STORE_FETCHING_DETAIL, "正在获取应用详情…", "Fetching app details…", "正在取得應用程式詳情…") \
+    X(STORE_OFFLINE_INSTALLED, "无法连接应用商店，已安装应用仍可使用", "Cannot connect to App Store. Installed apps are still available.", "無法連線App 商店，已安裝應用程式仍可使用") \
+    X(STORE_NO_INSTALLED, "暂无已安装应用", "No installed apps", "尚無已安裝應用程式") \
+    X(STORE_EMPTY, "暂无可用应用", "No apps available", "尚無可用應用程式") \
+    X(STORE_QUEUED, "等待安装", "Queued", "等待安裝") \
+    X(STORE_CANCELLING, "正在取消", "Cancelling", "正在取消") \
+    X(STORE_VERIFYING, "正在校验…", "Verifying…", "正在驗證…") \
+    X(STORE_INSTALLING, "正在安装…", "Installing…", "正在安裝…") \
+    X(STORE_INSTALLED_DONE, "应用已安装", "App installed", "應用程式已安裝") \
+    X(STORE_UPDATED, "应用已更新", "App updated", "應用程式已更新") \
+    X(STORE_CAT_OFFICIAL, "官方推荐", "Official", "官方推薦") \
+    X(STORE_CAT_RECOMMEND, "推荐", "Recommended", "推薦") \
+    X(STORE_CAT_NOT_INSTALLED, "未安装", "Not installed", "未安裝") \
+    X(STORE_CAT_GAME, "游戏", "Games", "遊戲") \
+    X(STORE_CAT_OFFICE, "办公", "Office", "辦公") \
+    X(STORE_CAT_PUZZLE, "益智", "Puzzle", "益智") \
+    X(STORE_CAT_FOCUS, "专注", "Focus", "專注") \
+    X(STORE_CAT_TREND, "潮流", "Trend", "潮流") \
+    X(STORE_TITLE, "应用商店", "App Store", "App 商店") \
+    X(STORE_INSTALL, "安装", "Install", "安裝") \
+    X(STORE_UPDATE, "更新", "Update", "更新") \
+    X(STORE_CHECK_UPDATE, "检查更新", "Check for updates", "檢查更新") \
+    X(STORE_UPDATE_CONFIRM_FMT, "发现新版本 %s\n是否更新？", "New version available: %s\nUpdate this app?", "發現新版本 %s\n是否更新？") \
+    X(STORE_FEEDBACK, "反馈", "Feedback", "回饋") \
+    X(STORE_FEEDBACK_TITLE, "应用反馈", "App feedback", "應用程式回饋") \
+    X(STORE_FEEDBACK_HINT, "描述这个应用的问题", "Describe the problem with this app", "描述這個應用程式的問題") \
+    X(STORE_FEEDBACK_SENDING, "正在提交反馈…", "Sending feedback…", "正在送出回饋…") \
+    X(STORE_FEEDBACK_DONE, "反馈已提交", "Feedback sent", "回饋已送出") \
+    X(STORE_FEEDBACK_EMPTY, "请先输入反馈内容", "Enter feedback first", "請先輸入回饋內容") \
+    X(STORE_FEEDBACK_LIMIT, "最多300字", "Up to 300 characters", "最多300字") \
+    X(STORE_DOWNLOAD_BUSY, "正在下载中，请稍后再试", "Download in progress. Please try again later.", "正在下載中，請稍後再試")
+
+#define LANG_MANAGER_STRINGS(X) \
+    X(STORE_TITLE, "应用管理", "App Manager", "應用程式管理") \
+    X(STORE_NO_INSTALLED, "暂无已安装应用，请通过传输安装", "No installed apps. Use Transfer to install apps.", "尚無已安裝應用程式，請透過傳輸安裝")
+
+#if BOARD_SUPPORTS_APP_STORE
+#define LANG_ALL_STRINGS(X) LANG_STRING_LIST(X) LANG_ONLINE_STORE_STRINGS(X)
+#else
+#define LANG_ALL_STRINGS(X) LANG_STRING_LIST(X) LANG_MANAGER_STRINGS(X)
+#endif
 
 // X(name, zh, en, tw)
 #define LANG_STRING_LIST(X) \
@@ -52,28 +103,11 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_TEST_CAMERA_USB_BUSY, "USB正在使用中，请关闭占用功能或重启后重试。", "USB is in use. Close the active function or restart and try again.", "USB正在使用中，請關閉佔用功能或重新啟動後重試。") \
     X(TOUCH_MISSING_HINT, "未检测到触摸屏，请关机后检查连接。", "Touchscreen not detected. Power off and check the connection.", "未偵測到觸控螢幕，請關機後檢查連線。") \
     X(STORE_READING_INSTALLED, "正在读取已安装应用…", "Reading installed apps…", "正在讀取已安裝應用程式…") \
-    X(STORE_FETCHING, "正在获取商店应用…", "Fetching store apps…", "正在取得商店應用程式…") \
-    X(STORE_FETCHING_DETAIL, "正在获取应用详情…", "Fetching app details…", "正在取得應用程式詳情…") \
     X(STORE_REFRESHED, "应用列表已更新", "App list updated", "應用程式清單已更新") \
-    X(STORE_OFFLINE_INSTALLED, "无法连接应用商店，已安装应用仍可使用", "Cannot connect to App Store. Installed apps are still available.", "無法連線App 商店，已安裝應用程式仍可使用") \
-    X(STORE_NO_INSTALLED, "暂无已安装应用", "No installed apps", "尚無已安裝應用程式") \
-    X(STORE_EMPTY, "暂无可用应用", "No apps available", "尚無可用應用程式") \
-    X(STORE_QUEUED, "等待安装", "Queued", "等待安裝") \
-    X(STORE_CANCELLING, "正在取消", "Cancelling", "正在取消") \
     X(STORE_CANCELLED, "已取消安装", "Installation cancelled", "已取消安裝") \
-    X(STORE_VERIFYING, "正在校验…", "Verifying…", "正在驗證…") \
-    X(STORE_INSTALLING, "正在安装…", "Installing…", "正在安裝…") \
     X(STORE_REMOVING, "正在删除应用…", "Uninstalling app…", "正在刪除應用程式…") \
-    X(STORE_INSTALLED_DONE, "应用已安装", "App installed", "應用程式已安裝") \
-    X(STORE_UPDATED, "应用已更新", "App updated", "應用程式已更新") \
     X(STORE_REMOVED, "应用已删除", "App uninstalled", "應用程式已刪除") \
-    X(STORE_CAT_OFFICIAL, "官方推荐", "Official", "官方推薦") \
-    X(STORE_CAT_RECOMMEND, "推荐", "Recommended", "推薦") \
-    X(STORE_CAT_GAME, "游戏", "Games", "遊戲") \
-    X(STORE_CAT_OFFICE, "办公", "Office", "辦公") \
-    X(STORE_CAT_PUZZLE, "益智", "Puzzle", "益智") \
-    X(STORE_CAT_FOCUS, "专注", "Focus", "專注") \
-    X(STORE_CAT_TREND, "潮流", "Trend", "潮流") \
+    X(STORE_CAT_INSTALLED, "已安装", "Installed", "已安裝") \
     X(STORE_SEARCH_HINT, "搜索应用名称", "Search app name", "搜尋應用程式名稱") \
     X(STORE_DETAILS, "应用详情", "App details", "應用程式詳情") \
     X(STORE_VERSION, "当前版本", "Version", "目前版本") \
@@ -90,26 +124,13 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(STORE_LOCATION, "存储位置", "Storage", "儲存位置") \
     X(STORE_CANCEL, "取消", "Cancel", "取消") \
     X(STORE_NO_MATCH, "暂无符合条件的应用", "No matching apps", "尚無符合條件的應用程式") \
-    X(STORE_TITLE, "应用商店", "App Store", "App 商店") \
-    X(STORE_INSTALL, "安装", "Install", "安裝") \
-    X(STORE_UPDATE, "更新", "Update", "更新") \
-    X(STORE_CHECK_UPDATE, "检查更新", "Check for updates", "檢查更新") \
-    X(STORE_UPDATE_CONFIRM_FMT, "发现新版本 %s\n是否更新？", "New version available: %s\nUpdate this app?", "發現新版本 %s\n是否更新？") \
     X(STORE_CONFIRM, "确认", "Confirm", "確認") \
     X(STORE_RUN, "打开", "Open", "開啟") \
     X(STORE_REMOVE, "删除应用", "Uninstall", "刪除應用程式") \
-    X(STORE_FEEDBACK, "反馈", "Feedback", "回饋") \
-    X(STORE_FEEDBACK_TITLE, "应用反馈", "App feedback", "應用程式回饋") \
-    X(STORE_FEEDBACK_HINT, "描述这个应用的问题", "Describe the problem with this app", "描述這個應用程式的問題") \
-    X(STORE_FEEDBACK_SENDING, "正在提交反馈…", "Sending feedback…", "正在送出回饋…") \
-    X(STORE_FEEDBACK_DONE, "反馈已提交", "Feedback sent", "回饋已送出") \
-    X(STORE_FEEDBACK_EMPTY, "请先输入反馈内容", "Enter feedback first", "請先輸入回饋內容") \
-    X(STORE_FEEDBACK_LIMIT, "最多300字", "Up to 300 characters", "最多300字") \
     X(STORE_LOADING, "正在读取应用…", "Loading apps…", "正在讀取應用程式…") \
     X(STORE_BUSY, "正在处理，请稍候…", "Working. Please wait…", "正在處理，請稍候…") \
-    X(STORE_DOWNLOAD_BUSY, "正在下载中，请稍后再试", "Download in progress. Please try again later.", "正在下載中，請稍後再試") \
     X(STORE_CURRENT, "已是最新版本", "Already up to date", "已是最新版本") \
-    X(STORE_REMOVE_CONFIRM, "确认删除此应用？本机安装文件将被删除，可从商店重新安装。", "Uninstall this app? Local installation files will be deleted. You can install it again from the Store.", "確認刪除此應用程式？本機安裝檔案將被刪除，可從商店重新安裝。") \
+    X(STORE_REMOVE_CONFIRM, "确认删除此应用？安装文件和应用设置将一并删除。", "Uninstall this app? Its files and settings will be deleted.", "確認刪除此應用程式？安裝檔案和應用程式設定將一併刪除。") \
     X(STORE_SD_ERROR, "SD 卡不可用或写入失败，请检查 SD 卡及 USB 模式", "SD card unavailable or write failed. Check the card and USB mode.", "SD 卡不可用或寫入失敗，請檢查 SD 卡及 USB 模式") \
     X(STORE_FORBIDDEN, "设备未绑定或归属异常，请检查设备绑定", "Device binding unavailable. Check device binding.", "裝置未綁定或歸屬異常，請檢查裝置綁定") \
     X(STORE_UNAVAILABLE, "应用版本不可用，请刷新列表", "App version unavailable. Refresh the list.", "應用程式版本不可用，請重新整理清單") \
@@ -119,12 +140,12 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(STORE_RANGE_ERROR, "下载进度无效，请重新安装", "Download progress invalid. Install again.", "下載進度無效，請重新安裝") \
     X(STORE_UNSUPPORTED, "设备或固件不兼容，请检查固件版本", "Device or firmware incompatible. Check firmware.", "裝置或韌體不相容，請檢查韌體版本") \
     X(STORE_SERVICE_BUSY, "服务繁忙，请稍后重试", "Service busy. Try again later.", "服務繁忙，請稍後重試") \
-    X(STORE_NETWORK_ERROR, "无法连接应用商店，请检查网络", "Cannot connect to App Store. Check the network.", "無法連線App 商店，請檢查網路") \
+    X(STORE_NETWORK_ERROR, "无法连接应用服务，请检查网络", "Cannot reach the app service. Check the network.", "無法連線應用程式服務，請檢查網路") \
     X(STORE_VERIFY_ERROR, "应用文件校验失败，请重新下载", "App file verification failed. Download it again.", "應用程式檔案驗證失敗，請重新下載") \
     X(STORE_MEMORY_ERROR, "可用内存不足，请关闭其他功能后重试", "Not enough memory. Close other features and try again.", "可用記憶體不足，請關閉其他功能後重試") \
     X(STORE_RUN_ERROR, "应用加载失败，请检查应用与固件的兼容性", "App could not load. Check app and firmware compatibility.", "應用程式載入失敗，請檢查應用程式與韌體的相容性") \
     X(STORE_INVALID, "应用目录无效或接口版本不兼容", "Invalid app catalog or incompatible API version.", "應用程式目錄無效或介面版本不相容") \
-    X(STORE_SERVER_ERROR, "应用商店地址无效，请检查服务配置", "Invalid store address. Check service settings.", "App 商店位址無效，請檢查服務設定") \
+    X(STORE_SERVER_ERROR, "应用服务地址无效，请检查服务配置", "Invalid app service address. Check service settings.", "應用程式服務位址無效，請檢查服務設定") \
     X(DEVICE_GO_BIND, "前往绑定", "Link device", "前往綁定") \
     X(YUNXIN_BINDING_CHECKING, "正在检查设备绑定，请稍候…", "Checking device link. Please wait...", "正在檢查裝置綁定，請稍候…") \
     X(YUNXIN_BINDING_SCAN, "请使用小程序扫码绑定设备\n完成绑定后即可使用此功能", "Scan with the mini program to link your device.\nThis feature is available once linking is complete.", "請使用小程式掃描 QR Code 綁定裝置\n完成綁定後即可使用此功能") \
@@ -212,6 +233,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_TEXT_ALIGN_LEFT, "左对齐", "Left", "左對齊") \
     X(BOOK_TEXT_ALIGN_JUSTIFY, "两端对齐", "Justified", "兩端對齊") \
     X(BOOK_INLINE_IMAGES, "页内插图", "Illustrations", "頁內插圖") \
+    X(BOOK_HYPHENATION, "自动断词", "Hyphenation", "自動斷字") \
     X(BOOK_ILLUSTRATION, "[插图]", "[Illustration]", "[插圖]") \
     X(BOOK_TEXT_DIRECTION, "文字方向", "Text direction", "文字方向") \
     X(BOOK_TEXT_LEFT_TO_RIGHT, "从左往右", "Left to right", "從左往右") \
@@ -358,7 +380,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(TTF_OUTPUT_NAME_TOO_LONG, "输出名称过长或无效，请缩短源字体文件名后重试", "Output name too long or invalid. Shorten the source filename and retry.", "輸出名稱過長或無效，請縮短源字型檔名後重試") \
     X(TTF_GENERATING, "正在生成字库", "Generating font", "正在生成字型檔") \
     X(TTF_PROGRESS_HINT, "转换完成后，字库将加入字体列表。离开页面或待机将取消转换，请勿拔卡。", "The converted font will appear in the font list. Leaving this page or entering standby cancels conversion. Keep the SD card inserted.", "轉換完成後，字型檔將加入字型清單。離開頁面或待機將取消轉換，請勿拔卡。") \
-    X(TTF_FAILED_FMT, "转换失败：%.60s", "Conversion failed: %.60s", "轉換失敗：%.60s") \
+    X(TTF_FAILED_FMT, "转换失败：%s", "Conversion failed: %s", "轉換失敗：%s") \
     X(TTF_BACK_TO_LIST, "返回导入列表", "Back to imports", "返回匯入清單") \
     X(BOOK_VIEW_COVER, "封面", "Covers", "封面") \
     X(BOOK_VIEW_LIST, "列表", "List", "清單") \
@@ -598,6 +620,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_NET_NOT_4G, "当前不在 4G 模式，无法切换", "Not in 4G mode, cannot switch", "目前不在 4G 模式，無法切換") \
     X(SETTINGS_NET_NO_4G, "未检测到 4G 模块", "No 4G module", "未偵測到 4G 模組") \
     X(SETTINGS_NET_SIM_EXT, "外置卡", "External SIM", "外接卡") \
+    X(SETTINGS_NET_SIM_EXT_HINT, "请在设备关机后更换外置卡，否则外置卡有概率损坏。", "Turn off the device before replacing the external SIM to avoid damaging the card.", "請在裝置關機後更換外置卡，否則外置卡有可能損壞。") \
     X(SETTINGS_NET_SIM_INT, "内置卡", "Internal SIM", "內建卡") \
     X(SETTINGS_NET_SIM_TASK_FAIL, "无法启动 SIM 切换任务", "Cannot start SIM switch task", "無法啟動 SIM 切換任務") \
     X(SETTINGS_NET_SIM_TITLE, "SIM 卡", "SIM", "SIM 卡") \
@@ -634,8 +657,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_TEST_SIGNAL_WIFI_DISCONNECTED, "WiFi 未连接", "Wi-Fi disconnected", "WiFi 未連線") \
     X(SETTINGS_TEST_SIGNAL_WIFI_READ_FAIL, "WiFi 读取失败", "Wi-Fi read failed", "WiFi 讀取失敗") \
     X(SETTINGS_TEST_SIGNAL_WIFI_RSSI_FMT, "WiFi %d dBm", "Wi-Fi %d dBm", "WiFi %d dBm") \
-    X(SWITCH_TO_4G_NETWORK, "切换到 4G...", "Switching to 4G...", "切換到 4G...") \
-    X(SWITCH_TO_WIFI_NETWORK, "切换到 Wi-Fi...", "Switching to Wi-Fi...", "切換到 Wi-Fi...") \
+    X(SWITCH_TO_4G_NETWORK, "切换到 4G...", "To 4G...", "切換到 4G...") \
+    X(SWITCH_TO_WIFI_NETWORK, "切换到 Wi-Fi...", "To Wi-Fi...", "切換到 Wi-Fi...") \
     X(SETTINGS_TAB_LOG, "日志", "Logs", "日誌") \
     X(SETTINGS_LOG_ON, "开启", "On", "開啟") \
     X(SETTINGS_LOG_OFF, "关闭", "Off", "關閉") \
@@ -892,7 +915,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_THEME_NIGHT, "黑夜模式", "Night mode", "黑夜模式") \
     X(SETTINGS_THEME_NIGHT_HINT, "黑夜模式建议搭配清晰模式使用，且可能加重残影", "Night mode is recommended with Clear refresh mode and may increase ghosting.", "黑夜模式建議搭配清晰模式使用，且可能加重殘影") \
     X(QUICK_FULL_REFRESH, "全刷", "Full", "全螢幕更新") \
-    X(QUICK_BALANCE, "余额", "Balance", "餘額") \
+    X(QUICK_BALANCE, "Tokens", "Tokens", "Tokens") \
     X(QUICK_BALANCE_EMPTY, "余额不足，请到手机应用及时充值", "Insufficient balance. Please recharge in the app.", "餘額不足，請到手機應用程式及時儲值") \
     X(QUICK_THEME_DAY, "白天", "Day", "白天") \
     X(QUICK_THEME_NIGHT, "黑夜", "Night", "黑夜") \
@@ -919,10 +942,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(DEVICE_UNBOUND, "未绑定", "Not linked", "未綁定") \
     X(DEVICE_CODE, "绑定码", "Linking code", "綁定碼") \
     X(DEVICE_CODE_HINT, "请在 CloudZao App 或小程序中输入以上绑定码。", "Enter the code above in the CloudZao app or mini program.", "請在 CloudZao App 或小程式中輸入以上綁定碼。") \
-    X(DEVICE_DOWNLOAD_APP, "扫码下载 App：", "Scan to download the app:", "掃描 QR Code 下載 App：") \
-    X(DEVICE_DOWNLOAD_APP_STEP, "1. 扫码下载 App：", "1. Scan to download the app:", "1. 掃描 QR Code 下載 App：") \
-    X(DEVICE_SCAN_LINK, "2. 使用 App 扫码绑定设备：", "2. Scan with the app to link your device:", "2. 使用 App 掃描 QR Code 綁定裝置：") \
-    X(DEVICE_DOWNLOAD_CLOUDZAO, "扫码下载 CloudZao App：", "Scan to download the CloudZao app:", "掃描 QR Code 下載 CloudZao App：") \
+    X(DEVICE_DOWNLOAD_APP, "扫码下载 App", "Scan to download the app", "掃描 QR Code 下載 App") \
+    X(DEVICE_DOWNLOAD_APP_STEP, "1. 扫码下载 App", "1. Scan to download the app", "1. 掃描 QR Code 下載 App") \
+    X(DEVICE_SCAN_LINK, "2. 使用 App 扫码绑定设备", "2. Scan with the app to link your device", "2. 使用 App 掃描 QR Code 綁定裝置") \
+    X(DEVICE_DOWNLOAD_CLOUDZAO, "扫码下载 CloudZao App", "Scan to download the CloudZao app", "掃描 QR Code 下載 CloudZao App") \
     X(SETTINGS_ONBOARDING, "开机引导", "Setup guide", "開機引導") \
     X(ONBOARDING_LANG_HINT, "请选择系统语言。", "Select your system language.", "請選擇系統語言。") \
     X(ONBOARDING_NETWORK_HINT, "请连接网络，也可稍后在设置中连接。", "Connect now or later in Settings.", "請連線網路，也可稍後在設定中連線。") \
@@ -1079,6 +1102,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
       "Play device audio through a Bluetooth speaker or headset.\nPut it in pairing mode, select Bluetooth transmit, then open Bluetooth device manager. Nearby devices are scanned automatically; tap one to connect. Open a saved device to check status, then connect or forget it.", "將裝置聲音播放到藍牙音箱或耳機。\n先讓音箱或耳機進入配對狀態，選擇藍牙傳送，再進入藍牙裝置管理。進入後會自動掃描附近裝置；點選附近裝置可直接連線。我的裝置可進入詳情，查看連線狀態，並選擇連線或忘記裝置。") \
     X(BT_MODE3_HELP, "将设备作为蓝牙音箱，接收手机等设备的声音。\n选择蓝牙接收后，在手机等设备的蓝牙设置中查找并连接本页显示的蓝牙名称，再从手机播放音频。音源和播放控制由手机等发送设备管理。", "Use this device as a Bluetooth speaker for a phone or another audio source.\nSelect Bluetooth receive, pair from the source's Bluetooth settings using the name shown on this page, then play audio. Control playback on the source device.", "將裝置作為藍牙音箱，接收手機等裝置的聲音。\n選擇藍牙接收後，在手機等裝置的藍牙設定中查找並連線本頁顯示的藍牙名稱，再從手機播放音訊。音源和播放控制由手機等傳送裝置管理。") \
     X(BT_MODE5_HELP, "向电脑发送蓝牙按键和麦克风语音。\n选择蓝牙键盘与语音，在电脑上配对并选择蓝牙麦克风。打开 HID 测试页和电脑上的空白文本框，点击测试按键；按住 Alt 可测试组合键。实际功能取决于蓝牙模块固件及电脑支持。", "Send Bluetooth keystrokes and microphone audio to a computer.\nSelect Bluetooth keyboard & voice, pair on the computer and select the Bluetooth microphone. Open the HID test page and a blank text field on the computer to test keys and Alt combinations. Availability depends on module firmware and computer support.", "向電腦傳送藍牙按鍵和麥克風語音。\n選擇藍牙鍵盤與語音，在電腦上配對並選擇藍牙麥克風。開啟 HID 測試頁和電腦上的空白文字框，點選測試按鍵；按住 Alt 可測試組合鍵。實際功能取決於藍牙模組韌體及電腦支援。") \
+    X(BT_UPGRADE, "蓝牙升级", "Bluetooth upgrade", "藍牙升級") \
+    X(BT_UPGRADE_DESC, "升级蓝牙芯片，不自动待机，离开本页即退出", "Upgrade the Bluetooth chip; no auto standby, leaving this page exits", "升級藍牙晶片，不自動待機，離開本頁即退出") \
+    X(BT_UPGRADE_TIMEOUT, "升级进度长时间未更新，请在手机上确认", "No progress update. Check your phone.", "升級進度長時間未更新，請在手機上確認") \
+    X(BT_UPGRADE_HELP, "用于通过手机等设备升级蓝牙芯片，连接方式与蓝牙接收相同。\n选择蓝牙升级后，在发起升级的设备上连接本页显示的蓝牙名称，再开始升级，设备会显示升级进度并暂时锁定操作。此模式下设备不会自动待机；升级期间请保持电量充足，停留在本页，不要切换模式、复位蓝牙或关机。离开蓝牙设置会中断升级并切回本机音频，请在升级完成后再离开。", "Upgrade the Bluetooth chip from a phone or another device. It connects the same way as Bluetooth receive.\nSelect Bluetooth upgrade, connect to the name shown on this page from the device that runs the upgrade, then start it. The progress dialog temporarily locks the controls. Auto standby is off in this mode. Keep the battery charged, stay on this page, and do not switch modes, reset Bluetooth or power off during the upgrade. Leaving Bluetooth settings interrupts the upgrade and returns to Local audio, so leave only after it finishes.", "用於透過手機等裝置升級藍牙晶片，連線方式與藍牙接收相同。\n選擇藍牙升級後，在發起升級的裝置上連線本頁顯示的藍牙名稱，再開始升級，裝置會顯示升級進度並暫時鎖定操作。此模式下裝置不會自動待機；升級期間請保持電量充足，停留在本頁，不要切換模式、重設藍牙或關機。離開藍牙設定會中斷升級並切回本機音訊，請在升級完成後再離開。") \
     X(BT_MODE1_DESC, "使用本机麦克风和扬声器", "Use the built-in microphone and speaker", "使用本機麥克風和喇叭") \
     X(BT_MODE2_DESC, "连接蓝牙音箱或耳机播放声音", "Play audio through a Bluetooth speaker or headset", "連線藍牙音箱或耳機播放聲音") \
     X(BT_MODE3_DESC, "接收手机等设备播放的声音", "Receive audio played by a phone or other device", "接收手機等裝置播放的聲音") \
@@ -1151,11 +1178,13 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(SETTINGS_FRONTLIGHT_BRIGHTNESS_DEC, "-", "-", "-") \
     X(SETTINGS_FRONTLIGHT_BRIGHTNESS_INC, "+", "+", "+") \
     X(SETTINGS_HARDWARE_INFO, "硬件信息", "Hardware information", "硬體資訊") \
+    X(SETTINGS_ABOUT_DEVICE_MODEL, "设备型号", "Device model", "裝置型號") \
     X(SETTINGS_ABOUT_CHIP, "芯片型号", "Chip", "晶片型號") \
     X(SETTINGS_ABOUT_CORES, "CPU 核心", "CPU cores", "CPU 核心") \
     X(SETTINGS_ABOUT_CORES_FMT, "%u 核", "%u cores", "%u 核") \
-    X(OTA_CHECK_FAILED, "检测失败，请检查网络后重试", "Check failed. Check network and retry.", "偵測失敗，請檢查網路後重試") \
-    X(OTA_ALREADY_LATEST, "当前已是最新版本", "Firmware is up to date", "目前已是最新版本") \
+    X(OTA_CHECK_FAILED, "检测失败，请检查网络后重试", "Check network and retry", "偵測失敗，請檢查網路後重試") \
+    X(OTA_CHECK_FAILED_STATUS, "检测失败", "Check failed", "偵測失敗") \
+    X(OTA_ALREADY_LATEST, "已是最新版本", "Up to date", "已是最新版本") \
     X(SETTINGS_ABOUT_FW, "固件版本", "Firmware version", "韌體版本") \
     X(SETTINGS_ABOUT_FW_VER_FMT, "v%s", "v%s", "v%s") \
     X(SETTINGS_ABOUT_BUILD, "编译时间", "Build time", "編譯時間") \
@@ -1249,7 +1278,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(NEED_WIFI_CFG, "请先完成配网", "Set up Wi-Fi first", "請先完成配網") \
     X(VERSION, "版本 ", "Ver ", "版本 ") \
     X(ERROR, "错误", "Error", "錯誤") \
-    X(CHECKING_NEW_VERSION, "检查新版本...", "Checking for new version...", "檢查新版本...") \
+    X(CHECKING_NEW_VERSION, "检查新版本...", "Checking...", "檢查新版本...") \
     X(ACTIVATION, "激活设备", "Activation", "啟用裝置") \
     X(ACTIVATION_CODE_FMT, "验证码:%s", "Code:%s", "驗證碼:%s") \
     X(OTA_UPGRADE, "OTA 升级", "OTA Upgrade", "OTA 升級") \
@@ -1266,12 +1295,20 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(OTA_CONFIRM_FMT, "发现新版本 %s\n是否升级？", "New version %s\nUpgrade?", "發現新版本 %s\n是否升級？") \
     X(OTA_SD_CONFIRM_FMT, "SD 固件升级\n当前 %s\n是否升级？", "SD firmware\nCurrent %s\nUpgrade?", "SD 韌體升級\n目前 %s\n是否升級？") \
     X(BT_OTA_TITLE, "蓝牙固件", "Bluetooth firmware", "藍牙韌體") \
+    X(BT_OTA_VERSION_UNKNOWN, "无法读取蓝牙固件版本", "Cannot read Bluetooth firmware version", "無法讀取藍牙韌體版本") \
+    X(BT_OTA_VERSION_TOO_LOW, "蓝牙固件需为 1.12 或更高版本才支持升级", "Bluetooth firmware must be 1.12 or later to update", "藍牙韌體需為 1.12 或更高版本才支援升級") \
+    X(BT_OTA_CHECK_FAILED, "获取蓝牙固件信息失败", "Failed to check Bluetooth firmware", "取得藍牙韌體資訊失敗") \
+    X(BT_OTA_NO_FIRMWARE, "暂无适用的蓝牙固件", "No compatible Bluetooth firmware", "尚無適用的藍牙韌體") \
+    X(BT_OTA_INFO_INVALID, "蓝牙固件信息异常", "Invalid Bluetooth firmware information", "藍牙韌體資訊異常") \
+    X(BT_OTA_DOWNLOADING, "正在下载蓝牙固件", "Downloading Bluetooth firmware", "正在下載藍牙韌體") \
+    X(BT_OTA_DOWNLOAD_FAILED, "蓝牙固件下载失败", "Bluetooth firmware download failed", "藍牙韌體下載失敗") \
     X(BT_OTA_SD_CONFIRM_FMT, "SD 卡发现蓝牙固件\n当前 %s\n是否升级？", "Bluetooth firmware on SD\nCurrent %s\nUpgrade?", "SD 卡發現藍牙韌體\n目前 %s\n是否升級？") \
     X(BT_OTA_FILE_MISSING, "未找到蓝牙升级包", "Bluetooth firmware not found", "未找到藍牙升級包") \
     X(BT_OTA_FILE_INVALID, "蓝牙芯片固件文件无效", "Invalid Bluetooth firmware file", "藍牙晶片韌體檔案無效") \
     X(OTA_UPGRADE_NOW, "立即升级", "Upgrade now", "立即升級") \
     X(OTA_IGNORE_VERSION, "忽略此版本", "Ignore version", "忽略此版本") \
     X(OTA_REMIND_LATER, "稍后提醒", "Remind later", "稍後提醒") \
+    X(COMMON_SERVICE_UNCONFIGURED, "尚未配置云服务", "Cloud service not configured", "尚未設定雲端服務") \
     X(COMMON_CANCEL, "取消", "Cancel", "取消") \
     X(COMMON_REMOVE, "删除", "Delete", "刪除") \
     X(COMMON_SELECT_ALL, "全选", "Select all", "全選") \
@@ -1401,6 +1438,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_AUDIOBOOK_VOICE_COUNT_FMT, "共 %u 种", "%u voices", "共 %u 種") \
     X(BOOK_AUDIOBOOK_PREVIEW, "试听", "Preview", "試聽") \
     X(BOOK_AUDIOBOOK_PREVIEW_FAIL, "试听失败", "Preview failed", "試聽失敗") \
+    X(BOOK_AUDIOBOOK_COMIC_UNSUPPORTED, "漫画暂不支持听书", "Comics do not support narration.", "漫畫暫不支援聽書") \
     X(BOOK_AUDIOBOOK_UNAVAILABLE, "听书服务未配置", "Narration service not configured", "有聲書服務未設定") \
     X(BOOK_FOOTER_BATTERY, "电量", "Battery", "電量") \
     X(BOOK_FOOTER_PROGRESS, "进度", "Progress", "進度") \
@@ -1487,11 +1525,13 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(BOOK_READING_SYNC_DONE, "本地进度上传云端成功", "Progress synced", "本機進度上傳雲端成功") \
     X(BOOK_READING_SYNC_FAILED_FMT, "本地进度上传云端失败（%d），请重试", "Sync failed (%d). Try again.", "本機進度上傳雲端失敗（%d），請重試") \
     X(BOOK_DELETING, "正在删除，请等待操作结束...", "Deleting. Please wait for the operation to finish...", "正在刪除，請等待操作結束...") \
-    X(BOOK_DELETE_STOPPING, "正在停止，请等待当前文件清理完成...", "Stopping. Please wait for the current file cleanup to finish...", "正在停止，請等待目前檔案清理完成...") \
+    X(BOOK_WORKING, "正在移动，请稍候…", "Moving, please wait...", "正在移動，請稍候…") \
+    X(BOOK_MOVE_TO, "移动至", "Move to", "移動至") \
+    X(BOOK_STOPPING, "正在停止，请等待当前操作完成", "Stopping after the current operation...", "正在停止，請等待目前操作完成") \
     X(BOOK_SHELF_TITLE, "我的书架", "My bookshelf", "我的書架") \
     X(BOOK_SEARCH_HINT, "搜索全部书籍", "Search all books", "搜尋全部書籍") \
-    X(PINYIN_DICT_MISSING, "中文词表不存在，请下载", "Chinese dictionary missing. Download it.", "中文詞表不存在，請放入 SD 詞庫包") \
-    X(PINYIN_DICT_INVALID, "中文词表无效，请重新下载", "Chinese dictionary invalid. Download it again.", "中文詞表無效，請重新放入 SD 詞庫包") \
+    X(PINYIN_DICT_MISSING, "中文词表不存在，请下载", "No Chinese dictionary", "中文詞表不存在，請放入 SD 詞庫包") \
+    X(PINYIN_DICT_INVALID, "中文词表无效，请重新下载", "Invalid Chinese dictionary", "中文詞表無效，請重新放入 SD 詞庫包") \
     X(DICTIONARY_FETCH_FAILED, "无法获取词表，请稍后重试", "Could not retrieve the dictionary. Try again later.", "無法取得詞表，請稍後重試") \
     X(DICTIONARY_PROGRESS_FMT, "下载中\n%d%%", "Downloading\n%d%%", "下載中\n%d%%") \
     X(PINYIN_DICT_UNAVAILABLE, "中文词表不可用，请检查词表", "Chinese dictionary unavailable. Check dictionary.", "中文詞表不可用，請檢查詞表") \
@@ -1499,6 +1539,8 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(PINYIN_INPUT_FULL, "关键词已达长度上限，请删除部分文字", "Keyword is too long. Delete some text.", "關鍵詞已達長度上限，請刪除部分文字") \
     X(PINYIN_TOO_LONG, "连续字母过长，请先选择候选词", "Too many letters. Select a candidate first.", "連續字母過長，請先選擇候選詞") \
     X(BOOK_SEARCH_EMPTY, "未找到匹配的书籍", "No matching books.", "未找到匹配的書籍") \
+    X(BOOK_SELECT_ALL_SHORT, "全选", "All", "全選") \
+    X(BOOK_NO_SUBFOLDERS, "没有子文件夹", "No subfolders", "沒有子資料夾") \
     X(BOOK_FOLDER_EMPTY, "文件夹为空", "Folder is empty", "資料夾為空") \
     X(BOOK_START, "开始阅读", "Start reading", "開始閱讀") \
     X(BOOK_STORAGE_UNAVAIL, "存储目录不可用", "Storage unavailable", "儲存目錄不可用") \
@@ -1540,10 +1582,11 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_PROCESSING, "处理中", "Processing", "處理中") \
     X(CLOUD_SYNCING, "同步中", "Syncing", "同步中") \
     X(CLOUD_SYNC_PENDING, "待同步", "Sync pending", "待同步") \
-    X(CLOUD_DOWNLOAD_COUNTS_FMT, "已下载 %u / 等待下载 %u", "Downloaded %u / Waiting %u", "已下載 %u / 等待下載 %u") \
+    X(CLOUD_DOWNLOAD_COUNTS_FMT, "已完成 %u / 等待下载 %u", "Completed %u / Waiting %u", "已完成 %u / 等待下載 %u") \
     X(CLOUD_DOWNLOAD_FAIL, "下载失败", "Download failed", "下載失敗") \
     X(CLOUD_EMPTY_ALL, "暂无文件", "No files", "尚無檔案") \
     X(CLOUD_EMPTY_BOOK, "暂无书籍", "No books", "尚無書籍") \
+    X(CLOUD_EMPTY_APP, "暂无应用", "No apps", "尚無應用程式") \
     X(CLOUD_EMPTY_FONT, "暂无字体", "No fonts", "尚無字型") \
     X(CLOUD_EMPTY_WALLPAPER, "暂无壁纸", "No Walls", "尚無桌布") \
     X(CLOUD_JSON_CREATE_FAIL, "JSON 创建失败", "JSON create failed", "JSON 建立失敗") \
@@ -1563,6 +1606,9 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_REQUEST_FAIL, "请求失败", "Request failed", "請求失敗") \
     X(CLOUD_FETCH_FAIL, "获取列表失败，请检查网络后重试", "Failed to fetch the list. Check your network and try again.", "取得清單失敗，請檢查網路後重試") \
     X(CLOUD_FILE_EXISTS, "此位置已有同名文件", "A file with this name already exists", "此位置已有同名檔案") \
+    X(CLOUD_APP_CONFLICT_FMT, "%s\n当前版本 %s\n推送版本 %s", "%s\nInstalled %s\nIncoming %s", "%s\n目前版本 %s\n推送版本 %s") \
+    X(CLOUD_REINSTALL, "重新安装", "Reinstall", "重新安裝") \
+    X(CLOUD_KEEP_CURRENT, "保留当前版本", "Keep current version", "保留目前版本") \
     X(CLOUD_CONFLICT_FMT, "此位置已有同名文件\n%s\n请选择处理方式", "File already exists\n%s\nChoose an action", "此位置已有同名檔案\n%s\n請選擇處理方式") \
     X(CLOUD_KEEP_BOTH, "保留两份", "Keep both", "保留兩份") \
     X(CLOUD_SKIP_FILE, "跳过此文件", "Skip file", "略過此檔案") \
@@ -1589,10 +1635,12 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(CLOUD_CELLULAR_NEED_WIFI, "当前为4G联网，请切换到Wi-Fi后重试", "Using 4G. Switch to Wi-Fi and try again.", "目前為4G 連線，請切換到Wi-Fi後重試") \
     X(CLOUD_USB_WAY, "方式一", "Method", "方式一") \
     X(CLOUD_TAB_BOOK, "书籍", "Books", "書籍") \
+    X(CLOUD_TAB_APPS, "应用", "Apps", "應用程式") \
     X(CLOUD_TAB_FONT, "字体", "Fonts", "字型") \
     X(CLOUD_TAB_WALLPAPER, "壁纸", "Walls", "桌布") \
     X(CLOUD_TASK_FAIL, "任务失败", "Task failed", "任務失敗") \
     X(CLOUD_TYPE_BOOK, "书籍", "Book", "書籍") \
+    X(CLOUD_TYPE_APP, "应用", "App", "應用程式") \
     X(CLOUD_TYPE_FONT, "字体", "Font", "字型") \
     X(CLOUD_TYPE_WALLPAPER, "壁纸", "Walls", "桌布") \
     X(CLOUD_UNKNOWN_TYPE, "未知类型", "Unknown type", "未知型別") \
@@ -1835,8 +1883,10 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(FILES_NAME_TOO_LONG, "文件名超过 246 字节，请缩短名称（中文通常占 3 字节）", "File name exceeds 246 bytes. Shorten it (a Chinese character usually uses 3 bytes).", "檔名超過 246 位元組，請縮短名稱（中文通常佔 3 位元組）") \
     X(WORKBUDDY_TITLE, "WorkBuddy", "WorkBuddy", "WorkBuddy") \
     X(STORE_LANGUAGE_ZH_TW, "繁体中文", "Traditional Chinese", "繁體中文") \
+    X(STORE_LANGUAGE_RU, "俄语", "Russian", "俄語") \
     X(XIAOZHI_ACTIVATE_SELF_HOSTED, "请先在自建小智服务器管理页绑定设备", "Bind the device on your Xiaozhi server console first", "請先在自架小智伺服器管理頁綁定裝置") \
     X(SETTINGS_LANG_ZH_TW, "繁体中文", "繁體中文", "繁體中文") \
+    X(SETTINGS_LANG_RU_RU, "Русский", "Русский", "Русский") \
     X(SETTINGS_CONV_SAVING_REBOOT, "正在保存，设备将重启…", "Saving. The device will restart…", "正在儲存，裝置將重新啟動…") \
     X(SETTINGS_CONV_XZ_URL_TITLE, "小智服务器地址", "Xiaozhi server address", "小智伺服器位址") \
     X(SETTINGS_CONV_XZ_URL_SECTION_HINT, "服务器地址仅用于小智服务；留空使用小智官方云端。", "The server address applies to Xiaozhi only; leave it empty to use the Xiaozhi cloud.", "伺服器位址僅用於小智服務；留空使用小智官方雲端。") \
@@ -1896,6 +1946,7 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(MCP_TOOL_CHECKLIST_LIST, "List the daily checklist items with their ids, titles, dates and status. Call this first when you need an item id to complete or delete.\n列出每日清單項目，包含 id、標題、日期與狀態。需要項目 id 來完成或刪除時，先呼叫這個工具。") \
     X(MCP_TOOL_CHECKLIST_COMPLETE, "Mark a daily checklist item as completed by its id. Get the id from self.checklist.list first if unknown.\n依 id 將每日清單項目標記為完成。id 不明時先用 self.checklist.list 查詢。") \
     X(MCP_TOOL_CHECKLIST_DELETE, "Delete a daily checklist item by its id. Get the id from self.checklist.list first if unknown.\n依 id 刪除每日清單項目。id 不明時先用 self.checklist.list 查詢。") \
+
 
 // X(name, zh, en, tw)
 #define LANG_WEB_STRING_LIST(X) \
@@ -2023,113 +2074,133 @@ static bool s_language_writer = false;            // 同时只运行一个语言
     X(WEB_FILEMAN_CANCEL, "取消", "Cancel", "取消") \
     X(WEB_FILEMAN_TEXT, "。", ".", "。") \
 
+
 static const WeatherPhenom kPhenoms[] = {
-    {"00", "晴", "Sunny", "Clear", "晴"},
-    {"01", "多云", "Cloudy", "Cloudy", "多雲"},
-    {"02", "阴", "Overcast", "Overcast", "陰"},
-    {"03", "阵雨", "Shower", "Shower", "陣雨"},
-    {"04", "雷阵雨", "Thundershower", "Thundershower", "雷陣雨"},
-    {"05", "雷阵雨伴有冰雹", "Thundershower with hail", "Thundershower with hail", "雷陣雨伴有冰雹"},
-    {"06", "雨夹雪", "Sleet", "Sleet", "雨夾雪"},
-    {"07", "小雨", "Light rain", "Light rain", "小雨"},
-    {"08", "中雨", "Moderate rain", "Moderate rain", "中雨"},
-    {"09", "大雨", "Heavy rain", "Heavy rain", "大雨"},
-    {"10", "暴雨", "Storm", "Storm", "暴雨"},
-    {"11", "大暴雨", "Heavy storm", "Heavy storm", "大暴雨"},
-    {"12", "特大暴雨", "Severe storm", "Severe storm", "特大暴雨"},
-    {"13", "阵雪", "Snow flurry", "Snow flurry", "陣雪"},
-    {"14", "小雪", "Light snow", "Light snow", "小雪"},
-    {"15", "中雪", "Moderate snow", "Moderate snow", "中雪"},
-    {"16", "大雪", "Heavy snow", "Heavy snow", "大雪"},
-    {"17", "暴雪", "Snowstorm", "Snowstorm", "暴雪"},
-    {"18", "雾", "Fog", "Fog", "霧"},
-    {"19", "冻雨", "Ice rain", "Ice rain", "凍雨"},
-    {"20", "沙尘暴", "Duststorm", "Duststorm", "沙塵暴"},
-    {"21", "小到中雨", "Light to moderate rain", "Light to moderate rain", "小到中雨"},
-    {"22", "中到大雨", "Moderate to heavy rain", "Moderate to heavy rain", "中到大雨"},
-    {"23", "大到暴雨", "Heavy rain to storm", "Heavy rain to storm", "大到暴雨"},
-    {"24", "暴雨到大暴雨", "Storm to heavy storm", "Storm to heavy storm", "暴雨到大暴雨"},
-    {"25", "大暴雨到特大暴雨", "Heavy to severe storm", "Heavy to severe storm", "大暴雨到特大暴雨"},
-    {"26", "小到中雪", "Light to moderate snow", "Light to moderate snow", "小到中雪"},
-    {"27", "中到大雪", "Moderate to heavy snow", "Moderate to heavy snow", "中到大雪"},
-    {"28", "大到暴雪", "Heavy snow to snowstorm", "Heavy snow to snowstorm", "大到暴雪"},
-    {"29", "浮尘", "Dust", "Dust", "浮塵"},
-    {"30", "扬沙", "Sand", "Sand", "揚沙"},
-    {"31", "强沙尘暴", "Sandstorm", "Sandstorm", "強沙塵暴"},
-    {"32", "浓雾", "Dense fog", "Dense fog", "濃霧"},
-    {"33", "龙卷风", "Tornado", "Tornado", "龍捲風"},
-    {"34", "弱高吹雪", "Weak high blow snow", "Weak high blow snow", "弱高吹雪"},
-    {"35", "轻雾", "Mist", "Mist", "輕霧"},
-    {"49", "强浓雾", "Heavy dense fog", "Heavy dense fog", "強濃霧"},
-    {"53", "霾", "Haze", "Haze", "霾"},
-    {"54", "中度霾", "Moderate haze", "Moderate haze", "中度霾"},
-    {"55", "重度霾", "Severe haze", "Severe haze", "重度霾"},
-    {"56", "严重霾", "Hazardous haze", "Hazardous haze", "嚴重霾"},
-    {"57", "大雾", "Heavy fog", "Heavy fog", "大霧"},
-    {"58", "特强浓雾", "Extra-heavy dense fog", "Extra-heavy dense fog", "特強濃霧"},
-    {"301", "雨", "Rain", "Rain", "雨"},
-    {"302", "雪", "Snow", "Snow", "雪"},
+    {.code = "00", .zh = "晴", .en_day = "Sunny", .ru = "Ясно", .en_night = "Clear", .tw = "晴"},
+    {.code = "01", .zh = "多云", .en_day = "Cloudy", .ru = "Облачно", .en_night = "Cloudy", .tw = "多雲"},
+    {.code = "02", .zh = "阴", .en_day = "Overcast", .ru = "Пасмурно", .en_night = "Overcast", .tw = "陰"},
+    {.code = "03", .zh = "阵雨", .en_day = "Shower", .ru = "Ливень", .en_night = "Shower", .tw = "陣雨"},
+    {.code = "04", .zh = "雷阵雨", .en_day = "Thundershower", .ru = "Грозовой ливень", .en_night = "Thundershower", .tw = "雷陣雨"},
+    {.code = "05", .zh = "雷阵雨伴有冰雹", .en_day = "Thundershower with hail", .ru = "Гроза с градом", .en_night = "Thundershower with hail", .tw = "雷陣雨伴有冰雹"},
+    {.code = "06", .zh = "雨夹雪", .en_day = "Sleet", .ru = "Мокрый снег", .en_night = "Sleet", .tw = "雨夾雪"},
+    {.code = "07", .zh = "小雨", .en_day = "Light rain", .ru = "Небольшой дождь", .en_night = "Light rain", .tw = "小雨"},
+    {.code = "08", .zh = "中雨", .en_day = "Moderate rain", .ru = "Умеренный дождь", .en_night = "Moderate rain", .tw = "中雨"},
+    {.code = "09", .zh = "大雨", .en_day = "Heavy rain", .ru = "Сильный дождь", .en_night = "Heavy rain", .tw = "大雨"},
+    {.code = "10", .zh = "暴雨", .en_day = "Storm", .ru = "Ливень", .en_night = "Storm", .tw = "暴雨"},
+    {.code = "11", .zh = "大暴雨", .en_day = "Heavy storm", .ru = "Сильный ливень", .en_night = "Heavy storm", .tw = "大暴雨"},
+    {.code = "12", .zh = "特大暴雨", .en_day = "Severe storm", .ru = "Очень сильный ливень", .en_night = "Severe storm", .tw = "特大暴雨"},
+    {.code = "13", .zh = "阵雪", .en_day = "Snow flurry", .ru = "Кратковременный снег", .en_night = "Snow flurry", .tw = "陣雪"},
+    {.code = "14", .zh = "小雪", .en_day = "Light snow", .ru = "Небольшой снег", .en_night = "Light snow", .tw = "小雪"},
+    {.code = "15", .zh = "中雪", .en_day = "Moderate snow", .ru = "Умеренный снег", .en_night = "Moderate snow", .tw = "中雪"},
+    {.code = "16", .zh = "大雪", .en_day = "Heavy snow", .ru = "Сильный снег", .en_night = "Heavy snow", .tw = "大雪"},
+    {.code = "17", .zh = "暴雪", .en_day = "Snowstorm", .ru = "Метель", .en_night = "Snowstorm", .tw = "暴雪"},
+    {.code = "18", .zh = "雾", .en_day = "Fog", .ru = "Туман", .en_night = "Fog", .tw = "霧"},
+    {.code = "19", .zh = "冻雨", .en_day = "Ice rain", .ru = "Ледяной дождь", .en_night = "Ice rain", .tw = "凍雨"},
+    {.code = "20", .zh = "沙尘暴", .en_day = "Duststorm", .ru = "Пыльная буря", .en_night = "Duststorm", .tw = "沙塵暴"},
+    {.code = "21", .zh = "小到中雨", .en_day = "Light to moderate rain", .ru = "Небольшой или умеренный дождь", .en_night = "Light to moderate rain", .tw = "小到中雨"},
+    {.code = "22", .zh = "中到大雨", .en_day = "Moderate to heavy rain", .ru = "Умеренный или сильный дождь", .en_night = "Moderate to heavy rain", .tw = "中到大雨"},
+    {.code = "23", .zh = "大到暴雨", .en_day = "Heavy rain to storm", .ru = "Сильный дождь или ливень", .en_night = "Heavy rain to storm", .tw = "大到暴雨"},
+    {.code = "24", .zh = "暴雨到大暴雨", .en_day = "Storm to heavy storm", .ru = "Ливень или сильный ливень", .en_night = "Storm to heavy storm", .tw = "暴雨到大暴雨"},
+    {.code = "25", .zh = "大暴雨到特大暴雨", .en_day = "Heavy to severe storm", .ru = "Сильный или очень сильный ливень", .en_night = "Heavy to severe storm", .tw = "大暴雨到特大暴雨"},
+    {.code = "26", .zh = "小到中雪", .en_day = "Light to moderate snow", .ru = "Небольшой или умеренный снег", .en_night = "Light to moderate snow", .tw = "小到中雪"},
+    {.code = "27", .zh = "中到大雪", .en_day = "Moderate to heavy snow", .ru = "Умеренный или сильный снег", .en_night = "Moderate to heavy snow", .tw = "中到大雪"},
+    {.code = "28", .zh = "大到暴雪", .en_day = "Heavy snow to snowstorm", .ru = "Сильный снег или метель", .en_night = "Heavy snow to snowstorm", .tw = "大到暴雪"},
+    {.code = "29", .zh = "浮尘", .en_day = "Dust", .ru = "Пыль", .en_night = "Dust", .tw = "浮塵"},
+    {.code = "30", .zh = "扬沙", .en_day = "Sand", .ru = "Песок", .en_night = "Sand", .tw = "揚沙"},
+    {.code = "31", .zh = "强沙尘暴", .en_day = "Sandstorm", .ru = "Песчаная буря", .en_night = "Sandstorm", .tw = "強沙塵暴"},
+    {.code = "32", .zh = "浓雾", .en_day = "Dense fog", .ru = "Густой туман", .en_night = "Dense fog", .tw = "濃霧"},
+    {.code = "33", .zh = "龙卷风", .en_day = "Tornado", .ru = "Торнадо", .en_night = "Tornado", .tw = "龍捲風"},
+    {.code = "34", .zh = "弱高吹雪", .en_day = "Weak high blow snow", .ru = "Позёмок", .en_night = "Weak high blow snow", .tw = "弱高吹雪"},
+    {.code = "35", .zh = "轻雾", .en_day = "Mist", .ru = "Дымка", .en_night = "Mist", .tw = "輕霧"},
+    {.code = "49", .zh = "强浓雾", .en_day = "Heavy dense fog", .ru = "Очень густой туман", .en_night = "Heavy dense fog", .tw = "強濃霧"},
+    {.code = "53", .zh = "霾", .en_day = "Haze", .ru = "Смог", .en_night = "Haze", .tw = "霾"},
+    {.code = "54", .zh = "中度霾", .en_day = "Moderate haze", .ru = "Умеренный смог", .en_night = "Moderate haze", .tw = "中度霾"},
+    {.code = "55", .zh = "重度霾", .en_day = "Severe haze", .ru = "Сильный смог", .en_night = "Severe haze", .tw = "重度霾"},
+    {.code = "56", .zh = "严重霾", .en_day = "Hazardous haze", .ru = "Опасный смог", .en_night = "Hazardous haze", .tw = "嚴重霾"},
+    {.code = "57", .zh = "大雾", .en_day = "Heavy fog", .ru = "Сильный туман", .en_night = "Heavy fog", .tw = "大霧"},
+    {.code = "58", .zh = "特强浓雾", .en_day = "Extra-heavy dense fog", .ru = "Чрезвычайно густой туман", .en_night = "Extra-heavy dense fog", .tw = "特強濃霧"},
+    {.code = "301", .zh = "雨", .en_day = "Rain", .ru = "Дождь", .en_night = "Rain", .tw = "雨"},
+    {.code = "302", .zh = "雪", .en_day = "Snow", .ru = "Снег", .en_night = "Snow", .tw = "雪"},
 };
 
-enum class LangStringId : size_t {
-#define LANG_ENUM(name, zh, en, tw) name,
-    LANG_STRING_LIST(LANG_ENUM)
-#undef LANG_ENUM
-        kCount,
-};
+static char* s_language_data = nullptr; // 三种语言共享一份只读 PSRAM 字符串，标签引用在切换后仍有效
 
-static constexpr size_t kLangStringCount = static_cast<size_t>(LangStringId::kCount);
-
-static const char* const kLangZh[kLangStringCount] = {
-#define LANG_ZH(name, zh, en, tw) zh,
-    LANG_STRING_LIST(LANG_ZH)
-#undef LANG_ZH
-};
-
-static const char* const kLangEn[kLangStringCount] = {
-#define LANG_EN(name, zh, en, tw) en,
-    LANG_STRING_LIST(LANG_EN)
-#undef LANG_EN
-};
-
-static const char* const kLangTw[kLangStringCount] = {
-#define LANG_TW(name, zh, en, tw) tw,
-    LANG_STRING_LIST(LANG_TW)
-#undef LANG_TW
-};
+static bool LangLoadData() {
+    if (s_language_data) {
+        return true;
+    }
+    auto* data = static_cast<char*>(heap_caps_malloc(kPackedLangBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    z_stream stream{};
+    stream.zalloc = [](void*, unsigned count, unsigned size) -> void* {
+        return heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    };
+    stream.zfree = [](void*, void* address) { heap_caps_free(address); };
+    stream.next_in = const_cast<uint8_t*>(kPackedLangData);
+    stream.avail_in = sizeof(kPackedLangData);
+    stream.next_out = reinterpret_cast<uint8_t*>(data);
+    stream.avail_out = kPackedLangBytes;
+    int result = data ? inflateInit(&stream) : Z_MEM_ERROR;
+    if (result == Z_OK) {
+        result = inflate(&stream, Z_FINISH);
+        inflateEnd(&stream);
+    }
+    if (result != Z_STREAM_END || stream.total_out != kPackedLangBytes) {
+        heap_caps_free(data);
+        ESP_LOGE(TAG, "operation=load_languages result=failed zlib=%d", result);
+        return false;
+    }
+    s_language_data = data;
+    return true;
+}
 
 const char* LangCode = LANG_DEFAULT_CODE;
 
-const char* LangBookHomeLabel(bool chinese) {
-    const size_t index = static_cast<size_t>(LangStringId::BOOK_TOC_HOME);
-    if (!chinese) {
-        return kLangEn[index];
+// 打包顺序固定为 zh-CN=0、en-US=1、zh-TW=2，须与 pack_ui_languages.py 一致。
+static_assert(sizeof(kLangStarts) / sizeof(kLangStarts[0]) == 3,
+              "packed languages must be zh/en/tw");
+static_assert(sizeof(kLangHomeOffsets) / sizeof(kLangHomeOffsets[0]) == 3,
+              "packed languages must be zh/en/tw");
+
+static size_t LangIndex(const char* code) {
+    if (code != nullptr && std::strcmp(code, "zh-CN") == 0) {
+        return 0;
     }
-    return std::strcmp(LangCode, "zh-TW") == 0 ? kLangTw[index] : kLangZh[index];
+    if (code != nullptr &&
+        (std::strcmp(code, "zh-TW") == 0 || std::strcmp(code, "zh-Hant") == 0)) {
+        return 2;
+    }
+    return 1;  // en-US；ru-RU 未打包（GLOBAL 不启用），回退英文
+}
+
+const char* LangBookHomeLabel(const char* code) {
+    if (!s_language_data) {
+        return "";
+    }
+    // 中文书籍跟随界面繁简：zh-TW 界面显示繁體「首頁」，其余依书籍语言。
+    if (code != nullptr && std::strncmp(code, "zh", 2) == 0 && LangIsTraditional()) {
+        return s_language_data + kLangHomeOffsets[2];
+    }
+    return s_language_data + kLangHomeOffsets[LangIndex(code)];
 }
 
 #define LANG_DECL(name, zh, en, tw) const char* LangString_##name = "";
-LANG_STRING_LIST(LANG_DECL)
+LANG_ALL_STRINGS(LANG_DECL)
 #undef LANG_DECL
 
-static const char* LangNormalizeCode(const char* code) {
-    if (code != nullptr && std::strcmp(code, "zh-CN") == 0) {
-        return "zh-CN";
-    }
-    if (code != nullptr && (std::strcmp(code, "zh-TW") == 0 || std::strcmp(code, "zh-Hant") == 0)) {
-        return "zh-TW";
-    }
-    return "en-US";
-}
+static const char** const kLangTargets[] = {
+#define LANG_TARGET(name, zh, en, tw) &LangString_##name,
+    LANG_ALL_STRINGS(LANG_TARGET)
+#undef LANG_TARGET
+};
 
-static const char* const* LangLiteralsFor(const char* code) {
-    if (code != nullptr && std::strcmp(code, "zh-CN") == 0) {
-        return kLangZh;
+static_assert(sizeof(kLangTargets) / sizeof(kLangTargets[0]) == kPackedLangCount);
+
+static void LangApplyLiterals(size_t language) {
+    const char* text = s_language_data + kLangStarts[language];
+    for (auto target : kLangTargets) {
+        *target = text;
+        text += std::strlen(text) + 1;
     }
-    if (code != nullptr && std::strcmp(code, "zh-TW") == 0) {
-        return kLangTw;
-    }
-    return kLangEn;
 }
 
 bool LangIsChinese() {
@@ -2139,22 +2210,6 @@ bool LangIsChinese() {
 
 bool LangIsTraditional() {
     return LangCode != nullptr && std::strcmp(LangCode, "zh-TW") == 0;
-}
-
-static const char** const kLangTargets[] = {
-#define LANG_TARGET(name, zh, en, tw) &LangString_##name,
-    LANG_STRING_LIST(LANG_TARGET)
-#undef LANG_TARGET
-};
-
-static_assert(sizeof(kLangTargets) / sizeof(kLangTargets[0]) == sizeof(kLangZh) / sizeof(kLangZh[0]));
-static_assert(sizeof(kLangTargets) / sizeof(kLangTargets[0]) == sizeof(kLangEn) / sizeof(kLangEn[0]));
-static_assert(sizeof(kLangTargets) / sizeof(kLangTargets[0]) == sizeof(kLangTw) / sizeof(kLangTw[0]));
-
-static void LangApplyLiterals(const char* const* literals) {
-    for (size_t i = 0; i < sizeof(kLangTargets) / sizeof(kLangTargets[0]); ++i) {
-        *kLangTargets[i] = literals[i];
-    }
 }
 
 static void LangPersistTask(void*) {
@@ -2196,9 +2251,14 @@ const char* LangCurrent() {
 }
 
 bool LangSetLanguage(const char* code, bool persist) {
-    const char* normalized = LangNormalizeCode(code);
+    static constexpr const char* codes[] = {"zh-CN", "en-US", "zh-TW"};
+    if (!LangLoadData()) {
+        return false;
+    }
+    const size_t language = LangIndex(code);
+    const char* normalized = codes[language];
     const bool changed = (LangCode == nullptr) || (std::strcmp(LangCode, normalized) != 0);
-    LangApplyLiterals(LangLiteralsFor(normalized));
+    LangApplyLiterals(language);
     LangCode = normalized;
     if (persist) {
         std::lock_guard<std::mutex> lock(s_language_persist_mutex);
@@ -2249,8 +2309,9 @@ const char* WeatherMapTextToCode(const char* text) {
         return nullptr;
     }
     for (const auto& p : kPhenoms) {
-        if (std::strcmp(text, p.zh) == 0 || std::strcmp(text, p.tw) == 0 || std::strcmp(text, p.en_day) == 0 ||
-            std::strcmp(text, p.en_night) == 0) {
+        if (std::strcmp(text, p.zh) == 0 || std::strcmp(text, p.tw) == 0 ||
+            std::strcmp(text, p.en_day) == 0 || std::strcmp(text, p.en_night) == 0 ||
+            std::strcmp(text, p.ru) == 0) {
             return p.code;
         }
     }

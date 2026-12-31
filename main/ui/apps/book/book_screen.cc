@@ -61,6 +61,7 @@ void PrepareBookEntry(BookUiState::NavRoot root) {
     CancelShelfDirectory();
     ReleaseReaderSessionForLeave();
     st.shelf.shelf_multi = false;
+    st.shelf.move_dir.clear();
     st.shelf.shelf_selected.clear();
     st.shelf.multi_bar = nullptr;
     st.shelf.shelf_back_btn = nullptr;

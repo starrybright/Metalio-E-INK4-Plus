@@ -15,6 +15,8 @@ enum class AudioClient : uint32_t {
     Audiobook = 32,   // 阅读听书 Opus 流式播放
 };
 
+enum class LocalPlaybackResult : uint8_t { Pending, Ready, Busy, Failed };
+
 class AudioRuntime {
 public:
     /** @brief 获取共享音频资源的唯一所有者 */
@@ -37,8 +39,9 @@ public:
     /** @brief 非阻塞归还占用；投递失败时保留请求，由系统节拍重试 */
     void RequestRelease(AudioClient client);
 
-    /** @brief 申请本地播放独占权；可显式跳过 Idle 检查，仍保留实际占用和硬件检查，仅供内部 RAM 栈任务调用 */
-    bool AcquireLocalPlayback(void* owner, bool skip_idle_check = false);
+    /** @brief 同步申请本地播放，可接管同一播放器已取消的上一会话；采样率为零时沿用板级默认值 */
+    LocalPlaybackResult AcquireLocalPlayback(void* owner, bool skip_idle_check = false, uint32_t sample_rate = 0,
+                                             void* previous = nullptr);
 
     /** @brief 申请固定 16kHz 录音独占权，复用本地音频所有权管理 */
     bool AcquireLocalRecording(void* owner);
@@ -49,8 +52,8 @@ public:
     /** @brief 在仍持有独占权时写入单声道 PCM；系统音频申请后返回 false */
     bool WriteLocalPlayback(void* owner, std::vector<int16_t>& pcm);
 
-    /** @brief 释放本地播放独占权；不会释放其他调用方已经接管的硬件 */
-    void ReleaseLocalPlayback(void* owner);
+    /** @brief 释放本地播放独占权，切歌时可短暂等待下一会话接管 */
+    void ReleaseLocalPlayback(void* owner, bool replacing = false);
 
     /** @brief 查询本地播放或录音是否仍占有音频硬件，供待机收尾等待 */
     bool HasLocalPlayback() const {
@@ -84,7 +87,9 @@ private:
     AudioRuntime() = default;
     void ReleaseClients(uint32_t clients);
 
-    void DropLocalPlayback(bool release_hardware);
+    LocalPlaybackResult TryAcquireLocalPlayback(void* owner, bool skip_idle_check, uint32_t sample_rate,
+                                                void* previous);
+    void DropLocalPlayback(bool keep_default = false);
 
     AudioService service_;                      // 共享采集、播放和编解码服务
     std::recursive_mutex mutex_;                // 串行化服务启动、占用和释放

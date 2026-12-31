@@ -152,7 +152,6 @@ static void ApplyBatchDeleteResult(const WallpaperResult& result) {
     DetachRasterUsers();
     RefreshActiveName();
     CollectWallpapers();
-    Wallpaper_ClampListPage();
     ExitWpMultiMode();
     RebuildListPage();
 }

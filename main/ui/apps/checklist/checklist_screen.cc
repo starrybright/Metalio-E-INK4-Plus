@@ -15,6 +15,7 @@
 #include "business/checklist/checklist_cache.h"
 #include "business/checklist/checklist_model.h"
 #include "business/checklist/checklist_service.h"
+#include "infra/network/endpoints/api_endpoints.h"
 #include "ui/common/runtime/page_lifecycle.h"
 #include "ui/apps/checklist/checklist_screen_priv.h"
 #include "ui/common/drawing/font/ui_fonts.h"
@@ -32,7 +33,7 @@
 #include "ui/common/runtime/lvgl/ui_dispatch.h"
 
 static constexpr int kTabCount = 2;
-static constexpr int64_t kSyncThrottleUs = 3000000;  // 手动同步最短间隔 3s
+static constexpr int64_t kSyncThrottleUs = 3000000;  // 自动和手动刷新共用 3 秒间隔
 
 using ChecklistScreenItem = ChecklistItem;
 
@@ -79,7 +80,7 @@ static int64_t s_status_clear_at = 0; // 提示自动收起时刻，0表示不�
 static char s_status_text[80] = {};                // 非空时显示在标题同行
 static char s_empty_override[80] = {};             // 空列表时覆盖「暂无待办」等，避免与 status 叠字
 static constexpr uint32_t kStatusClearMs = 2000;
-static int64_t s_last_user_sync_us = 0;  // 上次手动同步发起时刻；0=尚未点过
+static int64_t s_last_sync_us = 0;  // 本次进入页面后上次发起刷新的时刻，0 表示尚未刷新
 
 // 清单界面：fontpack UI 默认字（与书库列表 item 一致）
 static const lv_font_t* ChecklistFont() {
@@ -727,8 +728,7 @@ static void RefreshChecklistUi() {
             ResetMultiSelection();
         }
         RebuildListPage();
-    } else if (!ChecklistIsBusy() && s_request == nullptr &&
-               s_cache_revision != checklist_cache_revision()) {
+    } else if (!AnyWorkerBusy() && s_cache_revision != checklist_cache_revision()) {
         ApplyFromCache();
     }
     if (s_status_clear_at != 0 && esp_timer_get_time() >= s_status_clear_at) {
@@ -868,27 +868,31 @@ static void OnMultiComplete(lv_event_t* /*e*/) {
     ScheduleBatch(ChecklistOperation::Complete);
 }
 
-static void OnSyncClicked(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED || s_dialog_open || BindingPromptIfNeeded()) {
-        return;
-    }
-    if (AnyWorkerBusy()) {
-        SetStatusText(LangString_TASK_PLEASE_WAIT, true);
+static void StartChecklistRefresh() {
+    // fork: 清單來源為 Google/自架，不受 CloudZao host 是否設定影響（上游 !ApiHasHost 閘門會靜默殺死刷新）
+    if (BindingPromptIfNeeded() || AnyWorkerBusy()) {
         return;
     }
     const int64_t now = esp_timer_get_time();
-    if (s_last_user_sync_us != 0 && (now - s_last_user_sync_us) < kSyncThrottleUs) {
+    if (s_last_sync_us != 0 && now - s_last_sync_us < kSyncThrottleUs) {
         SetStatusText(LangString_TASK_PLEASE_WAIT, true);
         return;
     }
-    if (Board::GetInstance().IsWifiConfigMode()) {
+    auto& board = Board::GetInstance();
+    if (board.IsWifiConfigMode()) {
         SetStatusText(LangString_TASK_NEED_WIFI_CFG, true);
         return;
     }
-    s_last_user_sync_us = now;
-    SetStatusText(Board::GetInstance().IsNetworkReady() ? LangString_TASK_REFRESHING : LangString_TASK_CONNECTING_NET);
+    s_last_sync_us = now;
+    SetStatusText(board.IsNetworkReady() ? LangString_TASK_REFRESHING : LangString_TASK_CONNECTING_NET);
     if (!SubmitChecklist(ChecklistOperation::Refresh)) {
         SetStatusText(LangString_TASK_REFRESH_START_FAIL, true);
+    }
+}
+
+static void OnSyncClicked(lv_event_t* e) {
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED && !s_dialog_open) {
+        StartChecklistRefresh();
     }
 }
 
@@ -1150,8 +1154,8 @@ static void OnScreenLoaded(lv_event_t* e) {
     if (scr != s_ui.screen || !s_screen_alive) {
         return;
     }
-    // 只读 cache；无缓存显示空态，不在本页主动 GET
     ApplyFromCache();
+    StartChecklistRefresh();
 }
 
 lv_obj_t* ChecklistScreen::Create() {
@@ -1166,7 +1170,7 @@ lv_obj_t* ChecklistScreen::Create() {
     s_dialog_open = false;
     s_status_text[0] = '\0';
     s_empty_override[0] = '\0';
-    s_last_user_sync_us = 0;
+    s_last_sync_us = 0;
     s_cache_retry_at = 0;
 
     ScreenSetIsHome(false);
@@ -1373,7 +1377,6 @@ lv_obj_t* ChecklistScreen::Create() {
         }
     }, StopChecklistUi, 100});
     s_page_generation = s_page.Generation();
-    lv_obj_add_event_cb(scr, [](lv_event_t*) { BindingPromptIfNeeded(); }, LV_EVENT_SCREEN_LOADED, nullptr);
     return scr;
 }
 

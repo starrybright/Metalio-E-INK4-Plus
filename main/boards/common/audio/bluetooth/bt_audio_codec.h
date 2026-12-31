@@ -18,6 +18,9 @@ protected:
     bool tx_enabled_ = false;                  // 发送通道已启用
     bool rx_enabled_ = false;                  // 接收通道已启用
     std::vector<int32_t> write_scratch_;       // 复用立体声扩写缓冲，避免每帧分配
+    enum class RateState { Default, RestoreRequired, VerifyDefault };
+    RateState rate_state_ = RateState::Default; // 释放后已无 I2S 通道，默认时钟留到下次启动校验
+    bool CheckRateLocked(uint32_t rate);
     void ReleaseChannelsLocked();
 
     int Write(const int16_t* data, int samples) override;
@@ -31,8 +34,8 @@ public:
         return hardware_ready_.load();
     }
 
-    /** @brief 等待读写完成后释放 I2S 通道与 DMA 资源 */
-    void ReleaseHardware() override;
+    /** @brief 释放 I2S 和 DMA，系统接管时仅保留默认采样率的通道 */
+    void ReleaseHardware(bool keep_default = false) override;
 };
 
 /**
@@ -44,8 +47,8 @@ public:
     BTAudioCodecDuplex(int input_sample_rate, int output_sample_rate, gpio_num_t bclk, gpio_num_t ws, gpio_num_t dout,
                        gpio_num_t din);
 
-    /** @brief 按需初始化双工 I2S，重复调用保持幂等 */
-    void Start() override;
+    /** @brief 按播放采样率启动双工 I2S，零表示使用板级默认值。 */
+    bool Start(uint32_t playback_rate = 0) override;
 
 private:
     gpio_num_t bclk_, ws_, dout_, din_;

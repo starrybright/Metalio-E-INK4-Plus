@@ -15,7 +15,7 @@
 
 Build profiles include `470`, `397`, `397-lite` and their `-global` variants. Activate ESP-IDF 6.1, then run `python tools/firmware/build_board.py <profile>`. Each profile uses a separate build directory. Hardware-specific constraints and resources are described in the integration guide.
 
-- [App Store](docs/app-store_en.md)
+- [App Manager and App Store](docs/app-store_en.md)
 - [ELF app developer guide](tools/elf_app/README.md)
 
 ELF apps install independently on SD and support host-managed HTTP/HTTPS, WebSocket/WSS, TCP/TLS and UDP networking. See [ELF apps and development](tools/elf_app/README.md) for capabilities, compatibility and development.
@@ -68,10 +68,10 @@ Product data lives under SD `metalio/e-ink/`. The device supports cloud content 
 
 ### 2.2 E-paper reading
 
-- **Audiobook playback**: Online narration, speed and voice selection, previews and a stop timer require compatible service configuration. See [audiobook playback](docs/audiobook-playback-controls.en.md).
+- **Audiobook playback (domestic edition only)**: Online narration, speed and voice selection, previews and a stop timer require compatible service configuration. Narration is unavailable for full-page comics. See [audiobook playback](docs/audiobook-playback-controls.en.md).
 - **E-paper UI**: LVGL I1 / A2I1 via EPDiy; full and partial refresh; page the reader with bezel keys or volume keys (TCA9555 **P1.0** + / **P1.1** -); Settings lists move by viewport, show a scrollbar and stop between text lines
 - **Logical UI size**: 680x1212 with 2px insets on all sides; standby and shutdown use the full 684x1216 panel (`DISPLAY_CONTENT_*` in `config.h`).
-- **Library**: 3x3 cover grid -> detail -> body; `.ebook` / `.epub` / `.txt`
+- **Library**: 3x3 cover grid -> detail -> body; `.ebook` / `.epub` / `.fb2` / `.txt` / `.mobi` / `.azw` / `.azw3` / `.prc`
 - **UI scheduling**: reader navigation and page pixels are prepared in background workers; input dispatch and result publication stay on the UI task. See [UI scheduling](docs/ui-scheduling.md).
 - **Appearance**: Settings uses a grouped home page and separate detail pages. Theme, system font, frontlight and screen have separate entries; charging current is under Power. See [UI ownership and resources](docs/hardware-adaptation.md) for native fonts, shared controls and application layout boundaries.
 - **Fonts**: System fonts can be selected, previewed and applied directly from `.ttf` / `.otf` files in SD `fonts_ttf/`. The built-in font uses Flash `font_data` and an SD extension for missing glyphs; see [building and installing an extension](docs/ui-font-extension.md). The supported MiSans `.ef` reader fonts also use same-size fallback; reader `.ef` fonts are stored on SD or downloaded via Transfer
@@ -82,8 +82,7 @@ Product data lives under SD `metalio/e-ink/`. The device supports cloud content 
 
 ### 2.3 Local multimodal features
 
-- **4G calls**: domestic cellular 397 and 470 devices support external-SIM dialing, contacts and outgoing call history. See [device use](docs/device-guide.md#4g-calls) for requirements and limits.
-- **SMS**: domestic cellular variants support messaging, conversation search and incoming alerts. See [device use](docs/device-guide.md#sms) for requirements and limits.
+- **4G data** remains available on cellular 397 and 470 devices. The firmware disables [calls](docs/device-guide.md#4g-calls) and [SMS](docs/device-guide.md#sms) by default.
 - **Files**: browse the SD card, search, sort, create folders, rename, move and delete entries. See [device use](docs/device-guide.md#files) for operations and limits.
 - **Daily checklist**: cloud sync + local cache (also shown on classic standby)
 - **Wallpaper**: SD gallery; standby and power-off can each use a fullscreen wallpaper or a transparent wallpaper over the current screen
@@ -125,7 +124,7 @@ The first page of the default theme includes these six apps.
 | **Baiwen AI** | Push-to-talk Q&A with A2UI; can create Daily checklist items by voice |
 | **Reader** | Local library browse and paged reading (volume keys P1.0 / P1.1) |
 | **Wallpaper** | Wallpaper gallery; standby / shutdown art |
-| **Transfer** | Cloud push of books, wallpapers, fonts |
+| **Transfer** | Cloud push of books, wallpapers, fonts, apps |
 | **Settings** | Wi-Fi, Bluetooth, pager, theme, system font, frontlight, screen, haptics, keys and gestures, chat, power, language, test, logs, about |
 
 ---
@@ -432,7 +431,7 @@ Both boards share one table. See the [partition documentation](partitions/README
 
 ## 10. Cloud services and APIs
 
-Cloud services are configured in `main/infra/network/endpoints/cloudzao_endpoints.c` / `cloudzao_endpoints.h` and device settings. Voice services, APP push and cloud checklists require compatible service configuration and credentials. Local reading, wallpapers, AP, Wi-Fi and USB transfer do not require this configuration.
+Cloud services are configured in `main/infra/network/endpoints/cloudzao_endpoints.c` / `cloudzao_endpoints.h` and device settings. Both domestic and global open-source builds ship without cloud service addresses or credentials. Voice services, APP Push, cloud checklists, reading progress sync, the app store and online Bluetooth firmware updates require a compatible backend. Local reading, wallpapers, AP, Wi-Fi and USB transfer do not require this configuration.
 
 Network time is synchronized at boot; an offline start skips synchronization until the next boot. System time and new RTC writes use UTC, with a cached timezone offset for display. Timezone and daylight-saving changes take effect after the next successful boot sync. Failed timezone queries use a saved offset; without one, NTP fallback is skipped. HTTP timezone data is unauthenticated, and IP geolocation follows the network exit, including VPNs. DNS, outbound HTTP port 80 and UDP port 123 must be available.
 
@@ -454,7 +453,7 @@ See `home_screen.cc` for pagination of built-in and installed apps.
 | **Baiwen AI** | Voice assistant + A2UI paging; can create Daily checklist items by voice (11.2) |
 | **Reader** | Library 3x3 -> detail -> body; volume keys (P1.0 / P1.1) paging (11.3) |
 | **Wallpaper** | SD gallery; shutdown / standby (11.4) |
-| **Transfer** | Unified push list for books / wallpapers / fonts (11.5) |
+| **Transfer** | Unified push list for books / wallpapers / fonts / apps (11.5) |
 | **Settings** | Grouped home with connection, display, preference and system pages |
 
 System pages (no home icon): **standby**, **OTA upgrade**, Settings-embedded **Bluetooth**.
@@ -463,7 +462,7 @@ System pages (no home icon): **standby**, **OTA upgrade**, Settings-embedded **B
 
 ### 11.1 Daily checklist (task)
 
-- Reads `checklist_cache`; can refresh from API
+- The checklist shows cached items first and refreshes once on opening unless a checklist operation is already in progress. Automatic and manual refreshes share a three-second minimum interval.
 - Complete / delete / multi-select; no scroll -- use virtual keys
 - Classic standby shows a read-only todo summary
 
@@ -483,13 +482,13 @@ See `main/ui/apps/assistant/README.md`.
 ### 11.3 Reader (book)
 
 - Path: `/sdcard/metalio/e-ink/books` (user-facing `metalio/e-ink/books`)
-- Formats: `.ebook` / `.epub` / `.txt`; legacy `.txt.idx` for resume compatibility; cover cache in `.a2l8` or `.a2i1` format
+- Formats: `.ebook` / `.epub` / `.fb2` / `.txt` / `.mobi` / `.azw` / `.azw3` / `.prc`; legacy `.txt.idx` for resume compatibility; cover cache in `.a2l8` or `.a2i1` format
 - EPUB chapter navigation reads EPUB 3 nav with EPUB 2 NCX fallback, retains directory hierarchy, and opens the page containing each target anchor. Native directory targets start a new page even when several chapters share one content document; duplicate targets do not add blank pages. Multiple entries may target the same content document. Missing anchors fall back to the document start. Text EPUBs without a usable native directory show no table of contents; spine file numbers are not inserted as body headings. Navigation is parsed as a stream without fixed file-size or entry-count limits; capacity depends on available memory. Nesting depth is limited to 64 and labels to 1,024 bytes. Failed navigation parsing falls back to NCX when available. Image and cover loading skip navigation parsing. Horizontal EPUB and .ebook text uses glyph widths for English word wrapping: after reserving room for a hyphen, words move to the next line when more than five letters remain; otherwise a display-only hyphen marks the split. Words wider than a full line are split across lines. If the first contents target follows the first book page, the nine-row contents view includes a Home entry. Its label follows the book language: EPUB uses the OPF language declaration; missing declarations, TXT and .ebook use a bounded heuristic over chapter titles, with Home as the fallback.
 - Page numbers show the current page within the current chapter. Percentages follow source content positions; only the active chapter is paginated. Chapter transitions show “Loading chapter…” when necessary. TXT files without detected chapters use streaming page turns and display `--/--` for page totals. Resume first shows one page from a stable source anchor, then completes chapter pagination and contents structure in the background, retaining legacy compatibility. Background scans, structural caching and limitations are described in [reader scheduling](docs/ui-scheduling.md).
 - Reading settings → Text layout → Illustrations is enabled by default and saved automatically. Turn it off to replace book images with “[Illustration]” and reflow the text. The Chinese interface shows “[插图]”. Turn it back on to restore images.
-- Images shrink proportionally without enlarging small originals. Pagination and rendering share image slot dimensions, with images centered horizontally and vertically within each slot.
+- Inline illustrations are centered in the space reserved during pagination. Large images scale down proportionally and small ones retain their original size. Double-tap an illustration to enlarge it full screen. Tap anywhere to return to the text. Comics keep their usual page-turn controls.
 - Grayscale images use fixed level-5 darkening (gamma 2.0), covering reading illustrations, covers, wallpaper thumbnails and previews, standby and shutdown wallpapers, photos, and assistant images. Midtones are darkened only during drawing, preserving pure black and white, source images, and caches. Text antialiasing and UI backgrounds remain unchanged; content configured for black-and-white display retains that policy. All refresh profiles and full-screen wallpapers share the same darkening curve and 16-level grayscale quantization rule.
-- EPUBs whose reading-order documents each contain one image and no body text, and `.ebook` files marked as page images, use full-page image reading. Images fit proportionally within the drawable area after subtracting all four reading margins and the footer. Chapter headings are not inserted. Text fonts, line spacing, paragraph gaps, underlines, text antialiasing, writing mode, and reading backgrounds do not affect these pages; all settings remain available, including font selection and management. Text preferences are saved with a notice that they do not apply to comics; they take effect when opening a text book. Margins, screen orientation, footer, and page-turn settings remain available. Complex CSS, image rotation, and synthetic spreads are not fully supported. Books exceeding the image-page inspection budget use normal text-and-image layout.
+- EPUBs whose reading-order documents each contain one image and no body text, and `.ebook` files marked as page images, use full-page image reading. Images fit proportionally within the drawable area after subtracting all four reading margins and the footer. Chapter headings are not inserted. Text fonts, line spacing, paragraph gaps, underlines, text antialiasing, and writing mode do not affect these pages; all settings remain available, including font selection and management. Text preferences are saved with a notice that they do not apply to comics; they take effect when opening a text book. Margins, screen orientation, footer, and page-turn settings remain available. Complex CSS, image rotation, and synthetic spreads are not fully supported. Books exceeding the image-page inspection budget use normal text-and-image layout.
 - Comic footers use page numbers, and the progress panel offers previous/next page navigation. The current image loads first, followed by alternating forward/backward prefetch. Prefetch expands one image at a time within the memory budget, without a fixed image-count limit, while retaining decoding and system memory reserves. Public memory-intensive operations pause prefetch and can reclaim unused caches. Cache hits display directly; misses show a centered loading message. Prefetch does not refresh the screen. Opening settings pauses prefetch. Orientation or drawable-area changes clear old-size entries; standby SD detachment and book closure release the cache.
 - When powered off from a reading page (including standby over that page), the device saves the book and reading position. The next boot opens that book directly after SD initialization, using the normal reader controls. Missing SD cards or book files return to Home; open failures use the existing reader error screen. Forced power cuts do not guarantee the latest position or automatic restoration.
 - TXT supports UTF-8 and GB18030 (including GBK/GB2312) with streaming decoding; no full-book conversion is required. Contents detection accepts Chinese chapter headings without leading indentation and English numbered headings with optional indentation, up to 60 characters. English chapter numbers and names on consecutive lines form one heading; standalone Roman numerals and names matched against an initial Contents list are supported. Recognized TXT headings and EPUB HTML headings use centered bold styling in horizontal layout. Detection filters common dates, measurements, list markers, and obvious prose references. Dense contents excerpts that lack body text and repeat later in the book are excluded; contents become available after the structural scan. Glyph display depends on the selected font's character coverage.
@@ -500,7 +499,7 @@ See `main/ui/apps/assistant/README.md`.
 - Reading settings → Orientation: portrait, left landscape, right landscape, or auto; the selection is saved. Auto works in the reading page, reading settings, fonts, bookmarks, and contents. It uses the SC7A20H gravity readings and rotates after the detected orientation remains stable for 0.8 seconds. Ambiguous readings keep the current orientation; upside-down portrait is excluded from auto mode. While the new page layout is pending, a loading message replaces only the reading content, leaving menus, navigation, and standby available. The current page replaces the message when ready. Leaving the reader restores portrait.
 - Reading settings → Page turn settings: slide or white wipe; the selection is saved. White wipe runs right to left for the next page and left to right for the previous page in either orientation. Required cleaning uses a full refresh.
 - Reading settings → Page turn settings also offers Shake to turn (off by default). Rightward movement relative to the current screen orientation turns to the next page; leftward movement turns to the previous page. Each accepted gesture has a 0.6-second cooldown; vertical and out-of-plane movements are excluded. Sensitivity ranges from 1 to 5 (default 3), with higher levels requiring less movement. Both settings are saved. Shake detection pauses during menus, standby, touch input, and page updates.
-- Reading progress syncs automatically after the first connection following startup. For manual sync, tap the icon at the top right of the shelf in Reading Theme (4.7-inch models only) or select **Sync progress** on the reading home page in other themes. See the [device guide](docs/device-guide.md#reading).
+- With the sync service configured, reading progress syncs automatically on the first network connection after startup. For manual sync, tap the icon at the top right of the shelf in Reading Theme (4.7-inch models only) or select **Sync progress** on the reading home page in other themes. See the [device guide](docs/device-guide.md#reading).
 - PC conversion: `tools/ebook/README.md`
 
 ### 11.4 Wallpaper and standby
@@ -509,7 +508,7 @@ Open an image in Wallpaper, tap **Set as standby** or **Set as power-off**, then
 
 Failed thumbnails show **Decode failed (code)** in their cells. Preview, save, delete and selection failures use a top notification; a failed operation keeps the existing selection. Codes: 1 = damaged or incomplete data, 2 = unsupported format, encoding or dimensions, 3 = insufficient memory, 4 = file I/O failure, 5 = decoding cancelled, 6 = invalid arguments, 7 = other decoder failure. Cancellation caused by leaving the page does not show an error.
 
-In reading settings, choose **Background → Custom** to open the Wallpaper app. Select **Set as reading background** in an image preview to save the choice; tap the selected button again to clear it. Exiting Wallpaper returns to the current book's reading settings. Leaving without selecting an image keeps the previous background. The same action is available when opening Wallpaper from Home. Reading backgrounds use a fixed full-page area: grids and dots are distributed across the UI page, while custom images are scaled down proportionally and centered within the full physical panel. Small images are not enlarged. Margins and footer visibility do not resize the background; the text viewport dimensions remain unchanged. Page turns reuse the decoded background without changing pagination. Unavailable images fall back to white. Full-page comics do not use reading backgrounds.
+In reading settings, choose **Background → Custom** to open the Wallpaper app. Select **Set as reading background** in an image preview to save the choice; tap the selected button again to clear it. Exiting Wallpaper returns to the current book's reading settings. Leaving without selecting an image keeps the previous background. The same action is available when opening Wallpaper from Home. Reading backgrounds use a fixed full-page area: grids and dots are distributed across the UI page, while custom images are scaled down proportionally and centered within the full physical panel. Small images are not enlarged. Margins and footer visibility do not resize the background; the text viewport dimensions remain unchanged. Page turns reuse the decoded background without changing pagination. Unavailable images fall back to white. On comic pages, the background appears only in the margins around the image. The artwork stays unchanged.
 
 If a transparent wallpaper cannot be read, the current screen is retained. If the base-frame allocation fails, the fullscreen wallpaper path is used. Powering off from standby builds the shutdown image from the clean screen captured before standby, without stacking the standby image or loading notice. Wake restores the original application. Gallery previews use a white background. The existing rotate/mirror save operation writes A2L8 without transparency; select the original image when transparency is needed.
 
@@ -524,7 +523,7 @@ If a transparent wallpaper cannot be read, the current screen is retained. If th
 
 ### 11.5 Transfer
 
-- Transfer modes: APP push / AP transfer / Wi-Fi transfer / USB transfer. WIFI transfer stays within the Transfer screen and splits nearby networks into saved and unsaved lists, each sorted by signal strength. After connecting, devices on the same Wi-Fi can open the displayed local URL or scan its QR code to manage files. Leaving the page closes the service; use a trusted network without client isolation. APP push filters: All / Wallpaper / Books / Fonts; **Refresh** retrieves pending files.
+- Transfer modes: APP push / AP transfer / Wi-Fi transfer / USB transfer. WIFI transfer stays within the Transfer screen and splits nearby networks into saved and unsaved lists, each sorted by signal strength. After connecting, devices on the same Wi-Fi can open the displayed local URL or scan its QR code to manage files. Leaving the page closes the service; use a trusted network without client isolation. APP push filters: All / Wallpaper / Books / Fonts / Apps; **Refresh** retrieves pending items. New apps and updates install automatically. If the installed version is the same or newer, choose whether to reinstall or keep it.
 - Save directories: BOOK->`books`, BADGE->`wallpaper`, FONT->`fonts`
 - APP push uses the active Wi-Fi or 4G connection. AP and Wi-Fi transfer require Wi-Fi mode; in 4G mode, the page asks users to switch to Wi-Fi.
 
@@ -537,7 +536,7 @@ APP push writes books, fonts and wallpapers to SD in fixed-size chunks without a
 
 | Tab | Content |
 |:---|:---|
-| **Wi-Fi** | Automatic discovery, saved and other networks, connection details and signal strength |
+| **Wi-Fi** | Scans once when you open Wi-Fi settings or turn on Wi-Fi. Tap **Refresh** to scan again. The list separates saved and other networks and shows connection details and signal strength. |
 | **Bluetooth** | Audio modes, device information, sender devices and HID key tests |
 | **Page turner** | Auto-connect, current device and device management |
 | **Theme** | White background / Dotted gray / Black border / Slash grid / Pixel Vision / Reading Theme (4.7-inch models only) |
@@ -548,7 +547,7 @@ APP push writes books, fonts and wallpapers to SD in fixed-size chunks without a
 | **Keys & gestures** | Gesture recognition switch, function help, short- and long-press assignments and restore defaults |
 | **Conversation** | Current cloud service and speech playback switch |
 | **Power** | CPU modes, network grace, standby auto-off, charging current and light-sleep information |
-| **Language** | Simplified Chinese / English, applied immediately; refresh the file transfer web page to follow the device language |
+| **Language** | Simplified Chinese / English / Русский. Domestic builds default to Chinese and international builds to English. Changes take effect immediately. Refresh the file transfer page to update its language. |
 | **Test** | Automatic, touch, battery, aging, display and UI adjustment; system actions provide power off and restart |
 | **Log** | Log collection, local file count, last update, upload and clear |
 | **About** | Device information and firmware update entry |
@@ -605,6 +604,8 @@ Bluetooth settings shows the device name and offers firmware updates, chip reset
 | **2** | `AT+TX=1` -> -> `AT+MODE=2` | Bluetooth transmit: play audio through a Bluetooth speaker or headset | Settings -> Bluetooth -> mode 2 |
 | **3** | `AT+RX=1` -> -> `AT+MODE=3` | Bluetooth receive: receive audio from phones or other devices | Settings |
 | **5** | `AT+MODE=5` | Bluetooth keyboard & voice: send keystrokes and voice (requires module firmware support for mode 5) | Settings -> Bluetooth -> mode 5; pair on PC and select the Bluetooth microphone |
+
+> To update the Bluetooth chip from a phone, select **Bluetooth upgrade** and stay on this page until the phone confirms completion. Leaving the page interrupts the transfer and requests mode 1.
 
 > Mode 2 conversation requires a headset **with mic**. Startup initializes the Bluetooth chip UART and confirms mode 1 in the background.
 
